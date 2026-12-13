@@ -1,0 +1,138 @@
+import axios, { type AxiosAdapter } from 'axios'
+import type { Address, Order, OrderLine, Product, Sku, Store } from './types'
+
+export type MallGuide = { id: string; name: string; storeId: string }
+export type MallSku = Pick<Sku, 'id' | 'size' | 'color' | 'stock' | 'sortOrder'>
+export type MallProduct = Pick<
+  Product,
+  | 'id'
+  | 'code'
+  | 'name'
+  | 'category'
+  | 'price'
+  | 'image'
+  | 'tags'
+  | 'description'
+  | 'categoryId'
+  | 'originalPrice'
+  | 'material'
+  | 'sex'
+  | 'unit'
+> & {
+  kind: 'apparel' | 'general'
+  images: string[]
+  content: NonNullable<Product['content']>
+  postage: 'free' | 'template'
+  delivery: 'both' | 'pickup'
+  rewardPoints: number
+  storeId: string
+  skus: MallSku[]
+}
+
+export interface MallSelection {
+  storeId: string
+  guideId: string
+  deliveryMethod: 'express' | 'pickup'
+  items: { productId: string; skuId: string; quantity: number }[]
+}
+export type MallCheckout = MallSelection &
+  Address & {
+    requestId: string
+    quoteKey: string
+    buyerNote?: string
+  }
+export type MallOrderLine = Omit<OrderLine, 'commission'> & { rewardPoints: number }
+export interface MallQuote {
+  subtotal: number
+  freight: number
+  payable: number
+  rewardPoints: number
+  items: MallOrderLine[]
+  quoteKey: string
+}
+export type MallOrder = Pick<
+  Order,
+  | 'id'
+  | 'number'
+  | 'createdAt'
+  | 'version'
+  | 'storeId'
+  | 'storeName'
+  | 'deliveryMethod'
+  | 'status'
+  | 'accepted'
+  | 'receiver'
+  | 'phone'
+  | 'address'
+  | 'subtotal'
+  | 'freight'
+  | 'adjustment'
+  | 'payable'
+  | 'paidAmount'
+  | 'paymentMethod'
+  | 'logistics'
+> & {
+  guideId: string
+  guideName: string
+  buyerNote: string
+  rewardPoints: number
+  items: MallOrderLine[]
+}
+export interface MallApi {
+  stores(): Promise<Store[]>
+  guides(storeId: string): Promise<MallGuide[]>
+  products(storeId: string): Promise<MallProduct[]>
+  product(storeId: string, id: string): Promise<MallProduct>
+  quote(data: MallSelection): Promise<MallQuote>
+  submit(data: MallCheckout): Promise<MallOrder>
+  orders(): Promise<MallOrder[]>
+  order(id: string): Promise<MallOrder>
+  mockPay(id: string, version: number): Promise<MallOrder>
+  receive(id: string, version: number): Promise<MallOrder>
+}
+
+export function createMallClient(options: {
+  token: () => string
+  adapter?: AxiosAdapter
+  baseURL?: string
+  mock?: boolean
+}): MallApi {
+  const http = axios.create({
+    baseURL: (options.baseURL || '').replace(/\/$/, '') + '/api/wemall',
+    adapter: options.adapter,
+    timeout: 15000,
+  })
+  http.interceptors.request.use((config) => {
+    const token = options.token()
+    if (token) config.headers.Authorization = 'Bearer ' + token
+    return config
+  })
+  http.interceptors.response.use(
+    (response) => response,
+    (error) =>
+      Promise.reject(
+        Object.assign(new Error(error.response?.data?.message || '网络异常，请稍后再试'), {
+          status: error.response?.status,
+        }),
+      ),
+  )
+  const get = async (path: string) => (await http.get(path)).data
+  const post = async (path: string, data: unknown) => (await http.post(path, data)).data
+  const store = (id: string) => '/stores/' + encodeURIComponent(id)
+  const order = (id: string) => '/orders/' + encodeURIComponent(id)
+  return {
+    stores: () => get('/stores'),
+    guides: (id) => get(store(id) + '/guides'),
+    products: (id) => get(store(id) + '/products'),
+    product: (storeId, id) => get(store(storeId) + '/products/' + encodeURIComponent(id)),
+    quote: (data) => post('/quote', data),
+    submit: (data) => post('/orders', data),
+    orders: () => get('/orders'),
+    order: (id) => get(order(id)),
+    mockPay: async (id, version) => {
+      if (options.mock !== true) throw new Error('仅演示环境允许模拟支付')
+      return post(order(id) + '/mock-pay', { version })
+    },
+    receive: (id, version) => post(order(id) + '/receive', { version }),
+  }
+}

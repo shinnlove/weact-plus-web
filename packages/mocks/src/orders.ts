@@ -1,6 +1,6 @@
 import type { Order, OrderAction, OrderLine, OrderStatus, Profile, Sku } from '@weact/api'
 import { storeName, type Ledger } from './fixtures'
-import { productImage } from './images'
+import { productImage, demoPhoto } from './images'
 import { fail } from './inventory'
 
 type Verb = OrderAction['type']
@@ -24,7 +24,7 @@ function item(
     quantity,
     unitPrice: price,
     skuId: code + '-OT-' + size,
-    image: productImage(image),
+    image: demoPhoto(code) ?? productImage(image),
   }
 }
 

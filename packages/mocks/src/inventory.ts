@@ -1,17 +1,9 @@
 import type { MoveInput, Movement, Product, ProductInput, Profile, Sku } from '@weact/api'
 import { branches, cloud, documentId, storeName } from './fixtures'
 import type { DocumentRow, Ledger, StockedProduct } from './fixtures'
-import { productImage } from './images'
+import { fail, field, integer, productFields } from './productRules'
 
-export function fail(status: number, message: string): never {
-  throw Object.assign(new Error(message), { status })
-}
-
-export function field(value: string, label: string, limit: number, required = true) {
-  if (typeof value !== 'string' || (required && !value.trim())) fail(400, '请填写' + label)
-  if (value.trim().length > limit) fail(400, label + '不能超过 ' + limit + ' 个字符')
-  return value.trim()
-}
+export { fail, field } from './productRules'
 
 export function destinations({ scope, storeId }: Profile) {
   if (scope === 'admin') return branches
@@ -46,7 +38,7 @@ export function visibleProducts(db: Ledger, actor: Profile) {
 
 function emptyRow(sku: Sku): Sku {
   const { lastReceipt, ...identity } = sku
-  return { ...identity, stock: 0, transit: 0 }
+  return { ...identity, stock: 0, transit: 0, sold: 0 }
 }
 
 // 取消待付款订单时须按最初的门店和 SKU 回补，已发货订单也保留售后关联。
@@ -93,33 +85,102 @@ export function authorize(db: Ledger, product: StockedProduct, storeIds: string[
   }
 }
 
-function cover(value: string, fallback: string) {
-  if (!value) return fallback
-  if (typeof value !== 'string') fail(400, '请检查商品图片')
-  if (value === fallback || [0, 1, 2, 3, 4, 5].some((i) => value === productImage(i))) return value
-  if (value.length > 350000 || !/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(value)) {
-    fail(400, '请上传不超过 256 KiB 的 PNG、JPEG 或 WebP 图片')
-  }
-  return value
+function ensureRemovable(db: Ledger, product: StockedProduct, sku: Sku) {
+  const occupied = Object.values(product.byStore).some((rows) => {
+    const line = rows.find((item) => item.id === sku.id)
+    return line && (line.stock !== 0 || line.transit !== 0 || line.sold || line.lastReceipt)
+  })
+  if (occupied) fail(409, sku.color + ' / ' + sku.size + ' 尚有库存、在途、销售或入库记录，不能移除')
+  const ordered = db.orders.some((order) =>
+    order.items.some((item) => item.productId === product.id && item.skuId === sku.id),
+  )
+  const moved = db.documents.some(
+    (doc) => doc.productId === product.id && doc.lines.some((line) => line.skuId === sku.id),
+  )
+  if (ordered || moved) fail(409, '该规格关联订单或调拨单据，不能移除')
 }
 
-function decimal(value: number, name: string, min = 0) {
-  if (!Number.isFinite(value) || value < min || value > 999999.99 || Number(value.toFixed(2)) !== value)
-    fail(400, name + '须在 ' + min + ' 到 999999.99 之间，最多保留两位小数')
-  return value
+function skuKey(color: string, size: string) {
+  return JSON.stringify([color, size]).toUpperCase()
 }
 
-function attributes(data: ProductInput) {
-  const attrs: Partial<ProductInput> = {}
-  if (data.sex !== undefined) {
-    if (!['男', '女', '通用'].includes(data.sex)) fail(400, '请选择适用性别')
-    attrs.sex = data.sex
+function reconcileSkus(
+  db: Ledger,
+  data: ProductInput,
+  kind: Product['kind'],
+  original?: StockedProduct,
+) {
+  if (!Array.isArray(data.skus) || !data.skus.length) fail(400, '至少添加一个商品规格')
+  const previous = original?.byStore ?? { [cloud]: [], online: [] }
+  const existing = previous[cloud]
+  const byId = new Map(existing.map((row) => [row.id, row]))
+  const byKey = new Map(existing.map((row) => [skuKey(row.color, row.size), row]))
+  const removals = data.removedSkuIds === undefined ? [] : data.removedSkuIds
+  if (!Array.isArray(removals) || removals.some((id) => typeof id !== 'string' || !id))
+    fail(400, '待移除的规格编号不正确')
+  const removing = new Set(removals)
+  if (removing.size !== removals.length) fail(400, '不能重复移除同一规格')
+  for (const id of removing) {
+    const old = byId.get(id)
+    if (!original || !old) fail(409, '待移除的规格已变化，请刷新')
+    ensureRemovable(db, original, old)
   }
-  if (data.weight !== undefined) attrs.weight = decimal(data.weight, '重量')
-  if (data.originalPrice !== undefined) attrs.originalPrice = decimal(data.originalPrice, '吊牌价')
-  if (data.unit !== undefined) attrs.unit = field(data.unit, '单位', 10, false)
-  if (data.material !== undefined) attrs.material = field(data.material, '质地', 80, false)
-  return attrs
+
+  const seen = new Set<string>()
+  const retained = new Set<string>()
+  const rows: Sku[] = Array.from(data.skus, (line) => {
+    const color = field(line?.color, '颜色', 24)
+    const size = field(line?.size, '尺码', 24)
+    if (kind === 'general' && color !== '默认') fail(400, '普通商品的颜色应为默认')
+    const key = skuKey(color, size)
+    if (seen.has(key)) fail(400, '颜色和尺码组合不能重复')
+    seen.add(key)
+    if (!Number.isSafeInteger(line.stock) || line.stock < 0) fail(400, '库存须为非负整数')
+    const old = line.id === undefined ? byKey.get(key) : byId.get(line.id)
+    if (line.id !== undefined && !old) fail(409, '规格编号已变化，请刷新后重试')
+    const barcode =
+      line.barcode === undefined ? (old?.barcode ?? '') : field(line.barcode, '条形码', 40, false)
+    const sortOrder =
+      line.sortOrder === undefined ? (old?.sortOrder ?? 0) : integer(line.sortOrder, '规格排序')
+    if (old) {
+      if (removing.has(old.id)) fail(400, '同一规格不能同时保留和移除')
+      if (removing.size && line.id === undefined) fail(409, '移除规格时必须提供保留规格的编号')
+      if (old.color !== color || old.size !== size) fail(409, '既有规格的颜色和尺码不可修改')
+      if (line.stock !== old.stock) fail(409, '既有库存不可直接修改，请刷新后核对最新库存')
+      retained.add(old.id)
+      return { ...old, barcode, sortOrder }
+    }
+    // 不用可编辑的货号或数组长度生成标识，避免删除后再次添加时重用旧编号。
+    return {
+      id: 'SKU-' + crypto.randomUUID(),
+      color,
+      size,
+      barcode,
+      sortOrder,
+      stock: integer(line.stock, '初始库存'),
+      transit: 0,
+      sold: 0,
+    }
+  })
+  if (existing.some((row) => !retained.has(row.id) && !removing.has(row.id)))
+    fail(409, '规格列表不完整，请刷新后明确选择要移除的规格')
+  rows.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+
+  // 先准备所有仓位的变更。条码和排序跨店同步，库存、销量和入库记录留在原仓。
+  const byStore: Record<string, Sku[]> = { [cloud]: rows }
+  for (const [storeId, skus] of Object.entries(previous)) {
+    if (storeId === cloud) continue
+    const local = new Map(skus.map((s) => [s.id, s]))
+    if (skus.some((s) => !byId.has(s.id)) || local.size !== skus.length)
+      fail(409, '门店规格与云总库不一致，请先核对库存')
+    byStore[storeId] = rows.map((row) => {
+      const copy = local.get(row.id)
+      if (!copy) return emptyRow(row)
+      return { ...copy, barcode: row.barcode, sortOrder: row.sortOrder }
+    })
+  }
+  byStore.online ??= rows.map(emptyRow)
+  return byStore
 }
 
 export function saveProduct(db: Ledger, data: ProductInput, original?: StockedProduct) {
@@ -127,58 +188,15 @@ export function saveProduct(db: Ledger, data: ProductInput, original?: StockedPr
   if (db.catalog.some((p) => p.id !== original?.id && p.code.toUpperCase() === code.toUpperCase())) {
     fail(409, '货号已存在，请更换货号')
   }
-  decimal(data.price, '零售价', 0.01)
-  if (typeof data.active !== 'boolean') fail(400, '请选择商品状态')
-  if (!Array.isArray(data.skus) || !data.skus.length) fail(400, '至少添加一个商品规格')
-
-  const byStore = original?.byStore ?? { [cloud]: [] as Sku[], online: [] as Sku[] }
-  const existing = byStore[cloud]
-  const additions: Sku[] = []
-  const keys = new Set<string>()
-  for (const line of data.skus) {
-    const color = field(line?.color, '颜色', 24)
-    const size = field(line?.size, '尺码', 24)
-    const key = JSON.stringify([color, size]).toUpperCase()
-    if (keys.has(key)) fail(400, '颜色和尺码组合不能重复')
-    if (!Number.isSafeInteger(line.stock) || line.stock < 0) fail(400, '初始库存须为非负整数')
-    const barcode = field(line.barcode ?? '', '条形码', 40, false)
-    keys.add(key)
-    const old = existing.find((row) => row.color === color && row.size === size)
-    if (old) {
-      if (line.barcode !== undefined && (old.barcode ?? '') !== barcode)
-        fail(409, '既有规格条码不可直接覆盖')
-      if (line.stock !== old.stock) fail(409, '既有库存不可直接修改，请刷新后核对最新库存')
-    } else {
-      const suffix = String(existing.length + additions.length + 1).padStart(3, '0')
-      if (line.stock > 999999) fail(400, '单个规格初始库存最多 999999 件')
-      // 编辑货号后，原 SKU 编号仍被历史订单和调拨单引用。
-      const suggestedId = code + '-' + suffix
-      const id = db.catalog.some((product) => product.byStore[cloud].some((s) => s.id === suggestedId))
-        ? 'SKU-' + crypto.randomUUID()
-        : suggestedId
-      additions.push({ id, color, size, stock: line.stock, transit: 0, barcode })
-    }
-  }
-  if (existing.length + additions.length !== data.skus.length) {
-    fail(409, '既有规格不能删除或修改颜色、尺码')
-  }
-  for (const [id, skus] of Object.entries(byStore)) {
-    skus.push(...(id === cloud ? additions : additions.map(emptyRow)))
-  }
+  const fields = productFields(data, original)
   const result: StockedProduct = {
-    ...attributes(data),
+    ...fields,
+    code,
     tags: original?.tags ?? [],
     warningThreshold: original?.warningThreshold ?? 0,
     id: original?.id ?? 'P-' + crypto.randomUUID(),
-    name: field(data.name, '商品名称', 80),
-    category: field(data.category, '分类', 32),
-    code,
-    price: data.price,
-    active: data.active,
-    byStore,
+    byStore: reconcileSkus(db, data, fields.kind, original),
     branchActive: original?.branchActive ?? {},
-    image: cover(data.image, original?.image ?? productImage(0)),
-    description: field(data.description ?? '', '商品说明', 500, false),
   }
   if (original) return Object.assign(original, result)
   db.catalog.unshift(result)

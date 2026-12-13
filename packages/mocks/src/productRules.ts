@@ -1,0 +1,190 @@
+import { productCategories } from '@weact/api'
+import type { Commission, ExchangeRule, ProductBlock, ProductInput } from '@weact/api'
+import type { StockedProduct } from './fixtures'
+import { productImage } from './images'
+
+export function fail(status: number, message: string): never {
+  throw Object.assign(new Error(message), { status })
+}
+
+export function field(value: string, label: string, limit: number, required = true) {
+  if (typeof value !== 'string' || (required && !value.trim())) fail(400, '请填写' + label)
+  if (value.trim().length > limit) fail(400, label + '不能超过 ' + limit + ' 个字符')
+  return value.trim()
+}
+
+export function integer(value: number, label: string) {
+  if (!Number.isInteger(value) || value < 0 || value > 999999)
+    fail(400, label + '须为 0 到 999999 的整数')
+  return value
+}
+
+function decimal(value: number, name: string, min = 0, max = 999999.99) {
+  if (!Number.isFinite(value) || value < min || value > max || Number(value.toFixed(2)) !== value)
+    fail(400, name + '须在 ' + min + ' 到 ' + max + ' 之间，最多保留两位小数')
+  return value
+}
+
+const demoPictures = new Set(Array.from({ length: 6 }, (_, i) => productImage(i)))
+
+function validatePicture(value: string) {
+  if (demoPictures.has(value)) return value
+  const invalid = '请上传不超过 256 KiB 的 PNG、JPEG 或 WebP 图片'
+  if (typeof value !== 'string' || value.length > 350000) fail(400, invalid)
+  const match = /^data:image\/(png|jpeg|webp);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(value)
+  if (!match) fail(400, invalid)
+  let bytes: string
+  try {
+    bytes = atob(match[2])
+  } catch {
+    fail(400, invalid)
+  }
+  const valid =
+    match[1] === 'png'
+      ? bytes.startsWith('\x89PNG\r\n\x1a\n')
+      : match[1] === 'jpeg'
+        ? bytes.startsWith('\xff\xd8\xff')
+        : bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP'
+  if (!valid || bytes.length > 256 * 1024) fail(400, invalid)
+  return value
+}
+
+function gallery(data: ProductInput, old?: StockedProduct) {
+  if (data.images !== undefined) {
+    if (!Array.isArray(data.images) || !data.images.length || data.images.length > 5)
+      fail(400, '请提供 1 到 5 张商品图片')
+    const images = Array.from(data.images, validatePicture)
+    if (data.image && data.image !== images[0]) fail(400, '封面必须是图集的第一张图片')
+    return images
+  }
+  if (!old && data.kind !== undefined) fail(400, '请上传商品图片')
+  // 旧表单只发送封面，替换时也要保留其余图集。
+  if (typeof data.image !== 'string') fail(400, '请检查商品封面')
+  const image = data.image ? validatePicture(data.image) : old?.image || productImage(0)
+  return [image, ...(old?.images?.slice(1) ?? [])]
+}
+
+function content(blocks: ProductBlock[]) {
+  if (!Array.isArray(blocks) || blocks.length > 20) fail(400, '图文详情最多 20 段')
+  return Array.from(blocks, (block) => {
+    const type = block?.type
+    if (type === 'image') return { type, value: validatePicture(block.value) }
+    if (type === 'heading' || type === 'text') {
+      const value = field(
+        block.value,
+        type === 'heading' ? '图文小标题' : '图文正文',
+        type === 'heading' ? 80 : 2000,
+      )
+      return { type, value }
+    }
+    return fail(400, '不支持的图文类型')
+  })
+}
+
+function commission(input: Commission, price: number): Commission {
+  const type = input?.type
+  if (type === 'none' && input.value === 0) return { type, value: 0 }
+  if (type === 'percent') return { type, value: decimal(input.value, '导购提成比例', 0.01, 100) }
+  if (type === 'fixed') return { type, value: decimal(input.value, '导购固定提成', 0.01, price) }
+  return fail(400, '请检查导购提成方式与金额')
+}
+
+function exchange(enabled: boolean, rules: ExchangeRule[]) {
+  if (typeof enabled !== 'boolean' || !Array.isArray(rules) || rules.length !== 3)
+    fail(400, '请设置三级会员换购规则')
+  const levels = new Set<number>()
+  const normalized = Array.from(rules, (rule) => {
+    if (![1, 2, 3].includes(rule?.level) || levels.has(rule.level) || typeof rule.enabled !== 'boolean')
+      fail(400, '会员等级必须为不重复的 1、2、3 级')
+    levels.add(rule.level)
+    const points = integer(rule.points, '换购积分')
+    if (rule.enabled ? points === 0 : points !== 0) fail(400, '启用等级须填写正积分，关闭等级请填 0')
+    return { level: rule.level, enabled: rule.enabled, points }
+  })
+  if (normalized.some((r) => r.enabled) !== enabled)
+    fail(400, enabled ? '请至少启用一个会员换购等级' : '关闭积分换购时请同时关闭所有等级')
+  return normalized.sort((a, b) => a.level - b.level)
+}
+
+function classification(data: ProductInput, old?: StockedProduct) {
+  const kind = data.kind === undefined ? (old?.kind ?? 'apparel') : data.kind
+  const group = productCategories.find((item) => item.value === kind)
+  if (!group) fail(400, '请选择服装或普通商品')
+  if (old?.kind && old.kind !== kind) fail(409, '已建商品不可变更商品类型')
+  const category = field(data.category, '分类', 32)
+  if (data.categoryId !== undefined || data.kind !== undefined) {
+    const leaf = group.children.find((child) => child.value === data.categoryId)
+    if (!leaf || leaf.label !== category) fail(400, '请选择当前商品类型下的末级分类')
+    return { kind, categoryId: leaf.value, category: leaf.label }
+  }
+  // 旧接口仅有分类名称，CSV 导入的「未分类」也没有导航编号。
+  const leaf = group.children.find((child) => child.label === category)
+  if (old?.categoryId && !leaf) fail(400, '请选择当前商品类型下的末级分类')
+  return { kind, categoryId: leaf?.value, category }
+}
+
+const noExchange: ExchangeRule[] = [
+  { level: 1, enabled: false, points: 0 },
+  { level: 2, enabled: false, points: 0 },
+  { level: 3, enabled: false, points: 0 },
+]
+
+export function productFields(data: ProductInput, old?: StockedProduct) {
+  const category = classification(data, old)
+  const required = !old && data.kind !== undefined
+  const price = decimal(data.price, '零售价', 0.01)
+  if (typeof data.active !== 'boolean') fail(400, '请选择商品状态')
+  const unit =
+    data.unit === undefined ? old?.unit : field(data.unit, '单位', 10, data.kind !== undefined)
+  if (required && !unit) fail(400, '请填写单位')
+  const sex = data.sex === undefined ? old?.sex : data.sex
+  if (
+    (sex !== undefined || (required && category.kind === 'apparel')) &&
+    !['男', '女', '通用'].includes(sex ?? '')
+  )
+    fail(400, '请选择适用性别')
+  const weight = data.weight === undefined ? old?.weight : decimal(data.weight, '重量')
+  const originalPrice =
+    data.originalPrice === undefined ? old?.originalPrice : decimal(data.originalPrice, '吊牌价')
+  if (required && (weight === undefined || originalPrice === undefined))
+    fail(400, '请填写商品重量和吊牌价')
+  const postage = data.postage === undefined ? (old?.postage ?? 'free') : data.postage
+  const delivery = data.delivery === undefined ? (old?.delivery ?? 'both') : data.delivery
+  if (!['free', 'template'].includes(postage) || !['both', 'pickup'].includes(delivery))
+    fail(400, '请检查邮费与配送方式')
+  if (delivery === 'pickup' && postage !== 'free') fail(400, '仅限到店自提的商品须免邮')
+  if (postage === 'template' && weight === undefined) fail(400, '按模板计费须填写重量')
+  const exchangeEnabled =
+    data.exchangeEnabled === undefined ? (old?.exchangeEnabled ?? false) : data.exchangeEnabled
+  const images = gallery(data, old)
+  return {
+    ...category,
+    price,
+    active: data.active,
+    name: field(data.name, '商品名称', 80),
+    sex: category.kind === 'apparel' ? sex : undefined,
+    weight,
+    originalPrice,
+    unit,
+    material: data.material === undefined ? old?.material : field(data.material, '质地', 80, false),
+    image: images[0],
+    images,
+    description: field(data.description ?? '', '商品说明', 500, false),
+    content: data.content === undefined ? (old?.content ?? []) : content(data.content),
+    postage,
+    delivery,
+    commission: commission(
+      data.commission === undefined ? (old?.commission ?? { type: 'none', value: 0 }) : data.commission,
+      price,
+    ),
+    rewardPoints:
+      data.rewardPoints === undefined
+        ? (old?.rewardPoints ?? 0)
+        : integer(data.rewardPoints, '返还积分'),
+    exchangeEnabled,
+    exchangeRules: exchange(
+      exchangeEnabled,
+      data.exchangeRules === undefined ? (old?.exchangeRules ?? noExchange) : data.exchangeRules,
+    ),
+  }
+}

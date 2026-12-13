@@ -149,7 +149,9 @@ export function importProducts(db: Ledger, rows: ImportRow[]) {
     group.skus.push({ color: row.color, size: row.size, stock: row.stock, barcode: row.barcode })
     groups.set(key, group)
   }
-  // saveProduct 复用单款录入的规格、精度和重名检查。外层 change 只在整批成功时持久化一次。
-  for (const group of groups.values()) saveProduct(db, group)
+  // 按旧 CSV 的未分类服装路径建款，等整批通过再替换目录。每款初始库存只计入云总库。
+  const staged = { ...db, catalog: [...db.catalog] }
+  for (const group of groups.values()) saveProduct(staged, group)
+  db.catalog = staged.catalog
   return { created: groups.size, skuCount: rows.length }
 }
