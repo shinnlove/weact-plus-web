@@ -1,3 +1,4 @@
+import { branchMenu, customerMenu } from './catering'
 import { authority, services } from './authority'
 import { manageDirectory, customerDirectory, shopUpload } from './directory'
 import { addresses } from './addresses'
@@ -12,7 +13,7 @@ import type { MerchantApi, Scope } from '@weact/api'
 import { createMockApi } from './engine'
 export { accounts } from './engine'
 
-export type MockScope = Scope | 'wemall'
+export type MockScope = Scope | 'wemall' | 'cateindustry'
 
 interface MockRequest {
   method: string
@@ -25,7 +26,7 @@ interface MockRequest {
 }
 
 async function route(
-  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority'>,
+  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'>,
   { method, path, body }: MockRequest,
 ) {
   const data = body ? JSON.parse(body) : {}
@@ -188,7 +189,19 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
     const token = req.authorization?.match(/^Bearer (.+)$/)?.[1] || ''
     const run = async () => {
       const methodName = req.method.toUpperCase()
-      const springPath = /^\/(Home|WeMall|Admin)\//.test(req.path)
+      if (scope === 'cateindustry') {
+        const publicRoute = /^\/CateIndustry\/(MenuView\/menu|CateView\/cateShow2)(?:\?(.*))?$/.exec(
+          req.path,
+        )
+        if (!publicRoute) fail(404, '未找到餐饮入口')
+        if (methodName !== 'GET') fail(405, '请求方法不匹配')
+        return customerMenu(
+          sharedLedger(storage).snapshot(),
+          publicRoute[1].split('/')[1],
+          new URLSearchParams(publicRoute[2]),
+        )
+      }
+      const springPath = /^\/(Home|WeMall|Admin|Subbranch)\//.test(req.path)
       if (springPath || req.path === '/auth/status') {
         const lookup = req.path.match(/^\/WeMall\/Store\/(querySubbranch|storeDetail)\?(.*)$/)
         if (scope === 'wemall' && methodName === 'GET' && lookup) {
@@ -212,12 +225,38 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
             csrfToken,
             role: profile ? (scope === 'admin' ? 'MERCHANT' : 'BRANCH') : 'CUSTOMER',
             userId: profile?.username ?? 'demo-customer',
-            tenantId: 'demo',
+            tenantId: profile?.storeId === 'cafe-jinhua' ? 'demo-cafe' : 'demo',
             branchId: profile?.storeId ?? null,
           }
         if (methodName === 'POST' && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
         const { snapshot, persist } = sharedLedger(storage)
         const db = snapshot()
+        if (req.path.startsWith('/Subbranch/CateMenu/')) {
+          if (
+            scope !== 'subbranch' ||
+            !profile ||
+            profile.storeId !== 'cafe-jinhua' ||
+            !profile.permissions.includes('cate-store-menu')
+          )
+            fail(403, '门店未开通菜单管理')
+          const op = req.path.slice('/Subbranch/CateMenu/'.length)
+          if (!['read', 'open', 'category', 'dish', 'shelf', 'supply'].includes(op))
+            fail(404, '未找到菜单操作')
+          if (methodName !== (op === 'read' ? 'GET' : 'POST')) fail(405, '请求方法不匹配')
+          if (
+            methodName === 'POST' &&
+            req.contentType?.split(';')[0] !== 'application/x-www-form-urlencoded'
+          )
+            fail(415, '请求格式不匹配')
+          const result = branchMenu(
+            db,
+            op,
+            Object.fromEntries(new URLSearchParams(req.body)),
+            profile.storeId,
+          )
+          if (methodName === 'POST') persist(db)
+          return result
+        }
         if (req.path === '/Admin/Enterprise/main' && methodName === 'GET') {
           if (scope !== 'admin' || !profile) fail(403, '仅云总店可查询企业菜单')
           return services(db, profile)

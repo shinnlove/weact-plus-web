@@ -1,6 +1,6 @@
 // 名称、实际入口、试用提示、本轮新增版本。需要交易上下文的详情从选品或订单列表进入。
-export const version = 'v13'
-export const apps = { admin: '云总店', subbranch: '分店', wemall: 'WeMall' }
+export const version = 'v14'
+export const apps = { admin: '云总店', subbranch: '分店', wemall: 'WeMall', cateindustry: '餐饮 H5' }
 export const groups = [
   [
     '经营与权限',
@@ -100,8 +100,42 @@ export const groups = [
       ['subbranch', '/reviews', '本店评价', '按单号查找商品或导购评价，回复顾客'],
     ],
   ],
+  [
+    '餐饮与菜单',
+    [
+      [
+        'cateindustry',
+        '/',
+        '山岚咖啡菜单',
+        '在 CateIndustry 浏览金华店的分类与菜品，点开拿铁咖啡查看详情',
+        'v14',
+      ],
+      [
+        'subbranch',
+        '/catering',
+        '菜单与菜品',
+        '用 cafe.chen 登录咖啡店，维护分类、价格、上下架与沽清。已登录服装店请先退出',
+        'v14',
+      ],
+    ],
+  ],
 ]
 export const journeys = [
+  [
+    '咖啡店沽清与恢复',
+    '在分店切换供应状态，查看顾客菜单如何变化。',
+    [
+      ['cateindustry', '/', '打开金华店的拿铁咖啡，查看菜品详情。'],
+      [
+        'subbranch',
+        '/catering',
+        '若已登录服装店请先退出。用 cafe.chen 和预填密码登录，找到拿铁咖啡，点击「沽清」。',
+      ],
+      ['cateindustry', '/', '查看金华店菜单，确认拿铁咖啡已隐藏，美式咖啡仍可见。'],
+      ['subbranch', '/catering', '在拿铁咖啡这一行点击「恢复供应」。'],
+      ['cateindustry', '/', '确认顾客又可以看到拿铁咖啡。'],
+    ],
+  ],
   [
     '从咨询到回复',
     '顾客和品牌客服共用一条会话。',

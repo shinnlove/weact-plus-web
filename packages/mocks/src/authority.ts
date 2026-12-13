@@ -152,6 +152,7 @@ export async function authority(db: Ledger, op: string, f: Record<string, string
   const taken = (s: string) => s.toLowerCase() === login.toLowerCase()
   if (
     owned.some((g) => g !== previous && taken(g.auth_account)) ||
+    taken('cafe.chen') ||
     users.admin.some((u) => taken(u.username)) ||
     users.subbranch.some((u) => u !== seed(u.storeId) && taken(u.username))
   )

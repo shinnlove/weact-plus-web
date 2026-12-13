@@ -52,7 +52,7 @@ async function submit() {
         <p>{{ description }}</p>
         <NetworkArt :warehouse="admin" />
       </div>
-      <div class="visual-foot"><i /> {{ admin ? '品牌商品与云库分拨' : '门店库存与区域调拨' }}</div>
+      <div class="visual-foot"><i /> {{ admin ? '品牌商品与云库分拨' : '分店独立经营' }}</div>
     </section>
     <section class="login-panel">
       <form @submit.prevent="submit" class="auth" autocomplete="off">

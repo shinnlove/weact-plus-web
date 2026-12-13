@@ -14,6 +14,12 @@ try {
   }
   const click = (scope, name) =>
     scope.getByRole('button', { name, exact: true }).click({ timeout: 8000 })
+  const cafe = await open('cateindustry')
+  await expect(cafe.getByRole('heading', { name: '山岚咖啡', exact: true })).toBeVisible()
+  await click(cafe, '拿铁咖啡')
+  await expect(cafe.getByRole('dialog').getByRole('heading', { name: '拿铁咖啡' })).toBeVisible()
+  await click(cafe, '关闭详情')
+  await expect(cafe.getByRole('dialog')).not.toBeVisible()
   const mall = await open('wemall')
   await mall.getByRole('link', { name: '双面羊毛大衣', exact: true }).click()
   for (const name of ['立即购买', 'M', '确定', '填入演示地址', '选择优惠券']) await click(mall, name)
@@ -23,6 +29,8 @@ try {
   await expect(mall.getByText('待发货', { exact: true }).first()).toBeVisible()
   const branch = await open('subbranch')
   await click(branch, '进入分店后台')
+  await expect(branch.getByRole('heading', { name: '门店工作台', exact: true })).toBeVisible()
+  await expect(branch.getByRole('menuitem', { name: '菜单与菜品', exact: true })).toHaveCount(0)
   const navigate = async (scope, group, name) => {
     const item = scope.getByRole('menuitem', { name, exact: true })
     const parent = scope.getByRole('menuitem', { name: group })
@@ -138,7 +146,7 @@ try {
   await expect(mall.getByRole('article').filter({ hasText: '积分兑换' })).toContainText('余额 100')
   expect(errors).toEqual([])
   console.log(
-    '离线三端联动通过领券、下单、支付、发货、导购查询、签收返分、商品与导购评价、回复、模拟退款、积分冲回、积分兑换、自提和签收。',
+    '离线验证通过餐饮 H5 菜品详情、服装分店权限隔离及原三端领券、下单、支付、发货、导购查询、签收返分、商品与导购评价、回复、模拟退款、积分冲回、积分兑换、自提和签收。',
   )
 } finally {
   await browser.close()

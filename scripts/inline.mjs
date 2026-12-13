@@ -2,7 +2,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import * as features from './features.mjs'
 const pages = {}
-for (const app of ['admin', 'subbranch', 'wemall']) {
+for (const app of Object.keys(features.apps)) {
   const dir = new URL('../apps/' + app + '/dist-demo/', import.meta.url)
   const read = (file) => readFile(new URL(file, dir), 'utf8')
   const html = await read('index.html')
@@ -22,7 +22,7 @@ for (const app of ['admin', 'subbranch', 'wemall']) {
   await writeFile(new URL('index.html', dir), page)
 }
 
-// An offline three-app review does not need a server. Keep the standalone exports too.
+// An offline review does not need a server. Keep the standalone exports too.
 const template = await readFile(new URL('./review.html', import.meta.url), 'utf8')
 const inlineJson = (payload) => JSON.stringify(payload).replaceAll('<', '\\u003c')
 const script = await readFile(new URL('./review-navigation.js', import.meta.url), 'utf8')

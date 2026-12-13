@@ -29,13 +29,14 @@ export default defineConfig(({ mode }) => {
   const offline = mode === 'demo'
   const live = mode === 'api'
   const app = basename(process.cwd())
-  const port = app === 'wemall' ? 5175 : app === 'admin' ? 5173 : 5174
+  const h5 = ['cateindustry', 'wemall'].includes(app)
+  const port = app === 'cateindustry' ? 5176 : app === 'wemall' ? 5175 : app === 'admin' ? 5173 : 5174
   return {
     base: './',
     server: { port, host: '127.0.0.1', strictPort: true },
     plugins: [
       vue(),
-      app !== 'wemall' && Components({ dirs: [], dts: false, resolvers: [ElementPlusResolver()] }),
+      !h5 && Components({ dirs: [], dts: false, resolvers: [ElementPlusResolver()] }),
       !offline && !live && mockWorker(),
     ],
     // The UI resolver injects style entries after Vite scans the Vue source.
@@ -46,9 +47,7 @@ export default defineConfig(({ mode }) => {
         'pinia',
         'axios',
         'vue-router',
-        ...(app === 'wemall'
-          ? ['vant']
-          : ['element-plus', 'element-plus/es', 'element-plus/es/locale/lang/zh-cn']),
+        ...(h5 ? ['vant'] : ['element-plus', 'element-plus/es', 'element-plus/es/locale/lang/zh-cn']),
         '@lucide/vue',
         'msw',
         'msw/browser',

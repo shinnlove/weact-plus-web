@@ -82,6 +82,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/ui
 
+  apps/cateindustry:
+    dependencies:
+      '@weact/api':
+        specifier: workspace:*
+        version: link:../../packages/api
+      '@weact/mocks':
+        specifier: workspace:*
+        version: link:../../packages/mocks
+      '@weact/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      vant:
+        specifier: 4.10.2
+        version: 4.10.2(vue@3.5.47(typescript@5.9.3))
+
   apps/subbranch:
     dependencies:
       '@weact/api':

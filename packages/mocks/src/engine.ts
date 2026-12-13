@@ -40,20 +40,49 @@ import {
   visibleProducts,
 } from './inventory'
 
+// 餐饮演示使用独立企业和门店，不继承服装店的菜单、库存或套餐权限。
+const cafe: Profile = {
+  scope: 'subbranch',
+  username: 'cafe.chen',
+  name: '陆青',
+  role: '店长',
+  storeId: 'cafe-jinhua',
+  brand: '山岚咖啡',
+  storeName: '金华店',
+  plan: '餐饮门店',
+  menus: [{ key: 'catering', icon: 'catering', title: '菜单与菜品', path: '/catering' }],
+  permissions: ['cate-store-menu'],
+}
 export const accounts: Record<Scope, Account[]> = {
   admin: loginChoices('admin'),
-  subbranch: loginChoices('subbranch'),
+  subbranch: [
+    ...loginChoices('subbranch'),
+    {
+      username: cafe.username,
+      password: demoPassword,
+      plan: cafe.plan,
+      label: '山岚咖啡 · 金华店 · 陆青',
+    },
+  ],
 }
 
 export function createMockApi(
   scope: Scope,
   token: () => string,
   storage: Storage,
-): Omit<MerchantApi, 'postage' | 'directory' | 'authority'> {
+): Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'> {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
   function current(permission?: string) {
     const username = storage.getItem(sessionKey(token()))
+    if (
+      scope === 'subbranch' &&
+      username === cafe.username &&
+      storage.getItem(sessionKey(token()) + ':version') === 'cafe'
+    ) {
+      if (permission && !cafe.permissions.includes(permission)) fail(403, '餐饮账号无此操作权限')
+      return structuredClone(cafe)
+    }
     const user =
       scope === 'subbranch' && username
         ? branchSession(snapshot(), username, storage.getItem(sessionKey(token()) + ':version'))
@@ -79,6 +108,13 @@ export function createMockApi(
   return {
     async login(username, password) {
       if (typeof username !== 'string' || !username.trim() || !password) fail(400, '请填写账号和密码')
+      if (scope === 'subbranch' && username.trim() === cafe.username) {
+        if (password !== demoPassword) fail(401, '账号或密码不正确，请确认登录入口')
+        const id = crypto.randomUUID()
+        storage.setItem(sessionKey(id), cafe.username)
+        storage.setItem(sessionKey(id) + ':version', 'cafe')
+        return { token: id, profile: structuredClone(cafe) }
+      }
       const branch =
         scope === 'subbranch' ? await loginBranch(snapshot(), username.trim(), password) : undefined
       const user = branch?.user ?? users[scope].find((item) => item.username === username.trim())
@@ -354,7 +390,8 @@ export function createMockApi(
     },
     async reset() {
       if (current('movement:create').plan !== 'Ultra') fail(403, '仅 Ultra 演示账号可重置数据')
-      persist(seedLedger())
+      // 服装品牌重置演示数据不能改变另一家企业的菜单。
+      persist({ ...seedLedger(), catering: snapshot().catering })
     },
   }
 }
