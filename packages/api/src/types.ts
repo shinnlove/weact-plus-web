@@ -14,7 +14,7 @@ export type * from './aftercare'
 export type * from './members'
 export type * from './guides'
 export type * from './addresses'
-import type { Order, OrderAction } from './orders'
+import type { CarrierSettings, Order, OrderAction } from './orders'
 export type * from './orders'
 import type {
   CouponCampaign,
@@ -232,6 +232,8 @@ export interface MerchantApi {
   couponRecords(): Promise<CouponRecord[]>
   checkCoupon(data: CouponCheck): Promise<CouponPreview>
   redeemCoupon(data: CouponRedeem): Promise<CouponRecord>
+  carriers(): Promise<CarrierSettings>
+  updateCarriers(data: CarrierSettings): Promise<CarrierSettings>
   orders(): Promise<Order[]>
   order(id: string): Promise<Order>
   acceptOrders(items: { id: string; version: number }[]): Promise<Order[]>

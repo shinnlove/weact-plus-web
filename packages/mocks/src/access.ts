@@ -30,6 +30,7 @@ const ultra = [
   'product:import',
   'product:recycle',
   'order:cancel',
+  'carrier:manage',
   'refund:review',
   'coupon:manage',
   'coupon:redeem',
@@ -54,6 +55,7 @@ const adminOnly = new Set<Permission>([
   'product:import',
   'product:recycle',
   'order:cancel',
+  'carrier:manage',
   'refund:review',
   'coupon:manage',
 ])
@@ -101,6 +103,7 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('order:price')
     permissions.delete('redemption:write')
     permissions.delete('order:cancel')
+    permissions.delete('carrier:manage')
   }
   if (!permissions.has('movement:read')) {
     permissions.delete('movement:create')
@@ -169,6 +172,9 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
         { key: 'orders', title: admin ? '全部订单' : '本店订单', path: '/orders' },
         ...(access.has('refund:read')
           ? [{ key: 'refunds', title: admin ? '退款审核' : '本店售后', path: '/refunds' }]
+          : []),
+        ...(access.has('carrier:manage')
+          ? [{ key: 'carriers', title: '常用快递公司', path: '/carriers' }]
           : []),
       ],
     })

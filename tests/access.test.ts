@@ -42,6 +42,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
       ...(admin ? ['/categories', '/erp', '/import', '/recycle', '/allocate'] : ['/transfer']),
       '/orders',
       '/refunds',
+      ...(admin ? ['/carriers'] : []),
       '/coupons',
       '/members',
       ...(admin ? ['/points', '/points-products'] : []),
@@ -51,6 +52,8 @@ for (const scope of ['admin', 'subbranch'] as const) {
       '/movements',
     ])
     assert.equal(as(full).permissions.includes('category:write'), admin)
+    assert.equal(as(full).permissions.includes('carrier:manage'), admin)
+    assert.ok(!as('pro200').permissions.includes('carrier:manage'))
     assert.equal(as(full).permissions.includes('order:cancel'), admin)
     assert.equal(as(full).permissions.includes('coupon:manage'), admin)
     assert.equal(as(full).permissions.includes('coupon:redeem'), !admin)
@@ -61,6 +64,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
     assert.deepEqual(group?.children, [
       { key: 'orders', title: admin ? '全部订单' : '本店订单', path: '/orders' },
       { key: 'refunds', title: admin ? '退款审核' : '本店售后', path: '/refunds' },
+      ...(admin ? [{ key: 'carriers', title: '常用快递公司', path: '/carriers' }] : []),
     ])
   })
 

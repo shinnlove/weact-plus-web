@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { MerchantApi, Redemption, RedemptionAction } from '@weact/api'
+import CarrierInput from './CarrierInput.vue'
 import { failureText } from './OrderList'
 
 const { api, row, action } = defineProps<{
@@ -80,7 +81,7 @@ async function save() {
     <el-form label-position="top" :disabled="saving || stale" @submit.prevent="save">
       <template v-if="action === 'ship'">
         <el-form-item label="快递公司" required
-          ><el-input v-model="carrier" maxlength="30" placeholder="请输入快递公司"
+          ><CarrierInput v-model="carrier" :api="api" :disabled="saving || stale"
         /></el-form-item>
         <el-form-item label="快递单号" required
           ><el-input v-model="tracking" maxlength="40" placeholder="请输入快递单号"

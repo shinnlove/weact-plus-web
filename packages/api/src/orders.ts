@@ -5,6 +5,12 @@ import type { Refund } from './refunds'
 export type OrderStatus =
   'unpaid' | 'paid' | 'shipped' | 'completed' | 'cancelled' | 'refund_pending' | 'refunded'
 
+/** 按展示顺序保存。订单和兑换单各自保留发货时的公司名称。 */
+export interface CarrierSettings {
+  version: number
+  names: string[]
+}
+
 export interface OrderLine {
   productId: string
   code: string

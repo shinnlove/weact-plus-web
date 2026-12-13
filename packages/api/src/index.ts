@@ -79,6 +79,8 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     couponRecords: () => get('/coupons/records'),
     checkCoupon: (data) => post('/coupons/check', data),
     redeemCoupon: (data) => post('/coupons/redeem', data),
+    carriers: () => get('/carriers'),
+    updateCarriers: async (data) => (await http.put('/carriers', data)).data,
     orders: () => get('/orders'),
     order: (id) => get(order(id)),
     acceptOrders: (items) => post('/orders/accept', { items }),
