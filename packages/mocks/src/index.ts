@@ -27,6 +27,10 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
       return api.dashboard()
     case 'GET /stores':
       return api.stores()
+    case 'GET /categories':
+      return api.categories()
+    case 'POST /categories':
+      return api.createCategory(data)
     case 'GET /products':
       return api.products()
     case 'GET /products/recycled':
@@ -75,6 +79,12 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
       return api.move(data)
     case 'POST /reset':
       return api.reset()
+  }
+  const category = path.match(/^\/categories\/([^/]+)(\/delete)?$/)
+  if (category) {
+    const id = decodeURIComponent(category[1])
+    if (!category[2] && method.toUpperCase() === 'PUT') return api.updateCategory(id, data)
+    if (category[2] && method.toUpperCase() === 'POST') return api.deleteCategory(id, data)
   }
   const erp = path.match(/^\/erp\/([^/]+)\/products$/)
   if (method.toUpperCase() === 'GET' && erp) return api.erpProducts(decodeURIComponent(erp[1]))

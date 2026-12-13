@@ -26,6 +26,7 @@ const ultra = [
   'member:points',
   'member:program',
   'guide:write',
+  'category:write',
   'product:import',
   'product:recycle',
   'order:cancel',
@@ -47,6 +48,7 @@ const adminOnly = new Set<Permission>([
   'member:write',
   'member:points',
   'member:program',
+  'category:write',
   'product:authorize',
   'product:erp',
   'product:import',
@@ -116,6 +118,7 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('movement:create')
   }
   if (!permissions.has('product:write')) {
+    permissions.delete('category:write')
     permissions.delete('product:import')
     permissions.delete('product:recycle')
   }
@@ -140,6 +143,8 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
     menus.push({ key: 'dashboard', title: '工作台', icon: 'dashboard', path: '/dashboard' })
     catalog.push({ key: 'products', title: admin ? '商品列表' : '本店商品', path: '/products' })
   }
+  if (access.has('category:write'))
+    catalog.push({ key: 'categories', title: '商品分类', path: '/categories' })
   if (access.has('product:erp')) catalog.push({ key: 'erp', title: 'ERP 商品台账', path: '/erp' })
   if (access.has('product:import')) catalog.push({ key: 'import', title: '批量导入', path: '/import' })
   if (access.has('product:recycle')) {

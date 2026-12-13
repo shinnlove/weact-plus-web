@@ -151,7 +151,7 @@ export function importProducts(db: Ledger, rows: ImportRow[]) {
   }
   // 按旧 CSV 的未分类服装路径建款，等整批通过再替换目录。每款初始库存只计入云总库。
   const staged = { ...db, catalog: [...db.catalog] }
-  for (const group of groups.values()) saveProduct(staged, group)
+  for (const group of groups.values()) saveProduct(staged, group, undefined, 'csv')
   db.catalog = staged.catalog
   return { created: groups.size, skuCount: rows.length }
 }

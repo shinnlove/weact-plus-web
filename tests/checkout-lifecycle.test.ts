@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { CouponTicket, MallOrder, MallQuote } from '@weact/api'
 import { createMockApi } from '../packages/mocks/src/engine'
 import { dispatch } from '../packages/mocks/src'
-import { sharedLedger } from '../packages/mocks/src/ledger'
+import { ledgerKey, sharedLedger } from '../packages/mocks/src/ledger'
 import { MemoryStorage } from './memory'
 
 async function session() {
@@ -110,7 +110,7 @@ test('升级第三版保留签收、历史订单、库存与幂等记录，后�
   db.catalog[0].byStore.jinhua[1].stock = 27
   const legacy = JSON.stringify(db)
   storage.setItem('weact:demo:stock:v3', legacy)
-  storage.removeItem('weact:demo:stock:v6')
+  storage.removeItem(ledgerKey)
   const v4 = snapshot()
   assert.ok(v4.orders.find((o) => o.status === 'completed')?.signedAt)
   assert.equal(v4.orders.find((o) => o.status === 'refund_pending')?.refund?.status, 'pending')

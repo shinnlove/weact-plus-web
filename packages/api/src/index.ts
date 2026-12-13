@@ -42,6 +42,11 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     me: () => get('/me'),
     logout: () => post('/logout'),
     dashboard: () => get('/dashboard'),
+    categories: () => get('/categories'),
+    createCategory: (data) => post('/categories', data),
+    updateCategory: async (id, data) =>
+      (await http.put('/categories/' + encodeURIComponent(id), data)).data,
+    deleteCategory: (id, data) => post('/categories/' + encodeURIComponent(id) + '/delete', data),
     products: () => get('/products'),
     recycledProducts: () => get('/products/recycled'),
     batchProducts: (data) => post('/products/batch', data),

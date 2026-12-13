@@ -1,3 +1,4 @@
+import type { CategoryRow } from './categories'
 import { productCategories } from '@weact/api'
 import type { Commission, ExchangeRule, ExchangeUpdate, ProductBlock, ProductInput } from '@weact/api'
 import type { StockedProduct } from './fixtures'
@@ -106,21 +107,30 @@ function exchange(enabled: boolean, rules: ExchangeRule[]) {
   return normalized.sort((a, b) => a.level - b.level)
 }
 
-function classification(data: ProductInput, old?: StockedProduct) {
+function classification(
+  rows: CategoryRow[],
+  data: ProductInput,
+  old: StockedProduct | undefined,
+  source: 'editor' | 'csv',
+) {
   const kind = data.kind === undefined ? (old?.kind ?? 'apparel') : data.kind
   const group = productCategories.find((item) => item.value === kind)
   if (!group) fail(400, '请选择服装或普通商品')
   if (old?.kind && old.kind !== kind) fail(409, '已建商品不可变更商品类型')
-  const category = field(data.category, '分类', 32)
+  const category = field(data.category, '分类', 64)
+  if ([...category].length > 32) fail(400, '分类不能超过 32 个字符')
+  const leaves = rows.filter((row) => row.kind === kind)
   if (data.categoryId !== undefined || data.kind !== undefined) {
-    const leaf = group.children.find((child) => child.value === data.categoryId)
-    if (!leaf || leaf.label !== category) fail(400, '请选择当前商品类型下的末级分类')
-    return { kind, categoryId: leaf.value, category: leaf.label }
+    const leaf = leaves.find((child) => child.id === data.categoryId)
+    if (!leaf || leaf.name !== category) fail(400, '请选择当前商品类型下的末级分类')
+    return { kind, categoryId: leaf.id, category: leaf.name, categoryOrder: leaf.sortOrder }
   }
   // 旧接口仅有分类名称，CSV 导入的「未分类」也没有导航编号。
-  const leaf = group.children.find((child) => child.label === category)
-  if (old?.categoryId && !leaf) fail(400, '请选择当前商品类型下的末级分类')
-  return { kind, categoryId: leaf?.value, category }
+  const leaf = leaves.find((child) => child.name === category)
+  const unchangedLegacy = old && !old.categoryId && old.category === category
+  if (!leaf && !unchangedLegacy && !(source === 'csv' && category === '未分类'))
+    fail(400, '请选择当前商品类型下的末级分类')
+  return { kind, categoryId: leaf?.id, category, categoryOrder: leaf?.sortOrder }
 }
 
 const noExchange: ExchangeRule[] = [
@@ -165,8 +175,13 @@ export function checkProductExchange(data: ProductInput, allowed: boolean, produ
   }
 }
 
-export function productFields(data: ProductInput, old?: StockedProduct) {
-  const category = classification(data, old)
+export function productFields(
+  rows: CategoryRow[],
+  data: ProductInput,
+  old: StockedProduct | undefined,
+  source: 'editor' | 'csv',
+) {
+  const category = classification(rows, data, old, source)
   const required = !old && data.kind !== undefined
   const price = decimal(data.price, '零售价', 0.01)
   if (typeof data.active !== 'boolean') fail(400, '请选择商品状态')

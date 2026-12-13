@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   productCategories,
+  type Category,
   type Product,
   type MerchantApi,
   type ProductInput,
@@ -23,10 +24,39 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; saved: [product: Product] }>()
 const original = props.product
 const kind = ref<ProductKind>(original?.kind ?? 'apparel')
-const tree = computed(() => productCategories.filter((group) => group.value === kind.value))
-const categoryId = ref(
-  original?.categoryId ?? tree.value[0].children.find((c) => c.label === original?.category)?.value,
+const leaves = ref<Category[]>([])
+const categoryLoading = ref(false)
+const treeVersion = ref(0)
+const categoryError = ref('')
+const categoryId = ref(original?.categoryId)
+const tree = computed(() =>
+  productCategories
+    .filter((g) => g.value === kind.value)
+    .map((g) => ({
+      value: g.value,
+      label: g.label,
+      children: leaves.value
+        .filter((c) => c.kind === g.value)
+        .map((c) => ({ value: c.id, label: c.name })),
+    })),
 )
+async function loadCategories() {
+  categoryLoading.value = true
+  categoryError.value = ''
+  try {
+    leaves.value = await props.api.categories()
+    treeVersion.value++
+    if (!original?.categoryId && original && !categoryId.value)
+      categoryId.value = tree.value[0].children.find((c) => c.label === original.category)?.value
+    if (categoryId.value && !tree.value[0].children.some((c) => c.value === categoryId.value))
+      categoryId.value = undefined
+  } catch (e) {
+    categoryError.value = e instanceof Error ? e.message : '分类加载失败'
+  } finally {
+    categoryLoading.value = false
+  }
+}
+onMounted(loadCategories)
 watch(kind, () => {
   categoryId.value = undefined
 })
@@ -144,7 +174,7 @@ function read(): ProductInput {
   }
 }
 async function save() {
-  if (busy.value) return
+  if (busy.value || categoryLoading.value) return
   error.value = ''
   try {
     const data = read()
@@ -157,6 +187,11 @@ async function save() {
     emit('close')
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败，请稍后重试'
+    if (saving.value && error.value.includes('分类')) {
+      await loadCategories()
+      if (!categoryError.value) error.value = '分类已刷新，请核对后重新保存'
+      go(0)
+    }
   } finally {
     saving.value = false
   }
@@ -199,14 +234,27 @@ async function save() {
             <el-form-item label="商品分类" required>
               <el-tree-select
                 v-model="categoryId"
-                :key="kind"
+                :key="kind + treeVersion"
                 :data="tree"
+                :disabled="categoryLoading || !!categoryError || !tree[0].children.length"
                 node-key="value"
                 default-expand-all
                 filterable
                 placeholder="请选择末级分类"
                 aria-label="选择商品分类"
               />
+              <small v-if="categoryError" role="alert">{{ categoryError }}</small>
+              <small v-else-if="!categoryLoading && !tree[0].children.length"
+                >该类型暂无分类，请联系总店新增。</small
+              >
+              <el-button
+                v-if="categoryError || !tree[0].children.length"
+                link
+                type="primary"
+                :disabled="categoryLoading"
+                @click="loadCategories"
+                >刷新分类</el-button
+              >
             </el-form-item>
             <el-form-item label="零售价（元）" required>
               <el-input v-model="draft.price" inputmode="decimal" placeholder="请输入零售价" />
@@ -287,7 +335,11 @@ async function save() {
       <div class="footer-buttons">
         <el-switch v-model="draft.active" :disabled="busy" aria-label="是否上架" active-text="上架" />
         <el-button :disabled="busy" @click="emit('close')">取消</el-button>
-        <el-button type="primary" :disabled="working" :loading="saving" @click="save"
+        <el-button
+          type="primary"
+          :disabled="working || categoryLoading || !!categoryError"
+          :loading="saving"
+          @click="save"
           >保存商品</el-button
         >
       </div>

@@ -23,6 +23,7 @@ export type MallProduct = Pick<
   | 'code'
   | 'name'
   | 'category'
+  | 'categoryOrder'
   | 'price'
   | 'image'
   | 'tags'

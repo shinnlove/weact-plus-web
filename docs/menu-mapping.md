@@ -48,3 +48,5 @@
 兑换单需要 `redemption:read`，交付和取消还需 `redemption:write` 与 `order:write`。评价需要 `review:read`，回复需要 `review:reply`。收回 `order:read` 会移除两组权限。Pro200 可查询，Ultra 可处理。总店可查看全品牌数据，分店只可操作本店数据。线上云总店的交易由 Admin 处理。
 
 正式接口应从登录和 `/me` 返回有效的 `menus` 和 `permissions`。前端仅挂载本端已注册且出现在菜单中的路由，依据操作权限显示按钮。服务端还需对每次请求校验服务期、身份、数据归属、操作权限与业务状态。客户端隐藏菜单无法替代这些检查。
+
+云总店 Ultra 的「商品管理 → 商品分类」使用 `category:write`，写操作还需 `product:write`。允许总店商品编辑器用 `product:read` 读取可选分类，分店不能调用品牌分类维护接口。
