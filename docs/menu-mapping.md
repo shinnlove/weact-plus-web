@@ -1,0 +1,42 @@
+# 商户后台菜单与授权
+
+云总店和分店各自登录，各自接收菜单树和操作权限。演示中的四档套餐用来验证前后端接口和页面行为，正式产品的套餐权益仍需业务确认。
+
+## PHP 中的授权链路
+
+以下文件均相对原项目的 `APP/Modules/` 目录。行号指向相关逻辑的起点。
+
+| 位置                                                                                                                                                 | 原有行为                                                                                                                             | 迁移时的处理                                                           |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `Admin/Action/IndexRequestAction.class.php` 第 43 行，`Admin/Action/EnterpriseAction.class.php` 第 42 行，`Admin/Tpl/Enterprise_main.html` 第 377 行 | 云总店登录后按当前企业、服务起止日和删除标记查 `e_service_info`，按层级、排序号排列，用 `father_id` 与 `servicenav_id` 组装三级菜单  | 保留服务有效期和父子关系，由接口下发已授权的树，客户端按顺序递归渲染   |
+| `Subbranch/Action/IndexAction.class.php` 第 45 行，`Subbranch/Action/ServiceAction.class.php` 第 28 行，`Subbranch/Tpl/Service_index.html` 第 382 行 | 分店登录检查服务期与 `auth_open`。主框架从 `subservicenav` 读取全部未删除节点，按 `sub_servicenav_id` 组树，这一步没有按分店套餐过滤 | 演示中为分店增加套餐筛选，仍使用独立的分店路由和数据范围               |
+| `SuperAdmin/Action/EnterpriseAuthAction.class.php` 第 139 行和第 69 行                                                                               | 新开企业时写入 `service_version = 0`，把未删除的 `standardservice` 项写入 `enterpriseservice`。续期同步调整服务截止日                | 这两处未给出按四档套餐重算订单权益的规则                               |
+| `Admin/Action/SubbranchAuthorizeAction.class.php` 第 86 行和第 105 行                                                                                | `showServicenav` 包含三档累计条件，未返回完整结果。另有 `serlist` 批量写入企业服务的代码                                             | 这里能看出手工选择服务的意图，无法据此确定完整的增补、收回和续期优先级 |
+| `Admin/Action/NavigationMenuAction.class.php` 第 3 行                                                                                                | 维护微商城总导航、二级样式与悬浮导航，操作 `navigation` 表                                                                           | 这部分只影响顾客看到的商城导航，不参与后台授权                         |
+
+云总店 `OrderManageAction` 与分店 `ProOrderAction` 各有订单页面。新后台把查看、接单与发货、改价、取消审批拆成四个权限。云总店的 ERP 台账和批量导入对应 `Admin/Action/ProductManageAction.class.php` 第 262 行和第 270 行，商品移入回收站可见 `Admin/Action/ProductManageRequestAction.class.php` 第 1945 行。
+
+## 本地演示
+
+可在相应登录页切换演示身份，密码均为 `weact123`。每档包含上一档的能力，分店只能处理本店业务，只有收货门店可以确认收货。
+
+| 演示套餐 | 云总店账号       | 分店账号                                     | 本档增加的能力                                                                |
+| -------- | ---------------- | -------------------------------------------- | ----------------------------------------------------------------------------- |
+| Plus     | `suchuan.plus`   | `jinhua.plus`                                | 工作台、商品查看与本端允许的商品维护                                          |
+| Pro100   | `suchuan.pro100` | `jinhua.pro100`                              | 订单管理。总店查看全部订单，分店查看本店订单，按订单状态执行接单、发货等操作  |
+| Pro200   | `suchuan.pro200` | `jinhua.pro200`                              | 订单改价、库存单据。总店可查看 ERP 台账、授权商品和分拨，分店可区域调拨和收货 |
+| Ultra    | `suchuan.ops`    | `jinhua.chen`、`hangzhou.lin`、`shanghai.wu` | 总店增加批量导入、商品回收站及取消审批。分店沿用 Pro200 的功能范围            |
+
+| 与标准账号对照                        | 预期结果                                                                   |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| `suchuan.extra` 与 `suchuan.plus`     | 手工增补 `order:read` 后可见“订单管理 → 全部订单”，仅可查看                |
+| `suchuan.limited` 与 `suchuan.pro200` | 收回 `order:read` 后，订单菜单与依赖的操作权限一并移除。商品和分拨不受影响 |
+| `jinhua.limited` 与 `jinhua.pro200`   | 仅收回 `order:price`，仍可查看、接单和发货                                 |
+| `suchuan.read`、`jinhua.read`         | 只读账号可以查看工作台和商品，无写入权限                                   |
+| `suchuan.expired`、`jinhua.expired`   | 服务过期，登录被拒绝                                                       |
+
+## 授权边界
+
+演示账号和手工调整记录在 `packages/mocks/src/fixtures.ts`，调整直接随账号配置，当前没有超管授权编辑页面。`packages/mocks/src/access.ts` 按套餐取基础权限，加上手工增补，再移除手工收回项。同一权限同时增补和收回时，收回生效。随后限定后台、角色和操作依赖，最后只为有可见子项的栏目生成父菜单。
+
+正式接口应从登录和 `/me` 返回有效的 `menus` 和 `permissions`。前端仅挂载本端已注册且出现在菜单中的路由，依据操作权限显示按钮。服务端还需对每次请求校验服务期、身份、数据归属、操作权限与业务状态。客户端隐藏菜单无法替代这些检查。
