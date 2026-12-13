@@ -3,6 +3,8 @@ import type { MerchantApi, Scope } from './types'
 export * from './types'
 export * from './mall'
 export * from './trade'
+export * from './authority'
+import { authorityClient } from './authority'
 export * from './directory'
 import { directoryAdmin } from './directory'
 import { postageClient } from './trade'
@@ -46,6 +48,7 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     login: (username, password) => post('/login', { username, password }),
     me: () => get('/me'),
     logout: () => post('/logout'),
+    authority: authorityClient(options),
     directory: directoryAdmin(options),
     postage: postageClient(options),
     dashboard: () => get('/dashboard'),

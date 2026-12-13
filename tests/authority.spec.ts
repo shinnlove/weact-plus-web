@@ -1,0 +1,66 @@
+import { test, expect, type Page } from '@playwright/test'
+const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
+async function start(page: Page) {
+  await page.goto('/admin/')
+  await button(page, '进入云总店后台').click()
+  await button(page, '查看已授权服务').click()
+  const menu = page.getByRole('dialog', { name: '已授权服务' })
+  await expect(menu).toContainText('今日用券')
+  await menu.getByRole('link', { name: '分店授权' }).click()
+  await expect(page).toHaveURL(/#\/authority$/)
+}
+test('从企业授权菜单关闭金华账号，旧会话失效，恢复后分店重新登录', async ({ page, context }) => {
+  const branch = await context.newPage()
+  await branch.goto('/subbranch/')
+  await button(branch, '进入分店后台').click()
+  await expect(branch).toHaveURL(/#\/dashboard$/)
+  await start(page)
+  const row = page.getByRole('row').filter({ hasText: 'jinhua.chen' })
+  await page.getByPlaceholder('输入分店名称或账号').fill('金华')
+  await button(page, '查询').click()
+  await expect(page.getByText('hangzhou.lin')).toHaveCount(0)
+  for (const [name, status] of [
+    ['关闭授权', '已关闭'],
+    ['开启授权', '已开启'],
+  ]) {
+    await row.locator('.el-checkbox').click()
+    await button(page, name).click()
+    await button(page, '确认变更').click()
+    await expect(row).toContainText(status)
+    if (name === '关闭授权') {
+      await branch.reload()
+      await expect(branch).toHaveURL(/#\/login/)
+    }
+  }
+  await button(branch, '进入分店后台').click()
+  await expect(branch).toHaveURL(/#\/dashboard/)
+  await expect(branch.locator('.identity')).toContainText('金华')
+})
+test('编辑账号保留密码，重复账号由服务拒绝，移除后可重新授权', async ({ page }) => {
+  await start(page)
+  const row = page.getByRole('row').filter({ hasText: '上海静安店' })
+  await row.getByText('编辑').click()
+  const dialog = page.getByRole('dialog', { name: '编辑授权' })
+  await expect(dialog.getByLabel('门店密码')).toHaveValue('')
+  await dialog.getByLabel('授权账号').fill('hangzhou.lin')
+  await button(page, '保存授权').click()
+  await expect(dialog).toContainText('授权账号已存在')
+  await dialog.getByLabel('授权账号').fill('store.sample')
+  await button(page, '保存授权').click()
+  await expect(row).toContainText('store.sample')
+  await row.locator('.el-checkbox').click()
+  await button(page, '删除授权').click()
+  await button(page, '确认变更').click()
+  await expect(row).toHaveCount(0)
+  await button(page, '新增授权').click()
+  const add = page.getByRole('dialog', { name: '新增授权' })
+  await add.locator('.el-select').click()
+  await page.getByRole('option', { name: '上海静安店' }).click()
+  await add.getByLabel('授权账号').fill('store.sample')
+  await add.getByLabel('门店密码').fill('abc')
+  await button(page, '保存授权').click()
+  await expect(add).toContainText('UTF-8')
+  await add.getByLabel('门店密码').fill('demo-pass-13')
+  await button(page, '保存授权').click()
+  await expect(row).toContainText('已关闭')
+})

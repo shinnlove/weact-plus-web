@@ -55,7 +55,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
       ...(admin ? ['/support'] : []),
       '/reviews',
       '/movements',
-      ...(admin ? ['/branches'] : []),
+      ...(admin ? ['/branches', '/authority'] : []),
     ])
     assert.equal(as(full).permissions.includes('category:write'), admin)
     assert.equal(as(full).permissions.includes('carrier:manage'), admin)

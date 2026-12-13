@@ -20,6 +20,7 @@ import { coupons, createCoupon, stopCoupon, couponRecords, checkCoupon, redeemCo
 import { sharedLedger } from './ledger'
 import { dashboard } from './dashboard'
 import type { Account, MerchantApi, Profile, Scope } from '@weact/api'
+import { branchSession, loginBranch } from './authority'
 import { demoPassword, loginChoices, profileFor, seedLedger, users } from './fixtures'
 import type { Ledger } from './fixtures'
 import { carriers, updateCarriers } from './carriers'
@@ -48,12 +49,15 @@ export function createMockApi(
   scope: Scope,
   token: () => string,
   storage: Storage,
-): Omit<MerchantApi, 'postage' | 'directory'> {
+): Omit<MerchantApi, 'postage' | 'directory' | 'authority'> {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
   function current(permission?: string) {
     const username = storage.getItem(sessionKey(token()))
-    const user = users[scope].find((item) => item.username === username)
+    const user =
+      scope === 'subbranch' && username
+        ? branchSession(snapshot(), username, storage.getItem(sessionKey(token()) + ':version'))
+        : users[scope].find((item) => item.username === username)
     if (!user) fail(401, '登录已失效，请重新登录')
     if (user.plan === '已过期') fail(403, '品牌服务已过期，请联系管理员续期')
     const actor = profileFor(scope, user)
@@ -75,11 +79,14 @@ export function createMockApi(
   return {
     async login(username, password) {
       if (typeof username !== 'string' || !username.trim() || !password) fail(400, '请填写账号和密码')
-      const user = users[scope].find((item) => item.username === username.trim())
-      if (!user || password !== demoPassword) fail(401, '账号或密码不正确，请确认登录入口')
+      const branch =
+        scope === 'subbranch' ? await loginBranch(snapshot(), username.trim(), password) : undefined
+      const user = branch?.user ?? users[scope].find((item) => item.username === username.trim())
+      if (!user || (!branch && password !== demoPassword)) fail(401, '账号或密码不正确，请确认登录入口')
       if (user.plan === '已过期') fail(403, '品牌服务已过期，请联系管理员续期')
       const id = crypto.randomUUID()
       storage.setItem(sessionKey(id), user.username)
+      if (branch?.version) storage.setItem(sessionKey(id) + ':version', branch.version)
       return { token: id, profile: profileFor(scope, user) }
     },
     async me() {
@@ -87,6 +94,7 @@ export function createMockApi(
     },
     async logout() {
       current()
+      storage.removeItem(sessionKey(token()) + ':version')
       storage.removeItem(sessionKey(token()))
     },
     async dashboard() {

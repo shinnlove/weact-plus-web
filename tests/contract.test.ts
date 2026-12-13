@@ -425,7 +425,10 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     .map((key) => 'mall' + key[0].toUpperCase() + key.slice(1))
   assert.deepEqual(
     operations.sort(),
-    [...Object.keys(admin).filter((k) => k !== 'postage' && k !== 'directory'), ...mallIds].sort(),
+    [
+      ...Object.keys(admin).filter((k) => k !== 'postage' && k !== 'directory' && k !== 'authority'),
+      ...mallIds,
+    ].sort(),
   )
   assert.deepEqual([...seen].sort(), operations)
 })

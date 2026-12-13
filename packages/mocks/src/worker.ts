@@ -12,7 +12,12 @@ export async function startWorker(scope: MockScope) {
       ...(scope === 'wemall'
         ? ['/WeMall/*', '/Home/*']
         : scope === 'admin'
-          ? ['/Admin/OrderManageRequest/*', '/Admin/SubbranchRequest/*']
+          ? [
+              '/Admin/OrderManageRequest/*',
+              '/Admin/SubbranchRequest/*',
+              '/Admin/SubbranchAuthorizeRequest/*',
+              '/Admin/Enterprise/main',
+            ]
           : []),
     ].map((pattern) =>
       // MSW 的字符串路径忽略大小写，不能把 /wemall/assets 当成 /WeMall 接口。

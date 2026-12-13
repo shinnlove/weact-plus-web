@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Menu } from '@weact/api'
 import {
+  KeyRound,
   Store,
   Gift,
   Headset,
@@ -16,6 +17,7 @@ import {
 } from '@lucide/vue'
 defineProps<{ items: Menu[]; child?: boolean }>()
 const icons: Record<string, typeof Package> = {
+  authority: KeyRound,
   branches: Store,
   dashboard: LayoutDashboard,
   products: Package,

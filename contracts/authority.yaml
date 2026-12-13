@@ -1,0 +1,402 @@
+openapi: 3.0.3
+info:
+  title: 微动企业服务与分店账号授权
+  version: '13'
+  description: weact-plus 444e030。使用商户会话与 auth/status 的 CSRF 令牌。表单默认 POST。
+paths:
+  /auth/status:
+    get:
+      operationId: session
+      responses:
+        '200':
+          description: 当前会话
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  csrfToken:
+                    type: string
+                    nullable: true
+                required:
+                  - authenticated
+  /Admin/Enterprise/main:
+    get:
+      operationId: main
+      responses:
+        '200':
+          description: 当前企业有效服务树与统计，menus 与 servicenavlist 同源
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  errCode:
+                    type: integer
+                  errMsg:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      menus:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Node'
+                      servicenavlist:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Node'
+                      allcuscount:
+                        type: integer
+                      todaycuscount:
+                        type: integer
+                      couponcount:
+                        type: integer
+                    required:
+                      - menus
+                      - servicenavlist
+                      - allcuscount
+                      - todaycuscount
+                      - couponcount
+                required:
+                  - errCode
+                  - errMsg
+        default:
+          description: 未登录或非企业身份
+  /Admin/SubbranchAuthorizeRequest/read:
+    post:
+      operationId: read
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                page:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                rows:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                sort:
+                  type: string
+                  enum:
+                    - auth_id
+                    - auth_time
+                    - auth_open
+                    - subbranch_name
+                    - auth_account
+                order:
+                  type: string
+      responses:
+        '200':
+          description: 仅本企业，按 auth_time 降序，列表不回传密码
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  rows:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Authority'
+                required:
+                  - total
+                  - rows
+        default:
+          description: 400 参数错误，401/403 无有效授权，404 授权或门店不存在，409 账号冲突或历史授权需重置密码
+  /Admin/SubbranchAuthorizeRequest/searchSubAuthority:
+    post:
+      operationId: searchSubAuthority
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                page:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                rows:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                sort:
+                  type: string
+                  enum:
+                    - auth_id
+                    - auth_time
+                    - auth_open
+                    - subbranch_name
+                    - auth_account
+                order:
+                  type: string
+                searchcondition:
+                  type: string
+                  enum:
+                    - auth_account
+                    - subbranch_name
+                searchcontent:
+                  type: string
+      responses:
+        '200':
+          description: 仅本企业，按 auth_time 降序，列表不回传密码
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  rows:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Authority'
+                required:
+                  - total
+                  - rows
+        default:
+          description: 400 参数错误，401/403 无有效授权，404 授权或门店不存在，409 账号冲突或历史授权需重置密码
+  /Admin/SubbranchAuthorizeRequest/addAuthorityConfirm:
+    post:
+      operationId: addAuthorityConfirm
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                aid:
+                  type: string
+                cus:
+                  type: string
+                aac:
+                  type: string
+                  maxLength: 50
+                apa:
+                  type: string
+                  writeOnly: true
+                  description: 8 至 72 个 UTF-8 字节，编辑时可留空保留原密码
+                iop:
+                  type: string
+                  enum:
+                    - '0'
+                    - '1'
+              required:
+                - cus
+                - aac
+                - apa
+      responses:
+        '200':
+          description: 新增成功含 auth_id。10004 门店已有授权，10005 授权账号已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 参数错误，401/403 无有效授权，404 授权或门店不存在，409 账号冲突或历史授权需重置密码
+  /Admin/SubbranchAuthorizeRequest/editAuthorityConfirm:
+    post:
+      operationId: editAuthorityConfirm
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                aid:
+                  type: string
+                aac:
+                  type: string
+                  maxLength: 50
+                apa:
+                  type: string
+                  writeOnly: true
+                  description: 8 至 72 个 UTF-8 字节，编辑时可留空保留原密码
+                iop:
+                  type: string
+                  enum:
+                    - '0'
+                    - '1'
+              required:
+                - aid
+                - aac
+      responses:
+        '200':
+          description: 新增成功含 auth_id。10004 门店已有授权，10005 授权账号已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 参数错误，401/403 无有效授权，404 授权或门店不存在，409 账号冲突或历史授权需重置密码
+  /Admin/SubbranchAuthorizeRequest/isOpenAuthority:
+    post:
+      operationId: isOpenAuthority
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                rowdata:
+                  type: string
+                type:
+                  type: string
+                  enum:
+                    - 'on'
+                    - 'off'
+              required:
+                - rowdata
+                - type
+      responses:
+        '200':
+          description: 逗号分隔授权编号，开关仅作用于这些分店账号
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 参数错误，401/403 无有效授权，404 授权或门店不存在，409 账号冲突或历史授权需重置密码
+  /Admin/SubbranchAuthorizeRequest/deleteAuthority:
+    post:
+      operationId: deleteAuthority
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                rowdata:
+                  type: string
+              required:
+                - rowdata
+      responses:
+        '200':
+          description: 撤销分店授权，保留门店
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 参数错误，401/403 无有效授权，404 授权或门店不存在，409 账号冲突或历史授权需重置密码
+components:
+  schemas:
+    Authority:
+      type: object
+      properties:
+        auth_id:
+          type: string
+        e_id:
+          type: string
+        subbranch_id:
+          type: string
+        subbranch_name:
+          type: string
+        auth_account:
+          type: string
+        auth_time:
+          type: string
+        auth_open:
+          type: integer
+          enum:
+            - 0
+            - 1
+      required:
+        - auth_id
+        - e_id
+        - subbranch_id
+        - subbranch_name
+        - auth_account
+        - auth_time
+        - auth_open
+    Result:
+      type: object
+      properties:
+        errCode:
+          type: integer
+        errMsg:
+          type: string
+        auth_id:
+          type: string
+      required:
+        - errCode
+        - errMsg
+    Node:
+      type: object
+      properties:
+        servicenav_id:
+          type: string
+        father_id:
+          type: string
+        servicenav_name:
+          type: string
+        menu_name:
+          type: string
+        action:
+          type: string
+          nullable: true
+        action_name:
+          type: string
+          nullable: true
+        nav_level:
+          type: integer
+        sort:
+          type: integer
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/Node'
+      required:
+        - servicenav_id
+        - father_id
+        - servicenav_name

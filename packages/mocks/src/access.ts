@@ -36,6 +36,7 @@ const ultra = [
   'product:recycle',
   'order:cancel',
   'directory:manage',
+  'authority:manage',
   'carrier:manage',
   'refund:review',
   'coupon:manage',
@@ -67,6 +68,7 @@ const adminOnly = new Set<Permission>([
   'product:recycle',
   'order:cancel',
   'directory:manage',
+  'authority:manage',
   'carrier:manage',
   'refund:review',
   'coupon:manage',
@@ -250,5 +252,7 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
   }
   if (admin && access.has('directory:manage'))
     menus.push({ key: 'branches', icon: 'branches', title: '分店管理', path: '/branches' })
+  if (admin && access.has('authority:manage') && access.has('directory:manage'))
+    menus.push({ key: 'authority', icon: 'authority', title: '分店授权', path: '/authority' })
   return { menus, permissions: [...access] }
 }

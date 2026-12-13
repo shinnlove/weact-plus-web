@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ServiceMenu from './ServiceMenu.vue'
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
@@ -143,6 +144,7 @@ function todoIcon(label: string) {
     <div class="page-head dash-head">
       <div class="title-group">
         <h1>{{ isAdmin ? '经营工作台' : '门店工作台' }}</h1>
+        <ServiceMenu v-if="isAdmin" :api="api" :profile="profile" />
         <span v-if="dayLabel">{{ dayLabel }}</span>
         <button class="refresh" type="button" :disabled="busy" title="刷新工作台" @click="refresh">
           <RefreshCw :size="14" :class="{ spinning: busy }" aria-hidden="true" />

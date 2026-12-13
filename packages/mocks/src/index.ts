@@ -1,3 +1,4 @@
+import { authority, services } from './authority'
 import { manageDirectory, customerDirectory, shopUpload } from './directory'
 import { addresses } from './addresses'
 import { customerId } from './mall'
@@ -24,7 +25,7 @@ interface MockRequest {
 }
 
 async function route(
-  api: Omit<MerchantApi, 'postage' | 'directory'>,
+  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority'>,
   { method, path, body }: MockRequest,
 ) {
   const data = body ? JSON.parse(body) : {}
@@ -209,7 +210,7 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
           return {
             authenticated: true,
             csrfToken,
-            role: profile ? 'MERCHANT' : 'CUSTOMER',
+            role: profile ? (scope === 'admin' ? 'MERCHANT' : 'BRANCH') : 'CUSTOMER',
             userId: profile?.username ?? 'demo-customer',
             tenantId: 'demo',
             branchId: profile?.storeId ?? null,
@@ -217,6 +218,24 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
         if (methodName === 'POST' && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
         const { snapshot, persist } = sharedLedger(storage)
         const db = snapshot()
+        if (req.path === '/Admin/Enterprise/main' && methodName === 'GET') {
+          if (scope !== 'admin' || !profile) fail(403, '仅云总店可查询企业菜单')
+          return services(db, profile)
+        }
+        if (req.path.startsWith('/Admin/SubbranchAuthorizeRequest/') && methodName === 'POST') {
+          if (
+            scope !== 'admin' ||
+            !profile?.permissions.includes('authority:manage') ||
+            !profile.permissions.includes('directory:manage')
+          )
+            fail(403, '无权管理分店账号')
+          if (req.contentType?.split(';')[0] !== 'application/x-www-form-urlencoded')
+            fail(415, '请求格式不匹配')
+          const op = req.path.split('/').pop()!
+          const result = await authority(db, op, Object.fromEntries(new URLSearchParams(req.body)))
+          if ('errCode' in result && result.errCode === 0) persist(db)
+          return result
+        }
         if (req.path.startsWith('/Admin/SubbranchRequest/') && methodName === 'POST') {
           if (scope !== 'admin' || !profile?.permissions.includes('directory:manage'))
             fail(403, '无权管理该品牌的分店')
