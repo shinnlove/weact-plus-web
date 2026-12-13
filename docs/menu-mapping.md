@@ -52,3 +52,5 @@
 云总店 Ultra 的「商品管理 → 商品分类」使用 `category:write`，写操作还需 `product:write`。允许总店商品编辑器用 `product:read` 读取可选分类，分店不能调用品牌分类维护接口。
 
 「订单管理 → 常用快递公司」由云总店 Ultra 使用 `carrier:manage` 管理。两个后台具备 `order:write` 的账号可在发货和修改物流时读取列表，保留手工输入。
+
+「在线客服」由总店统一接待。Pro200 可查看品牌咨询和快捷回复，Ultra 另有 `support:reply` 与 `support:templates`，可回复、标记解决和维护快捷回复。分店账号无法进入品牌客服，WeMall 顾客只能读取自己的咨询。

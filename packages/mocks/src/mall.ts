@@ -2,6 +2,8 @@ import type {
   MallCheckout,
   RedemptionDraft,
   MallRedemptionAction,
+  SupportDraft,
+  SupportFollowup,
   ReviewDraft,
   GuideSelection,
   ProfileUpdate,
@@ -18,6 +20,7 @@ import { mallGuides, orderGuideId, selectGuide } from './guides'
 import { memberCenter, updateProfile, syncOrderPoints, requireActiveMember } from './members'
 import { addresses, saveAddress, deleteAddress } from './addresses'
 import { mallRedemptions, redeemPoints, actOnMallRedemption } from './redemptions'
+import { customerSupport, askSupport, followSupport } from './support'
 import { orderReviews, submitReview, productReviews, guideReviews } from './reviews'
 import { onShelf } from './shelf'
 import { mallStores, type Ledger, type StockedProduct } from './fixtures'
@@ -451,6 +454,7 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (path === '/addresses') return addresses(db, customerId)
     if (path === '/stores') return structuredClone(mallStores)
     if (path === '/redemptions') return mallRedemptions(db, customerId)
+    if (path === '/support') return customerSupport(db, customerId)
     const scores = path.match(/^\/orders\/([^/]+)\/reviews$/)
     if (scores) return orderReviews(db, customerId, decode(scores[1]))
     const publicReviews = path.match(/^\/stores\/([^/]+)\/(products|guides)\/([^/]+)\/reviews$/)
@@ -480,6 +484,9 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     const redemption = path.match(/^\/redemptions\/([^/]+)\/actions$/)
     if (redemption)
       return actOnMallRedemption(db, customerId, decode(redemption[1]), data as MallRedemptionAction)
+    if (path === '/support') return askSupport(db, customerId, data as SupportDraft)
+    const support = path.match(/^\/support\/([^/]+)\/messages$/)
+    if (support) return followSupport(db, customerId, decode(support[1]), data as SupportFollowup)
     const review = path.match(/^\/orders\/([^/]+)\/reviews$/)
     if (review) return submitReview(db, customerId, decode(review[1]), data as ReviewDraft)
     if (path === '/addresses') return saveAddress(db, customerId, data)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   Gift,
+  Headset,
   Star,
   ChevronRight,
   Heart,
@@ -70,6 +71,9 @@ const statuses = [
       <RouterLink class="row" to="/profile">
         <UserRound :size="19" /><span class="stretch">编辑个人资料</span><ChevronRight :size="16" />
       </RouterLink>
+      <RouterLink class="row" to="/support"
+        ><Headset :size="19" /><span class="stretch">在线客服</span><ChevronRight :size="16"
+      /></RouterLink>
       <RouterLink class="row" to="/orders?status=awaiting_review">
         <Star :size="19" /><span class="stretch">待评价</span><ChevronRight :size="16" />
       </RouterLink>

@@ -55,6 +55,15 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     erpProducts: (storeId) => get('/erp/' + encodeURIComponent(storeId) + '/products'),
     redemptions: () => get('/redemptions'),
     actOnRedemption: (id, data) => post('/redemptions/' + encodeURIComponent(id) + '/actions', data),
+    support: () => get('/support'),
+    actOnSupport: (id, data) => post('/support/' + encodeURIComponent(id) + '/actions', data),
+    savedReplies: () => get('/support-replies'),
+    createReply: (data) => post('/support-replies', data),
+    updateReply: async (id, data) =>
+      (await http.put('/support-replies/' + encodeURIComponent(id), data)).data,
+    removeReply: async (id, version) => {
+      await post('/support-replies/' + encodeURIComponent(id) + '/remove', { version })
+    },
     reviews: () => get('/reviews'),
     replyReview: (id, data) => post('/reviews/' + encodeURIComponent(id) + '/reply', data),
     members: () => get('/members'),

@@ -272,6 +272,7 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   assert.equal(credited.member.points, initialBalance + 20)
   assert.equal(credited.entries.find((e) => e.orderNumber === completed.number)?.type, 'earn')
 
+  await verifySupport(admin, mall)
   // 评价后订单版本推进，商家回复不会再次改变订单版本。
   const rated = await verifyOrderReviews(admin, branch, mall, completed.id, completed.version)
   // 收货后申请退款，分店可查询，总店验收后审核。
@@ -930,6 +931,47 @@ test('商城导购资料和积分流水通过响应契约隔离内部信息', ()
   }
 })
 
+async function verifySupport(admin: MerchantApi, mall: MallApi) {
+  const thread = await mall.askSupport({
+    storeId: 'online',
+    title: '衣服保养',
+    category: '商品咨询',
+    urgent: false,
+    content: '可以用洗衣机吗？',
+  })
+  assert.deepEqual(
+    (await admin.support()).find((t) => t.id === thread.id),
+    thread,
+  )
+  const shortcut = await admin.createReply({ keyword: '保养', content: '建议干洗' })
+  const edited = await admin.updateReply(shortcut.id, {
+    version: shortcut.version,
+    keyword: '保养',
+    content: '建议送至专业干洗店',
+  })
+  assert.deepEqual(
+    (await admin.savedReplies()).find((r) => r.id === edited.id),
+    edited,
+  )
+  const replied = await admin.actOnSupport(thread.id, {
+    version: thread.version,
+    type: 'reply',
+    content: edited.content,
+  })
+  await admin.removeReply(edited.id, edited.version)
+  assert.ok(!(await admin.savedReplies()).some((r) => r.id === edited.id))
+  assert.deepEqual(
+    (await mall.support()).find((t) => t.id === thread.id),
+    replied,
+  )
+  const question = await mall.followSupport(thread.id, {
+    version: replied.version,
+    content: '适合烘干吗？',
+  })
+  assert.equal(question.messages[1].content, edited.content)
+  assert.equal(question.status, 'pending')
+}
+
 async function verifyOrderReviews(
   admin: MerchantApi,
   branch: MerchantApi,
@@ -1132,6 +1174,56 @@ test('线上云总店拒绝导购和自提，分店与只读账号不可处理�
   await request('admin', admin, 'post', action, 409, { ...cancel, version: 2 }, created.id)
   await request('admin', admin, 'post', action, 200, cancel, created.id)
   await request('wemall', customer, 'post', action, 409, cancel, created.id)
+})
+
+test('咨询接口拒绝跨身份、越权、非法字段和过期版本', async () => {
+  const { admin, branch, customer, request } = await scopedRequests()
+  const { schemas } = spec.components
+  await request('wemall', admin, 'get', '/support', 401)
+  await request('admin', customer, 'get', '/support', 401)
+  await request('subbranch', branch, 'get', '/support', 403)
+  await request('subbranch', branch, 'get', '/support-replies', 403)
+  await request('wemall', customer, 'post', '/support', 'invalidBody', {
+    ...schemas.SupportDraft.example,
+    owner: 'M1002',
+  })
+  await request(
+    'wemall',
+    customer,
+    'post',
+    '/support/{id}/messages',
+    404,
+    schemas.SupportFollowup.example,
+    'CS1002',
+  )
+  await request(
+    'admin',
+    admin,
+    'post',
+    '/support/{id}/actions',
+    409,
+    schemas.SupportAction.example,
+    'CS1001',
+  )
+  await request(
+    'admin',
+    admin,
+    'post',
+    '/support/{id}/actions',
+    200,
+    { type: 'resolve', version: 2 },
+    'CS1001',
+  )
+  await request(
+    'admin',
+    admin,
+    'post',
+    '/support/{id}/actions',
+    'invalidBody',
+    { type: 'resolve', version: 3, content: '额外文本' },
+    'CS1001',
+  )
+  await request('admin', admin, 'post', '/support-replies/{id}/remove', 409, { version: 100 }, 'QR1001')
 })
 
 test('评价仅订单本人可提交，回复限制门店、权限与版本', async () => {

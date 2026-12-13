@@ -6,6 +6,9 @@ import type {
   Redemption,
   RedemptionDraft,
   MallRedemptionAction,
+  SupportThread,
+  SupportDraft,
+  SupportFollowup,
   Review,
   ReviewDraft,
   MallGuide,
@@ -106,6 +109,9 @@ export interface MallApi {
   redemptions(): Promise<Redemption[]>
   redeemPoints(data: RedemptionDraft): Promise<Redemption>
   actOnRedemption(id: string, data: MallRedemptionAction): Promise<Redemption>
+  support(): Promise<SupportThread[]>
+  askSupport(data: SupportDraft): Promise<SupportThread>
+  followSupport(id: string, data: SupportFollowup): Promise<SupportThread>
   submitReview(id: string, data: ReviewDraft): Promise<Review[]>
   orderReviews(id: string): Promise<Review[]>
   productReviews(storeId: string, id: string): Promise<Review[]>
@@ -169,6 +175,9 @@ export function createMallClient(options: {
     redemptions: () => get('/redemptions'),
     redeemPoints: (data) => post('/redemptions', data),
     actOnRedemption: (id, data) => post('/redemptions/' + encodeURIComponent(id) + '/actions', data),
+    support: () => get('/support'),
+    askSupport: (data) => post('/support', data),
+    followSupport: (id, data) => post('/support/' + encodeURIComponent(id) + '/messages', data),
     submitReview: (id, data) => post(order(id) + '/reviews', data),
     orderReviews: (id) => get(order(id) + '/reviews'),
     productReviews: (storeId, id) =>

@@ -34,6 +34,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
       '/members',
       '/guides',
       '/redemptions',
+      ...(admin ? ['/support'] : []),
       '/reviews',
       '/movements',
     ])
@@ -48,6 +49,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
       ...(admin ? ['/points', '/points-products'] : []),
       '/guides',
       '/redemptions',
+      ...(admin ? ['/support'] : []),
       '/reviews',
       '/movements',
     ])
@@ -171,6 +173,7 @@ test('逐个身份对照登录、刷新、工作台待办和对应菜单的实�
         '/members': () => api.members(),
         '/points': () => api.memberPoints('demo-customer'),
         '/redemptions': () => api.redemptions(),
+        '/support': () => api.support(),
         '/reviews': () => api.reviews(),
         '/guides': () => api.guides(),
         '/orders': () => api.orders(),

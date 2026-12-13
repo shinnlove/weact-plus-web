@@ -9,6 +9,8 @@ import type {
   PointsEntry,
 } from './members'
 import type { Guide, GuideDraft, GuideEdit, GuideStatus } from './guides'
+import type { SupportThread, SupportAction, SavedReply, ReplyDraft } from './support'
+export * from './support'
 import type { Redemption, RedemptionAction, MerchantReview, ReviewReply } from './aftercare'
 export type * from './aftercare'
 export type * from './members'
@@ -208,6 +210,12 @@ export interface MerchantApi {
   dashboard(): Promise<Dashboard>
   redemptions(): Promise<Redemption[]>
   actOnRedemption(id: string, data: RedemptionAction): Promise<Redemption>
+  support(): Promise<SupportThread[]>
+  actOnSupport(id: string, data: SupportAction): Promise<SupportThread>
+  savedReplies(): Promise<SavedReply[]>
+  createReply(data: ReplyDraft): Promise<SavedReply>
+  updateReply(id: string, data: ReplyDraft & { version: number }): Promise<SavedReply>
+  removeReply(id: string, version: number): Promise<void>
   reviews(): Promise<MerchantReview[]>
   replyReview(id: string, data: ReviewReply): Promise<MerchantReview>
   members(): Promise<(Member | BranchMember)[]>

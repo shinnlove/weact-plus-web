@@ -2,6 +2,7 @@
 import type { Menu } from '@weact/api'
 import {
   Gift,
+  Headset,
   MessageSquareText,
   LayoutDashboard,
   Package,
@@ -20,6 +21,7 @@ const icons: Record<string, typeof Package> = {
   orders: ShoppingBag,
   coupons: TicketPercent,
   redemptions: Gift,
+  support: Headset,
   reviews: MessageSquareText,
   members: UsersRound,
   guides: UserRoundCheck,
