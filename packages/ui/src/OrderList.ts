@@ -94,10 +94,17 @@ export function downloadOrders(title: string, orders: Order[]) {
       '下单提成快照（元）',
       '下单返分快照',
       '买家留言',
+      '优惠券',
+      '抵扣额（元）',
+      '售后状态',
+      '退款额（元）',
+      '实收净额（元）',
     ].join(','),
   ]
   for (const order of orders) {
     const delivery = order.logistics
+    const refund = order.status === 'refunded' ? (order.refund?.amount ?? order.paidAmount) : 0
+    const net = (Math.round(order.paidAmount * 100) - Math.round(refund * 100)) / 100
     const items = order.items
       .map((i) => [i.code, i.name, i.color, i.size, '×' + i.quantity].join(' '))
       .join(' / ')
@@ -129,6 +136,13 @@ export function downloadOrders(title: string, orders: Order[]) {
         order.commission ?? '',
         order.rewardPoints ?? '',
         order.buyerNote || '',
+        order.coupon?.name ?? '',
+        order.coupon?.amount ?? 0,
+        order.refund
+          ? { pending: '待审核', rejected: '已驳回', refunded: '已退款' }[order.refund.status]
+          : '',
+        refund,
+        net,
       ]
         .map(csvCell)
         .join(','),

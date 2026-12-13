@@ -6,6 +6,8 @@ import App from './App.vue'
 void start('admin', App, {
   '/dashboard': Dashboard,
   '/orders': () => import('./pages/Orders.vue'),
+  '/refunds': () => import('@weact/ui/RefundTable.vue'),
+  '/coupons': () => import('./pages/Coupons.vue'),
   '/products': () => import('./pages/Products.vue'),
   '/erp': () => import('./pages/Erp.vue'),
   '/import': () => import('./pages/Import.vue'),

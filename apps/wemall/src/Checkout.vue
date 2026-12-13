@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { MapPin, ChevronRight, Truck, Store, UserRoundCheck } from '@lucide/vue'
-import { Loading as VanLoading } from 'vant'
+import { MapPin, ChevronRight, Truck, Store, TicketPercent, UserRoundCheck } from '@lucide/vue'
+import { Loading as VanLoading, Popup as VanPopup } from 'vant'
 import type { MallQuote, MallSelection } from '@weact/api'
 import { api, demo, productPath, orderPath, useShop } from './shop'
 import { money, errorText } from './format'
 import PageHeader from './PageHeader.vue'
 import OrderLines from './OrderLines.vue'
 import Notice from './Notice.vue'
+import CouponPicker from './CouponPicker.vue'
 
 const shop = useShop()
 const router = useRouter()
@@ -21,6 +22,11 @@ const phone = ref('')
 const address = ref('')
 const note = ref('')
 const quote = ref<MallQuote>()
+const couponId = ref('')
+const choosing = ref(false)
+const usable = computed(
+  () => quote.value?.couponOptions?.filter((o) => o.amount && !o.unavailable).length || 0,
+)
 const pending = ref(false)
 const saving = ref(false)
 const failure = ref('')
@@ -29,6 +35,7 @@ const selection = computed<MallSelection>(() => ({
   storeId: shop.storeId,
   guideId: shop.guideId,
   deliveryMethod: delivery.value,
+  ...(couponId.value ? { couponId: couponId.value } : {}),
   items: draft?.items.map(({ productId, skuId, quantity }) => ({ productId, skuId, quantity })) || [],
 }))
 function fillExample() {
@@ -48,7 +55,10 @@ async function price() {
   formError.value = ''
   try {
     const result = await api.quote(selection.value)
-    if (current === revision) quote.value = result
+    if (current !== revision) return
+    if ((result.coupon?.id || '') !== couponId.value)
+      throw new Error('优惠券信息已变化，请重新选券或取消用券')
+    quote.value = result
   } catch (e) {
     if (current === revision) failure.value = errorText(e)
   } finally {
@@ -56,12 +66,19 @@ async function price() {
   }
 }
 watch(selection, price, { immediate: true, flush: 'sync' })
+function choose(id = couponId.value) {
+  choosing.value = false
+  // 领券、跨端核销或有效期变化后，即使保留原券也重新取得报价。
+  if (id === couponId.value) void price()
+  else couponId.value = id
+}
 async function submit() {
   if (
     !draft ||
     !quote.value ||
     saving.value ||
     pending.value ||
+    choosing.value ||
     shop.draft?.requestId !== draft.requestId
   )
     return
@@ -198,12 +215,35 @@ async function submit() {
             maxlength="200"
         /></label>
       </section>
+      <section class="panel coupons">
+        <button
+          type="button"
+          class="split"
+          aria-label="选择优惠券"
+          :disabled="saving || pending"
+          @click="choosing = true"
+        >
+          <span class="row"><TicketPercent :size="17" />优惠券</span>
+          <span class="link accent">
+            <template v-if="quote?.coupon">
+              <span class="clamp">{{ quote.coupon.name }}</span>
+              <strong>−{{ money(quote.coupon.amount) }}</strong>
+            </template>
+            <template v-else-if="failure && couponId">重新选券</template>
+            <template v-else>{{ usable ? usable + ' 张可用' : '领券 / 选券' }}</template>
+            <ChevronRight :size="15" />
+          </span>
+        </button>
+      </section>
       <section class="panel stack" v-if="quote">
         <div class="split">
           商品金额<span>{{ money(quote.subtotal) }}</span>
         </div>
         <div class="split">
           运费<span>{{ quote.freight ? money(quote.freight) : '免运费' }}</span>
+        </div>
+        <div class="split accent" v-if="quote.coupon">
+          优惠券抵扣<span>−{{ money(quote.coupon.amount) }}</span>
         </div>
         <div class="split accent" v-if="quote.rewardPoints">
           预计获得积分<span>+{{ quote.rewardPoints }}</span>
@@ -212,7 +252,8 @@ async function submit() {
       <footer class="fixed-bar">
         <p role="alert" v-if="formError || failure" class="failure">{{ formError || failure }}</p>
         <div v-if="failure" class="split">
-          <RouterLink to="/cart" class="link">返回购物车</RouterLink
+          <button v-if="couponId" type="button" class="link" @click="choose('')">不使用优惠券</button>
+          <RouterLink v-else to="/cart" class="link">返回购物车</RouterLink
           ><button type="button" class="button" @click="price">重新报价</button>
         </div>
         <div v-else class="split">
@@ -225,11 +266,29 @@ async function submit() {
         </div>
       </footer>
     </form>
+    <VanPopup :show="choosing" class="sheet" position="bottom" @update:show="choose()">
+      <CouponPicker v-if="choosing" :selection="selection" @close="choose()" @choose="choose" />
+    </VanPopup>
   </main>
 </template>
 <style scoped>
 main {
   padding-bottom: calc(135px + var(--safe));
+}
+.coupons {
+  padding-block: 5px;
+}
+.coupons button {
+  width: 100%;
+  min-height: 45px;
+}
+.coupons .row,
+.coupons strong {
+  flex: none;
+}
+.coupons .link {
+  color: var(--accent);
+  min-width: 0;
 }
 .modes {
   display: flex;

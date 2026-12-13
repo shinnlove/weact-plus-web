@@ -7,6 +7,7 @@ import {
   MapPin,
   Heart,
   Search,
+  TicketPercent,
   UserRoundCheck,
 } from '@lucide/vue'
 import { useShop } from './shop'
@@ -55,14 +56,17 @@ const collections = computed(() => {
         <span class="explore">探索系列 <ArrowRight :size="16" /></span>
       </div>
     </RouterLink>
-    <button class="guide split" aria-label="选择导购" @click="shop.sheet = 'guide'">
-      <span class="row"
-        ><UserRoundCheck :size="18" />{{
-          shop.guide ? '专属导购　' + shop.guide.name : '选择您的专属导购'
-        }}</span
-      >
-      <span class="row">{{ shop.guide ? '更换导购' : '选择导购' }} <ChevronRight :size="15" /></span>
-    </button>
+    <div class="guide split">
+      <button class="row" aria-label="选择导购" @click="shop.sheet = 'guide'">
+        <UserRoundCheck :size="18" /><span class="clamp">{{
+          shop.guide ? '专属导购　' + shop.guide.name : '选择导购'
+        }}</span>
+        <ChevronDown :size="14" />
+      </button>
+      <RouterLink class="row" to="/coupons"
+        ><TicketPercent :size="18" />领券中心<ChevronRight :size="15"
+      /></RouterLink>
+    </div>
     <div class="choices split">
       <div class="strip">
         <button
@@ -176,10 +180,14 @@ h1 small {
   background: var(--oat);
   font-size: 13px;
 }
-.guide span:last-child {
-  font-size: 12px;
-  gap: 3px;
-  color: var(--muted);
+.guide .row {
+  height: 100%;
+  gap: 6px;
+  min-width: 0;
+}
+.guide a {
+  flex: none;
+  color: var(--accent);
 }
 .choices {
   padding: 13px var(--edge) 14px;
@@ -211,7 +219,6 @@ h1 small {
   }
   .store,
   .guide,
-  .guide span:last-child,
   .choices .link {
     font-size: 14px;
   }

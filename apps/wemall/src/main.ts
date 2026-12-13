@@ -24,6 +24,7 @@ import Product from './Product.vue'
 import Cart from './Cart.vue'
 import Checkout from './Checkout.vue'
 import Account from './Account.vue'
+import Coupons from './Coupons.vue'
 import Orders from './Orders.vue'
 
 const router = appRouter('wemall', {
@@ -34,6 +35,7 @@ const router = appRouter('wemall', {
     { path: '/cart', component: Cart, meta: { title: '购物车', nav: true } },
     { path: '/checkout', component: Checkout, meta: { title: '确认订单' } },
     { path: '/me', component: Account, meta: { title: '我的', nav: true } },
+    { path: '/coupons', component: Coupons, meta: { title: '优惠券' } },
     { path: '/orders', component: Orders, meta: { title: '我的订单' } },
     { path: '/orders/:id', component: Orders, meta: { title: '订单详情' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },

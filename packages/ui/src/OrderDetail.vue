@@ -10,6 +10,7 @@ import {
 } from './OrderList'
 defineProps<{ order: Order; actions: ActionType[]; editing: boolean }>()
 defineEmits<{ close: []; edit: [action: ActionType] }>()
+const demo = __WEACT_BACKEND__ !== 'api'
 </script>
 <template>
   <el-drawer
@@ -27,6 +28,40 @@ defineEmits<{ close: []; edit: [action: ActionType] }>()
       </div>
       <el-tag :type="statusTone[order.status]">{{ orderState(order) }}</el-tag>
     </section>
+    <template v-if="order.refund">
+      <h3>退款记录</h3>
+      <dl class="mall">
+        <dt>发起申请</dt>
+        <dd>
+          {{ order.refund.source === 'customer' ? '顾客' : '商家' }}　{{
+            orderTime(order.refund.appliedAt)
+          }}
+          <small>申请时订单{{ orderState({ ...order, status: order.refund.previousStatus }) }}</small>
+        </dd>
+        <dt>申请原因</dt>
+        <dd>{{ order.refund.reason }}</dd>
+        <dt>处理结果</dt>
+        <dd v-if="order.refund.status === 'pending'">
+          等待审核
+          <small v-if="order.refund.claimableAt">
+            若商家未处理，顾客可于 {{ orderTime(order.refund.claimableAt) }} 起申领退款。
+          </small>
+        </dd>
+        <dd v-else>
+          <template v-if="order.refund.status === 'rejected'"
+            >已驳回 · {{ order.refund.rejectionReason }}</template
+          >
+          <template v-else>
+            {{ order.refund.resolution === 'timeout' ? '顾客超时申领' : '商家同意' }}
+            · {{ demo ? '模拟退款' : '退款' }} {{ money(order.refund.amount ?? order.paidAmount) }}
+            <small v-if="order.refund.restocked != null">{{
+              order.refund.restocked ? '库存已回补' : '未回补库存，请核对退回商品'
+            }}</small>
+          </template>
+          <small v-if="order.refund.resolvedAt">{{ orderTime(order.refund.resolvedAt) }}</small>
+        </dd>
+      </dl>
+    </template>
     <h3>商品明细</h3>
     <div v-for="item in order.items" :key="item.skuId" class="line">
       <img :src="item.image" alt="" />
@@ -42,6 +77,7 @@ defineEmits<{ close: []; edit: [action: ActionType] }>()
     <div class="totals">
       <span>商品额 {{ money(order.subtotal) }}</span>
       <span>运费 {{ money(order.freight) }}</span>
+      <span v-if="order.coupon">优惠券 · {{ order.coupon.name }} −{{ money(order.coupon.amount) }}</span>
       <span>调价 {{ money(order.adjustment) }}</span>
       <b>应付 {{ money(order.payable) }}</b>
     </div>
@@ -107,6 +143,7 @@ defineEmits<{ close: []; edit: [action: ActionType] }>()
           @click="$emit('edit', action)"
           >{{ actionLabel(action, order) }}</el-button
         >
+        <slot name="review" />
         <el-button @click="$emit('close')">关闭</el-button>
       </div>
     </template>
