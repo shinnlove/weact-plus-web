@@ -32,6 +32,9 @@ defineEmits<{ close: []; edit: [action: ActionType] }>()
       <img :src="item.image" alt="" />
       <div class="name">
         <b>{{ item.name }}</b><small>{{ item.code }}　·　{{ item.color }} / {{ item.size }}</small>
+        <small v-if="item.commission != null"
+          >预计提成 {{ money(item.commission) }}　·　购买返 {{ item.rewardPoints ?? 0 }} 分</small
+        >
       </div>
       <span>{{ money(item.unitPrice) }} × {{ item.quantity }}</span>
       <b>{{ money((Math.round(item.unitPrice * 100) * item.quantity) / 100) }}</b>
@@ -46,6 +49,20 @@ defineEmits<{ close: []; edit: [action: ActionType] }>()
       实付 <b>{{ money(order.paidAmount) }}</b>
       <span v-if="order.paymentMethod"> · {{ order.paymentMethod }}</span>
     </div>
+    <template v-if="order.customerId">
+      <h3>WeMall 门店订单</h3>
+      <dl class="mall">
+        <dt>接待导购</dt>
+        <dd>{{ order.guideName || '未选择' }}</dd>
+        <dt>下单快照</dt>
+        <dd>
+          提成 {{ money(order.commission ?? 0) }}　·　返 {{ order.rewardPoints ?? 0 }} 分
+          <small>按下单时的商品规则计算，改价后保留原记录。实际结算和积分到账以业务系统为准。</small>
+        </dd>
+        <dt>买家留言</dt>
+        <dd>{{ order.buyerNote || '无' }}</dd>
+      </dl>
+    </template>
     <h3>收件与配送</h3>
     <dl>
       <dt>下单人</dt>
@@ -163,6 +180,11 @@ dl {
   gap: 9px;
   font-size: 14px;
   line-height: 1.6;
+}
+.mall {
+  background: var(--soft);
+  padding: 14px 16px;
+  border-radius: 10px;
 }
 dt {
   color: #657790;

@@ -6,6 +6,7 @@ import { ChevronDown, Download, Plus, Search, Upload, X } from '@lucide/vue'
 import type { MerchantApi, Product, Profile, Store } from '@weact/api'
 import CatalogBatch, { tags, isLow, lowSkus, type CatalogTask } from './CatalogBatch.vue'
 import ProductEditor from './ProductEditor.vue'
+import ProductDescription from './ProductDescription.vue'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const route = useRoute()
@@ -145,6 +146,12 @@ watch([status, stockFilter], ([state, stock]) => {
 })
 
 const detail = ref<Product>()
+const detailImages = computed(() => {
+  const p = detail.value
+  if (!p) return []
+  return p.images?.length ? p.images : [p.image]
+})
+const sold = computed(() => detail.value?.skus.reduce((n, sku) => n + (sku.sold ?? 0), 0) ?? 0)
 const editor = ref<{ product?: Product }>()
 const changingId = ref('')
 function showLinkedProduct() {
@@ -543,13 +550,23 @@ function exportCsv() {
     </div>
 
     <CatalogBatch v-if="task" :api="api" :task="task" @saved="batchSaved" @close="task = undefined" />
-    <el-drawer :model-value="!!detail" title="商品详情" size="min(680px, 100vw)" @close="closeDetail">
+    <el-drawer :model-value="!!detail" title="商品详情" size="min(810px, 100vw)" @close="closeDetail">
       <template v-if="detail">
         <div class="summary">
-          <img :src="detail.image" alt="" />
+          <el-image
+            class="cover"
+            :src="detailImages[0]"
+            alt="商品封面"
+            fit="cover"
+            :preview-src-list="detailImages"
+            preview-teleported
+          />
           <div>
             <h3>{{ detail.name }}</h3>
-            <p>{{ detail.code }} · {{ detail.category }} · {{ detail.active ? '在售' : '已下架' }}</p>
+            <p>
+              {{ detail.code }} · {{ detail.kind === 'general' ? '普通商品' : '服装' }} /
+              {{ detail.category }} · {{ detail.active ? '在售' : '已下架' }}
+            </p>
             <b>{{ price(detail.price) }}</b>
             <span v-if="detail.originalPrice != null" class="ticket"
               >吊牌价 {{ price(detail.originalPrice) }}</span
@@ -561,13 +578,29 @@ function exportCsv() {
             </div>
           </div>
         </div>
-        <div v-if="detail.sex || detail.material || detail.weight != null" class="attributes">
+        <div v-if="detailImages.length > 1" class="gallery-strip">
+          <el-image
+            v-for="(src, i) in detailImages.slice(1)"
+            :key="i"
+            :src="src"
+            fit="cover"
+            :alt="'商品图片 ' + (i + 2)"
+            :preview-src-list="detailImages"
+            :initial-index="i + 1"
+            preview-teleported
+          />
+        </div>
+        <div class="attributes">
+          <span>单位 · {{ detail.unit || '件' }}</span>
           <span v-if="detail.sex">适用性别 · {{ detail.sex }}</span>
           <span v-if="detail.material">材质 · {{ detail.material }}</span>
           <span v-if="detail.weight != null">重量 · {{ detail.weight }} kg</span>
         </div>
         <p v-if="detail.description" class="description">{{ detail.description }}</p>
         <div class="metrics">
+          <span
+            >已售 <b>{{ sold }}</b> {{ detail.unit || '件' }}</span
+          >
           <span
             >云库可用 <b>{{ totalStock(detail) }}</b> {{ detail.unit || '件' }}</span
           >
@@ -587,9 +620,17 @@ function exportCsv() {
           >
         </div>
         <el-table :data="detail.skus">
-          <el-table-column label="规格编码" prop="id" min-width="145" />
+          <el-table-column label="规格编码" prop="id" min-width="142" show-overflow-tooltip />
+          <el-table-column label="排序" prop="sortOrder" width="65" />
           <el-table-column label="颜色" prop="color" min-width="90" />
-          <el-table-column label="尺码" prop="size" min-width="68" />
+          <el-table-column
+            :label="detail.kind === 'general' ? '规格' : '尺码'"
+            prop="size"
+            min-width="68"
+          />
+          <el-table-column label="已售" width="64" align="right">
+            <template #default="{ row }">{{ row.sold ?? 0 }}</template>
+          </el-table-column>
           <el-table-column label="云库可用" min-width="106" align="right">
             <template #default="{ row }">
               <span v-if="isLow(row.stock, detail.warningThreshold)" class="low"
@@ -606,6 +647,7 @@ function exportCsv() {
             min-width="132"
           />
         </el-table>
+        <ProductDescription :product="detail" />
       </template>
       <template #footer>
         <div v-if="detail" class="actions">
@@ -662,7 +704,6 @@ function exportCsv() {
       v-if="canWrite && editor"
       :api="api"
       :product="editor.product"
-      :categories="categories"
       :products="products"
       @saved="applyProduct"
       @close="editor = undefined"
@@ -983,6 +1024,23 @@ function exportCsv() {
 .metrics {
   flex-wrap: wrap;
   row-gap: 8px;
+}
+.summary .cover,
+.gallery-strip .el-image {
+  flex: none;
+  width: 90px;
+  height: 90px;
+  border-radius: 8px;
+}
+.gallery-strip .el-image {
+  width: 64px;
+  height: 64px;
+}
+.gallery-strip {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
 }
 @media (max-width: 1120px) {
   .filters {

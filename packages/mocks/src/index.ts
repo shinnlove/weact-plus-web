@@ -1,7 +1,11 @@
+import { handleMall } from './mall'
+import { sharedLedger } from './ledger'
 import { AxiosError, type AxiosAdapter } from 'axios'
 import type { MerchantApi, Scope } from '@weact/api'
 import { createMockApi } from './engine'
 export { accounts } from './engine'
+
+export type MockScope = Scope | 'wemall'
 
 interface MockRequest {
   method: string
@@ -72,11 +76,23 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
   throw Object.assign(new Error('未找到该接口'), { status: 404 })
 }
 
-export async function dispatch(scope: Scope, req: MockRequest, storage: Storage) {
+export async function dispatch(scope: MockScope, req: MockRequest, storage: Storage) {
   try {
     const token = req.authorization?.match(/^Bearer (.+)$/)?.[1] || ''
-    const api = createMockApi(scope, () => token, storage)
-    const run = () => route(api, req)
+    const run = async () => {
+      if (scope !== 'wemall')
+        return route(
+          createMockApi(scope, () => token, storage),
+          req,
+        )
+      const method = req.method.toUpperCase()
+      const data = req.body ? JSON.parse(req.body) : {}
+      const { snapshot, persist } = sharedLedger(storage)
+      const db = snapshot()
+      const result = handleMall(db, method, req.path, data, token)
+      if (method !== 'GET' && req.path !== '/quote') persist(db)
+      return result
+    }
     // Serialize writers from different tabs on the joint preview origin.
     const data =
       typeof navigator !== 'undefined' && navigator.locks
@@ -90,7 +106,7 @@ export async function dispatch(scope: Scope, req: MockRequest, storage: Storage)
 }
 
 /** file:// cannot use Service Workers. Use the very same routes in the portable demo. */
-export function offlineAdapter(scope: Scope): AxiosAdapter {
+export function offlineAdapter(scope: MockScope): AxiosAdapter {
   return async (config) => {
     const packet = await dispatch(
       scope,

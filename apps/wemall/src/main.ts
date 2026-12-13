@@ -1,0 +1,61 @@
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import { appRouter } from '@weact/ui/history'
+// Vant 的图标字体包含外部备用地址。商城使用内联 SVG 图标，只引入组件需要的 CSS。
+import 'vant/es/style/base.css'
+import 'vant/es/overlay/index.css'
+import 'vant/es/popup/index.css'
+import 'vant/es/badge/index.css'
+import 'vant/es/button/index.css'
+import 'vant/es/dialog/index.css'
+import 'vant/es/swipe/index.css'
+import 'vant/es/swipe-item/index.css'
+import 'vant/es/stepper/index.css'
+import 'vant/es/loading/index.css'
+import 'vant/es/toast/index.css'
+import 'vant/es/image/index.css'
+import 'vant/es/image-preview/index.css'
+import './theme.css'
+import { connect } from './shop'
+import App from './App.vue'
+import Storefront from './Storefront.vue'
+import Category from './Category.vue'
+import Product from './Product.vue'
+import Cart from './Cart.vue'
+import Checkout from './Checkout.vue'
+import Account from './Account.vue'
+import Orders from './Orders.vue'
+
+const router = appRouter('wemall', {
+  routes: [
+    { path: '/', component: Storefront, meta: { title: '店铺精选', nav: true } },
+    { path: '/category', component: Category, meta: { title: '商品分类', nav: true } },
+    { path: '/product/:id', component: Product, meta: { title: '商品详情' } },
+    { path: '/cart', component: Cart, meta: { title: '购物车', nav: true } },
+    { path: '/checkout', component: Checkout, meta: { title: '确认订单' } },
+    { path: '/me', component: Account, meta: { title: '我的', nav: true } },
+    { path: '/orders', component: Orders, meta: { title: '我的订单' } },
+    { path: '/orders/:id', component: Orders, meta: { title: '订单详情' } },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+  scrollBehavior(to, from, saved) {
+    if (to.path === from.path && !saved) return false
+    return saved || { top: 0 }
+  },
+})
+router.afterEach((to) => {
+  document.title = String(to.meta.title) + ' · 素川服饰'
+})
+async function start() {
+  try {
+    await connect()
+    const app = createApp(App)
+    app.use(createPinia()).use(router)
+    await router.isReady()
+    app.mount('#app')
+  } catch (e) {
+    console.error(e)
+    document.getElementById('app')!.textContent = '商城暂时无法加载，请检查网络及站点存储权限后刷新。'
+  }
+}
+void start()

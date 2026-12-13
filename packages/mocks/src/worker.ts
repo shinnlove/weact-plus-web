@@ -1,6 +1,5 @@
-import type { Scope } from '@weact/api'
-import { dispatch } from './index'
-export async function startWorker(scope: Scope) {
+import { dispatch, type MockScope } from './index'
+export async function startWorker(scope: MockScope) {
   const [{ http, HttpResponse }, { setupWorker }] = await Promise.all([
     import('msw'),
     import('msw/browser'),

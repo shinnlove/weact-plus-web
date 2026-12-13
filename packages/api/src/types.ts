@@ -31,6 +31,9 @@ export type Sku = {
   lastReceipt?: { at: string; operator: string; reason: string; quantity: number }
   id: string
   barcode?: string
+  sortOrder?: number
+  /** 当前库存点的已售量，只读，由订单明细计算。 */
+  sold?: number
   color: string
   size: string
   stock: number
@@ -60,7 +63,57 @@ export type ProductBatch = { ids: string[] } & (
   | { type: 'warning'; threshold: number }
   | { type: 'recycle' | 'restore' }
 )
-type Attributes = Partial<Pick<ImportRow, 'sex' | 'material' | 'weight' | 'originalPrice' | 'unit'>>
+export type ProductKind = 'apparel' | 'general'
+export type ProductBlock = { type: 'heading' | 'text' | 'image'; value: string }
+export type ExchangeRule = { level: 1 | 2 | 3; enabled: boolean; points: number }
+export type Commission = { type: 'none' | 'percent' | 'fixed'; value: number }
+export type ProductCategory = {
+  value: ProductKind
+  label: string
+  children: { value: string; label: string }[]
+}
+
+/** 演示分类树。前端选择器与 Mock 校验共用末级编号，不依赖中文标签做关联。 */
+export const productCategories: ProductCategory[] = [
+  {
+    value: 'apparel',
+    label: '服装',
+    children: [
+      { value: 'coat', label: '大衣' },
+      { value: 'jeans', label: '牛仔裤' },
+      { value: 'knit', label: '针织衫' },
+      { value: 'jacket', label: '夹克' },
+      { value: 'trousers', label: '西裤' },
+      { value: 'tee', label: '短袖' },
+      { value: 'dress', label: '连衣裙' },
+      { value: 'outerwear', label: '外套' },
+    ],
+  },
+  {
+    value: 'general',
+    label: '普通商品',
+    children: [
+      { value: 'home', label: '家居用品' },
+      { value: 'care', label: '洗护用品' },
+      { value: 'accessories', label: '配饰' },
+      { value: 'bags', label: '箱包' },
+      { value: 'lifestyle', label: '日用百货' },
+    ],
+  },
+]
+
+type Attributes = Partial<Pick<ImportRow, 'sex' | 'material' | 'weight' | 'originalPrice' | 'unit'>> & {
+  kind?: ProductKind
+  categoryId?: string
+  images?: string[]
+  content?: ProductBlock[]
+  postage?: 'free' | 'template'
+  delivery?: 'both' | 'pickup'
+  commission?: Commission
+  rewardPoints?: number
+  exchangeEnabled?: boolean
+  exchangeRules?: ExchangeRule[]
+}
 export interface Product extends Attributes {
   tags: ProductTag[]
   /** 云库中任何一个规格的可用量小于等于此值即报警。0 表示关闭。 */
@@ -82,7 +135,9 @@ export type ProductInput = Pick<
   'name' | 'code' | 'category' | 'price' | 'active' | 'description' | 'image'
 > &
   Attributes & {
-    skus: Pick<Sku, 'color' | 'size' | 'stock' | 'barcode'>[]
+    skus: (Pick<Sku, 'color' | 'size' | 'stock' | 'barcode' | 'sortOrder'> & { id?: string })[]
+    /** 仅列出本次明确删除的旧规格。缺少行不代表请求删除。 */
+    removedSkuIds?: string[]
   }
 export type MoveInput = {
   productId: string

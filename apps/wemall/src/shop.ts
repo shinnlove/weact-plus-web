@@ -1,0 +1,266 @@
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import { showToast } from 'vant'
+import {
+  createMallClient,
+  type MallApi,
+  type MallProduct,
+  type MallSelection,
+  type MallGuide,
+  type Store,
+} from '@weact/api'
+import { errorText } from './format'
+
+export const demo = __WEACT_BACKEND__ !== 'api'
+export let api: MallApi
+let prefix = 'weact:wemall:demo:'
+export async function connect() {
+  let adapter
+  if (__WEACT_BACKEND__ === 'offline') {
+    adapter = (await import('@weact/mocks')).offlineAdapter('wemall')
+  } else if (__WEACT_BACKEND__ === 'msw') {
+    await (await import('@weact/mocks/worker')).startWorker('wemall')
+  }
+  const credential =
+    __WEACT_BACKEND__ === 'api' ? sessionStorage.getItem('weact:wemall:token') || '' : 'wemall-demo'
+  if (__WEACT_BACKEND__ === 'api') {
+    // 正式登录尚待接入。按会话隔离购物车、收藏与草稿，禁止把明文凭据当作持久化键。
+    const scope =
+      credential && crypto.subtle
+        ? new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(credential)))
+        : crypto.getRandomValues(new Uint8Array(16))
+    prefix =
+      'weact:wemall:live:' + Array.from(scope, (b) => b.toString(16).padStart(2, '0')).join('') + ':'
+  }
+  api = createMallClient({
+    token: () => credential,
+    adapter,
+    mock: demo,
+    baseURL: __WEACT_BACKEND__ === 'api' ? import.meta.env.VITE_API_BASE_URL : undefined,
+  })
+}
+
+type Item = MallSelection['items'][number]
+type CartLine = Item & { name: string; color: string; size: string }
+type CheckoutDraft = { storeId: string; items: Item[]; fromCart: boolean; requestId: string }
+const local = (field: string, id: string) => prefix + field + ':' + encodeURIComponent(id)
+function savedList<T>(key: string, valid: (entry: T) => boolean): T[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(data) ? data.filter(valid) : []
+  } catch {
+    return []
+  }
+}
+function validItem(line: Item) {
+  return (
+    !!line &&
+    typeof line.productId === 'string' &&
+    typeof line.skuId === 'string' &&
+    Number.isInteger(line.quantity) &&
+    line.quantity > 0 &&
+    line.quantity <= 99
+  )
+}
+function restoreDraft(): CheckoutDraft | undefined {
+  try {
+    const data = JSON.parse(sessionStorage.getItem(prefix + 'checkout') || 'null')
+    if (
+      data &&
+      typeof data.storeId === 'string' &&
+      typeof data.requestId === 'string' &&
+      Array.isArray(data.items) &&
+      data.items.length &&
+      data.items.every(validItem)
+    )
+      return data
+  } catch {
+    /* A fresh checkout replaces stale or incomplete selections. */
+  }
+}
+function saveList(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    showToast('浏览器存储不足，当前修改只在本次访问有效')
+  }
+}
+export const available = (p: MallProduct) => p.skus.reduce((sum, sku) => sum + sku.stock, 0)
+export const productPath = (id: string) => '/product/' + encodeURIComponent(id)
+export const orderPath = (id: string) => '/orders/' + encodeURIComponent(id)
+
+export const useShop = defineStore('wemall', () => {
+  const sheet = ref<'' | 'guide' | 'store'>('')
+  const loading = ref(false)
+  const ready = ref(false)
+  const failure = ref('')
+  const stores = ref<Store[]>([])
+  const storeId = ref('')
+  const store = computed(() => stores.value.find((s) => s.id === storeId.value))
+  const guides = ref<MallGuide[]>([])
+  const guideId = ref('')
+  const guide = computed(() => guides.value.find((g) => g.id === guideId.value))
+  const products = ref<MallProduct[]>([])
+  const likes = ref<string[]>([])
+  const cart = ref<CartLine[]>([])
+  const count = computed(() => cart.value.reduce((sum, line) => sum + line.quantity, 0))
+  const draft = ref(restoreDraft())
+  const catalog = computed(() => new Map(products.value.map((p) => [p.id, p])))
+  const cartRows = computed(() =>
+    cart.value.map((line) => {
+      const product = catalog.value.get(line.productId)
+      const sku = product?.skus.find((s) => s.id === line.skuId)
+      const limit = Math.min(sku?.stock || 0, 99)
+      return { line, product, sku, limit, valid: line.quantity <= limit }
+    }),
+  )
+
+  let refreshId = 0
+  async function refresh() {
+    const id = storeId.value
+    const revision = ++refreshId
+    const result = await api.products(id)
+    if (id === storeId.value && revision === refreshId)
+      products.value = result.filter((p) => p.storeId === id)
+  }
+  async function loadStore(id: string) {
+    const [items, sales] = await Promise.all([api.products(id), api.guides(id)])
+    const assigned = sales.filter((g) => g.storeId === id)
+    const prev = localStorage.getItem(local('guide', id))
+    refreshId++
+    products.value = items.filter((p) => p.storeId === id)
+    guides.value = assigned
+    guideId.value = prev === '' ? '' : (assigned.find((g) => g.id === prev) || assigned[0])?.id || ''
+    likes.value = savedList<string>(local('favorites', id), (v) => typeof v === 'string')
+    cart.value = savedList<CartLine>(local('cart', id), validItem)
+    storeId.value = id
+    localStorage.setItem(prefix + 'store', id)
+  }
+  async function start() {
+    loading.value = true
+    failure.value = ''
+    try {
+      stores.value = await api.stores()
+      if (!stores.value.length) throw new Error('暂无可选门店')
+      const id = localStorage.getItem(prefix + 'store') || 'jinhua'
+      await loadStore((stores.value.find((s) => s.id === id) || stores.value[0]).id)
+      ready.value = true
+    } catch (e) {
+      failure.value = errorText(e)
+    } finally {
+      loading.value = false
+    }
+  }
+  async function switchStore(id: string) {
+    if (loading.value) return
+    loading.value = true
+    failure.value = ''
+    try {
+      if (id !== storeId.value) await loadStore(id)
+      sheet.value = ''
+    } catch (e) {
+      failure.value = errorText(e)
+    } finally {
+      loading.value = false
+    }
+  }
+  function selectGuide(id: string) {
+    if (id && !guides.value.some((g) => g.id === id)) return
+    guideId.value = id
+    localStorage.setItem(local('guide', storeId.value), id)
+    sheet.value = ''
+  }
+  function toggleLike(id: string) {
+    const liked = likes.value.includes(id)
+    likes.value = liked ? likes.value.filter((v) => v !== id) : [id, ...likes.value]
+    saveList(local('favorites', storeId.value), likes.value)
+    showToast(liked ? '已取消收藏' : '已加入我的收藏')
+  }
+  function saveCart() {
+    saveList(local('cart', storeId.value), cart.value)
+  }
+  function add(product: MallProduct, skuId: string, quantity: number) {
+    const sku = product.skus.find((s) => s.id === skuId)
+    if (!sku || product.storeId !== storeId.value) return false
+    const line = cart.value.find((r) => r.productId === product.id && r.skuId === skuId)
+    const total = (line?.quantity || 0) + quantity
+    if (total > Math.min(sku.stock, 99)) {
+      showToast('含购物车已有数量，最多可购 ' + Math.min(sku.stock, 99) + ' 件')
+      return false
+    }
+    if (line) line.quantity = total
+    else
+      cart.value.unshift({
+        productId: product.id,
+        skuId,
+        quantity,
+        name: product.name,
+        color: sku.color,
+        size: sku.size,
+      })
+    saveCart()
+    return true
+  }
+  function remove(line: Item) {
+    cart.value = cart.value.filter((r) => r.skuId !== line.skuId || r.productId !== line.productId)
+    saveCart()
+  }
+  function checkout(items: Item[], fromCart: boolean) {
+    const requestId =
+      'h5-' +
+      Array.from(crypto.getRandomValues(new Uint32Array(4)), (v) =>
+        v.toString(16).padStart(8, '0'),
+      ).join('')
+    draft.value = {
+      storeId: storeId.value,
+      items: items.map(({ productId, skuId, quantity }) => ({ productId, skuId, quantity })),
+      requestId,
+      fromCart,
+    }
+    sessionStorage.setItem(prefix + 'checkout', JSON.stringify(draft.value))
+  }
+  function finish(submitted: CheckoutDraft) {
+    if (submitted.fromCart && submitted.storeId === storeId.value) {
+      for (const item of submitted.items) {
+        const line = cart.value.find((r) => r.productId === item.productId && r.skuId === item.skuId)
+        if (line) line.quantity -= item.quantity
+      }
+      cart.value = cart.value.filter((line) => line.quantity > 0)
+      saveCart()
+    }
+    if (draft.value?.requestId === submitted.requestId) {
+      draft.value = undefined
+      sessionStorage.removeItem(prefix + 'checkout')
+    }
+    void refresh().catch(() => showToast('库存暂未刷新，请稍后重试'))
+  }
+  return {
+    stores,
+    storeId,
+    store,
+    guides,
+    guide,
+    guideId,
+    sheet,
+    loading,
+    ready,
+    failure,
+    products,
+    cart,
+    cartRows,
+    count,
+    catalog,
+    likes,
+    draft,
+    start,
+    refresh,
+    switchStore,
+    selectGuide,
+    toggleLike,
+    add,
+    remove,
+    saveCart,
+    checkout,
+    finish,
+  }
+})

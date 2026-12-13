@@ -94,6 +94,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/ui
 
+  apps/wemall:
+    dependencies:
+      '@weact/api':
+        specifier: workspace:*
+        version: link:../../packages/api
+      '@weact/mocks':
+        specifier: workspace:*
+        version: link:../../packages/mocks
+      '@weact/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      vant:
+        specifier: 4.10.2
+        version: 4.10.2(vue@3.5.47(typescript@5.9.3))
+
   packages/api: {}
 
   packages/mocks:
@@ -550,6 +565,14 @@ packages:
 
   '@types/web-bluetooth@0.0.21':
     resolution: {integrity: sha512-oIQLCGWtcFZy2JW77j9k8nHzAOpqMHLQejDA48XXMWH6tjCQHz5RCFz1bzsmROyL6PUm+LLnUiI4BCn221inxA==}
+
+  '@vant/popperjs@1.3.0':
+    resolution: {integrity: sha512-hB+czUG+aHtjhaEmCJDuXOep0YTZjdlRR+4MSmIFnkCQIxJaXLQdSsR90XWvAI2yvKUI7TCGqR8pQg2RtvkMHw==}
+
+  '@vant/use@1.6.0':
+    resolution: {integrity: sha512-PHHxeAASgiOpSmMjceweIrv2AxDZIkWXyaczksMoWvKV2YAYEhoizRuk/xFnKF+emUIi46TsQ+rvlm/t2BBCfA==}
+    peerDependencies:
+      vue: ^3.0.0
 
   '@vitejs/plugin-vue@6.1.1':
     resolution: {integrity: sha512-ESHe2nVa454xILK3YHLF0NCbtk6CMib3VdxAcGuyis1P6amD5WtTxkPXrQc6s6NtGzqz/Nf9aNA22wJJA8rK7g==}
@@ -1133,6 +1156,11 @@ packages:
   until-async@3.0.3:
     resolution: {integrity: sha512-Ix78tBf1shsd8V8zc+msjiUk8Yf6upBuqR9iTgcWTyNFkTPy7hMonnsG/W6jhu53vrNTB0VZHxSNayRHrF+Auw==}
 
+  vant@4.10.2:
+    resolution: {integrity: sha512-7lm1KtFub11ozleFqQ6rL8oa3Z8i33G3IUEuJGWBXlQwPTRfu8BYWGGZ/GhA5QdWhERp5mtBq6TjpYEmLcwwow==}
+    peerDependencies:
+      vue: ^3.0.0
+
   vite@7.3.8:
     resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -1521,6 +1549,12 @@ snapshots:
   '@types/statuses@2.0.6': {}
 
   '@types/web-bluetooth@0.0.21': {}
+
+  '@vant/popperjs@1.3.0': {}
+
+  '@vant/use@1.6.0(vue@3.5.47(typescript@5.9.3))':
+    dependencies:
+      vue: 3.5.47(typescript@5.9.3)
 
   '@vitejs/plugin-vue@6.1.1(vite@7.3.8(@types/node@24.19.5)(tsx@4.23.15)(yaml@2.9.1))(vue@3.5.47(typescript@5.9.3))':
     dependencies:
@@ -2157,6 +2191,13 @@ snapshots:
       webpack-virtual-modules: 0.6.2
 
   until-async@3.0.3: {}
+
+  vant@4.10.2(vue@3.5.47(typescript@5.9.3)):
+    dependencies:
+      '@vant/popperjs': 1.3.0
+      '@vant/use': 1.6.0(vue@3.5.47(typescript@5.9.3))
+      '@vue/shared': 3.5.47
+      vue: 3.5.47(typescript@5.9.3)
 
   vite@7.3.8(@types/node@24.19.5)(tsx@4.23.15)(yaml@2.9.1):
     dependencies:

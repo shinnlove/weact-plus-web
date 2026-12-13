@@ -1,3 +1,4 @@
+import { sharedLedger } from './ledger'
 import { dashboard } from './dashboard'
 import type { Account, MerchantApi, Profile, Scope } from '@weact/api'
 import { demoPassword, loginChoices, profileFor, seedLedger, users } from './fixtures'
@@ -22,9 +23,6 @@ export const accounts: Record<Scope, Account[]> = {
   subbranch: loginChoices('subbranch'),
 }
 
-// 隔离旧版写入，防止旧标签页保存时覆盖新字段。首次读取仅复制一次旧版商品与分拨记录。
-const ledgerKey = 'weact:demo:stock:v2'
-
 export function createMockApi(scope: Scope, token: () => string, storage: Storage): MerchantApi {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
@@ -38,39 +36,7 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     return actor
   }
 
-  function persist(db: Ledger) {
-    try {
-      storage.setItem(ledgerKey, JSON.stringify(db))
-    } catch {
-      fail(400, '浏览器存储空间不足，未保存本次操作。请减少图片大小后重试')
-    }
-  }
-
-  function snapshot(): Ledger {
-    const stored = storage.getItem(ledgerKey)
-    if (stored) return JSON.parse(stored)
-    const db = seedLedger()
-    const previous = storage.getItem('weact:demo:stock:v1')
-    if (previous) {
-      const { catalog, documents, sequence } = JSON.parse(previous) as Ledger
-      Object.assign(db, { catalog, documents, sequence })
-      for (const product of catalog) {
-        product.byStore.online ??= product.byStore.cloud.map((s) => ({ ...s, stock: 0, transit: 0 }))
-        product.tags ??= []
-        product.warningThreshold ??= product.id.startsWith('SC-') ? 3 : 0
-      }
-      // 旧版可能已撤销分店授权，不为没有仓位的商品生成悬空订单。
-      db.orders = db.orders.filter((o) =>
-        o.items.every((item) =>
-          catalog
-            .find((p) => p.id === item.productId)
-            ?.byStore[o.storeId]?.some((s) => s.id === item.skuId),
-        ),
-      )
-    }
-    persist(db)
-    return db
-  }
+  const { persist, snapshot } = sharedLedger(storage)
 
   // 每次都重新读取共同账本。校验失败直接丢弃副本，全部规格一起写入。
   function change<T>(permission: string, operation: (db: Ledger, actor: Profile) => T) {

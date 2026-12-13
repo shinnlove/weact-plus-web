@@ -45,7 +45,19 @@ test('云总店校验规格后创建并编辑商品，分店授权不改变库�
   const editor = page.getByRole('dialog', { name: '新增商品' })
   await editor.getByPlaceholder('请输入商品名称').fill('亚麻短袖')
   await editor.getByPlaceholder('请输入唯一货号').fill('QA-501')
-  await editor.getByPlaceholder('选择或输入分类').fill('短袖')
+  await editor.locator('.el-select__wrapper').filter({ hasText: '请选择末级分类' }).click()
+  await page.getByText('短袖', { exact: true }).click()
+  await editor.getByPlaceholder('请输入吊牌价').fill('159')
+  await editor.getByPlaceholder('请输入重量').fill('0.35')
+  const cover = await page.evaluate(
+    () => document.createElement('canvas').toDataURL('image/png').split(',')[1],
+  )
+  await editor.locator('.product-gallery input[type="file"]').setInputFiles({
+    name: 'tee.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(cover, 'base64'),
+  })
+  await expect(editor.getByAltText('商品封面预览')).toBeVisible()
   await editor.getByPlaceholder('请输入零售价').fill('129.90')
   await editor.getByLabel('规格 1 颜色').fill('象牙白')
   await editor.getByLabel('规格 1 尺码').fill('M')
@@ -108,7 +120,7 @@ test('长边超过 1600 的本地图片先压缩再展示封面预览', async ({
     ctx.fillRect(0, 0, 3200, 2000)
     return canvas.toDataURL('image/jpeg').split(',')[1]
   })
-  await editor.locator('input[type="file"]').setInputFiles({
+  await editor.locator('.product-gallery input[type="file"]').setInputFiles({
     name: 'jacket.jpg',
     mimeType: 'image/jpeg',
     buffer: Buffer.from(photo, 'base64'),

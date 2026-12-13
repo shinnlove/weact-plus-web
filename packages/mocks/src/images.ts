@@ -31,3 +31,26 @@ export function productImage(index = 0) {
     '</g></svg>'
   return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg)
 }
+
+// Vite 仅在浏览器演示中打包本地摄影素材。纯 Node 单测保持原来的无资源依赖。
+const files =
+  typeof window === 'undefined'
+    ? {}
+    : import.meta.glob<string>('./photos/*.webp', { import: 'default', eager: true, query: '?inline' })
+const photos = new Map(
+  Object.entries(files).map(([path, src]) => [path.slice('./photos/'.length, -5), src]),
+)
+const references = new Map([...photos].map(([id, src]) => [src, id]))
+export const demoPhoto = (code: string) => photos.get(code)
+
+// 同一张照片会出现在封面、图集和多条历史订单里。只压缩内置图的副本，上传图按原值保存。
+export function photoReference(value: unknown) {
+  if (typeof value !== 'string' || !value.startsWith('data:image/webp;')) return value
+  const id = references.get(value)
+  return id ? { demoPhoto: id } : value
+}
+export function resolvePhoto(_key: string, value: unknown) {
+  if (value && typeof value === 'object' && 'demoPhoto' in value && typeof value.demoPhoto === 'string')
+    return demoPhoto(value.demoPhoto) ?? productImage()
+  return value
+}

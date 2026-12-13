@@ -28,13 +28,14 @@ function mockWorker(): Plugin {
 export default defineConfig(({ mode }) => {
   const offline = mode === 'demo'
   const live = mode === 'api'
-  const port = basename(process.cwd()) === 'admin' ? 5173 : 5174
+  const app = basename(process.cwd())
+  const port = app === 'wemall' ? 5175 : app === 'admin' ? 5173 : 5174
   return {
     base: './',
     server: { port, host: '127.0.0.1', strictPort: true },
     plugins: [
       vue(),
-      Components({ dirs: [], dts: false, resolvers: [ElementPlusResolver()] }),
+      app !== 'wemall' && Components({ dirs: [], dts: false, resolvers: [ElementPlusResolver()] }),
       !offline && !live && mockWorker(),
     ],
     // The UI resolver injects style entries after Vite scans the Vue source.
@@ -45,9 +46,9 @@ export default defineConfig(({ mode }) => {
         'pinia',
         'axios',
         'vue-router',
-        'element-plus',
-        'element-plus/es',
-        'element-plus/es/locale/lang/zh-cn',
+        ...(app === 'wemall'
+          ? ['vant']
+          : ['element-plus', 'element-plus/es', 'element-plus/es/locale/lang/zh-cn']),
         '@lucide/vue',
         'msw',
         'msw/browser',
@@ -57,6 +58,8 @@ export default defineConfig(({ mode }) => {
     define: { __WEACT_BACKEND__: JSON.stringify(live ? 'api' : offline ? 'offline' : 'msw') },
     build: {
       target: 'es2022',
+      // The portable previews must not reference external asset files.
+      assetsInlineLimit: offline ? Number.MAX_SAFE_INTEGER : 4096,
       license: { fileName: 'third-party-licenses.md' },
       outDir: offline ? 'dist-demo' : live ? 'dist-api' : 'dist',
       cssCodeSplit: false,

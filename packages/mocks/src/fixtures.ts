@@ -1,7 +1,7 @@
-import type { Order } from '@weact/api'
+import { productCategories, type Order } from '@weact/api'
 import { seedOrders } from './orders'
 import type { Account, Movement, Product, Profile, Scope, Sku, Store } from '@weact/api'
-import { productImage } from './images'
+import { productImage, demoPhoto } from './images'
 import { resolveAccess, type Subscription } from './access'
 
 export const cloud = 'cloud'
@@ -105,6 +105,7 @@ export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
 }
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
 export type Ledger = {
+  mallSubmissions?: { customerId: string; requestId: string; payload: string; orderId: string }[]
   orders: Order[]
   catalog: StockedProduct[]
   documents: DocumentRow[]
@@ -154,11 +155,24 @@ function seedProduct([number, name, category, price, picture, color, ...counts]:
     if (!stocks) return
     byStore[ids[i]] = stocks.map((stock, j) => {
       const size = ['S', 'M', 'L'][j]
-      return { id: code + '-OT-' + size, size, color, stock, transit: 0 }
+      return { id: code + '-OT-' + size, size, color, stock, transit: 0, sortOrder: (j + 1) * 10 }
     })
   })
   // 两份独立的期初数。此后分拨只扣云库，线上入库也不增加云库。
   byStore.online = byStore[cloud].map((s) => ({ ...s, stock: Math.floor(s.stock / 4) }))
+  // 风衣使用两个颜色，保留各仓的原期初总件数，便于体验同款缺码。
+  if (number === '26130') {
+    for (const rows of Object.values(byStore)) {
+      const dark = rows.map((row) => {
+        const stock = Math.floor(row.stock / 2)
+        row.stock -= stock
+        return { ...row, id: code + '-DG-' + row.size, color: '深灰', stock }
+      })
+      rows.push(...dark)
+    }
+  }
+  const image = demoPhoto(code) ?? productImage(picture)
+  const look = number === '26103' && demoPhoto('look')
   return {
     id: code,
     code,
@@ -167,9 +181,43 @@ function seedProduct([number, name, category, price, picture, color, ...counts]:
     price,
     tags: number === '26103' ? ['feature', 'new'] : number === '26086' ? ['preferential'] : [],
     warningThreshold: 3,
+    kind: 'apparel',
+    categoryId: productCategories
+      .find((c) => c.value === 'apparel')!
+      .children.find((c) => c.label === category)!.value,
+    material: ['羊毛混纺', '棉质牛仔', '羊毛混纺', '棉混纺', '细针混纺', '精纺羊毛混纺'][picture],
+    originalPrice: price + 200,
+    weight: [1.2, 0.6, 0.35, 0.75, 0.3, 0.5][picture],
+    postage: category === '牛仔裤' ? 'template' : 'free',
+    delivery: number === '26115' ? 'pickup' : 'both',
+    commission: number === '26103' ? { type: 'percent', value: 5 } : { type: 'fixed', value: 10 },
+    rewardPoints: number === '26103' ? 20 : 10,
+    exchangeEnabled: number === '26103',
+    exchangeRules: [
+      { level: 1, enabled: number === '26103', points: number === '26103' ? 1000 : 0 },
+      { level: 2, enabled: number === '26103', points: number === '26103' ? 800 : 0 },
+      { level: 3, enabled: number === '26103', points: number === '26103' ? 600 : 0 },
+    ],
+    content: [
+      { type: 'heading', value: '面料与版型' },
+      {
+        type: 'text',
+        value: [
+          '挺括的廓形留出叠穿余量，肩部线条自然垂落。',
+          '挺实的牛仔布经过水洗处理，沿裤线自然垂落。',
+          '细腻针织，轻柔包裹。适合外套内搭。',
+          '利落短身剪裁，内搭衬衫或针织衫。',
+          '柔软的细针组织，贴身穿着轻盈舒适。',
+          '长裤线条流畅，适合通勤与日常搭配。',
+        ][picture],
+      },
+      { type: 'heading', value: '洗护建议' },
+      { type: 'text', value: '请参照衣物内侧水洗标护理，深浅色分开洗涤。' },
+    ],
     sex: '通用',
     unit: '件',
-    image: productImage(picture),
+    image,
+    images: look ? [image, look] : [image],
     byStore,
     description: '素川秋冬系列 · ' + color + '。建议参照水洗标护理，按平时穿着尺码选择。',
     branchActive: Object.fromEntries(
@@ -227,5 +275,25 @@ export function seedLedger(): Ledger {
   add(0, 'jinhua', 'hangzhou', 1, 'received')
   add(1, cloud, 'jinhua', 2, 'received')
   add(4, cloud, 'hangzhou', 3, 'cancelled')
-  return { catalog, documents, sequence: 7, orders: seedOrders() }
+  return withSales({ catalog, documents, sequence: 7, orders: seedOrders() })
+}
+
+// 同一 SKU 在云总库、线上和各分店的销量分别计算。退款审核中保留，退款成功后扣除。
+export function withSales(ledger: Ledger): Ledger {
+  const products = new Map(ledger.catalog.map((product) => [product.id, product]))
+  for (const product of products.values()) {
+    for (const rows of Object.values(product.byStore)) {
+      for (const row of rows) row.sold = 0
+    }
+  }
+  for (const order of ledger.orders) {
+    if (!['paid', 'shipped', 'completed', 'refund_pending'].includes(order.status)) continue
+    for (const item of order.items) {
+      const sku = products
+        .get(item.productId)
+        ?.byStore[order.storeId]?.find((row) => row.id === item.skuId)
+      if (sku) sku.sold = (sku.sold ?? 0) + item.quantity
+    }
+  }
+  return ledger
 }

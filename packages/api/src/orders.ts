@@ -12,6 +12,9 @@ export interface OrderLine {
   size: string
   quantity: number
   unitPrice: number
+  /** 商品行合计，按下单时规则计算。提成仅商户可见。 */
+  commission?: number
+  rewardPoints?: number
 }
 
 export interface Address {
@@ -45,6 +48,13 @@ export interface Order extends Address {
   storeName: string
   createdAt: string
   customer: string
+  customerId?: string
+  guideId?: string
+  guideName?: string
+  buyerNote?: string
+  /** 下单快照，非实际发放或结算凭据。 */
+  commission?: number
+  rewardPoints?: number
   status: OrderStatus
   accepted: boolean
   items: OrderLine[]

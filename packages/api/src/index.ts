@@ -1,6 +1,7 @@
 import axios, { type AxiosAdapter } from 'axios'
 import type { MerchantApi, Scope } from './types'
 export * from './types'
+export * from './mall'
 
 export interface ClientOptions {
   token: () => string

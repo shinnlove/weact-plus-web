@@ -1,14 +1,13 @@
 import { ref, shallowRef, computed, type Component } from 'vue'
 import { defineStore } from 'pinia'
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { appRouter } from './history'
 import { ElMessage } from 'element-plus'
 import { createClient, type Profile, type Scope, type Account } from '@weact/api'
 
 import { links, visibleMenu } from './navigation'
 export async function createSession(scope: Scope, pages: Record<string, Component>) {
   const key = 'weact:' + scope + ':token'
-  const router = createRouter({
-    history: createWebHashHistory(),
+  const router = appRouter(scope, {
     routes: [
       { path: '/login', component: { render: () => null } },
       ...Object.entries(pages).map(([path, component]) => ({ path, component })),
