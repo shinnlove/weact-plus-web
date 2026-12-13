@@ -15,6 +15,7 @@ import {
   ShoppingBasket,
   ScanLine,
   ArrowRight,
+  ReceiptText,
 } from '@lucide/vue'
 import type { CateDish, CateMenu, cateringClient } from '@weact/api'
 import DishPicture from './DishPicture.vue'
@@ -33,7 +34,9 @@ const props = defineProps<{
   tableId: string
   entryError: string
   example: boolean
+  openCart: boolean
 }>()
+const emit = defineEmits<{ history: []; submitted: [oid: string] }>()
 const menu = ref<CateMenu>()
 const loading = ref(false)
 const {
@@ -192,13 +195,14 @@ async function view(item: CateDish, event: Event) {
 function returned() {
   lastFocus?.focus({ preventScroll: true })
 }
-onMounted(() => {
+onMounted(async () => {
   document.title = props.example ? '山岚咖啡 · 金华店' : '门店菜单'
-  void refresh()
+  await refresh()
+  if (props.openCart && cart.value && session.value && menu.value) basketOpen.value = true
 })
 </script>
 <template>
-  <main class="cafe" :inert="show || basketOpen">
+  <main id="page_allMenu" class="cafe center" :inert="show || basketOpen">
     <header class="cafe-cover">
       <Scenery />
       <div class="identity">
@@ -214,6 +218,15 @@ onMounted(() => {
       <span v-if="menu && cart?.selectedTableId" class="table-name"
         ><ScanLine :size="14" aria-hidden="true" />{{ cart.selectedTableId }} 桌</span
       >
+      <button
+        v-if="eid && !entryError && !pendingTable"
+        class="order-shortcut"
+        type="button"
+        :disabled="saving"
+        @click="emit('history')"
+      >
+        <ReceiptText :size="15" aria-hidden="true" />我的订单
+      </button>
       <button
         type="button"
         aria-label="刷新菜单"
@@ -237,100 +250,114 @@ onMounted(() => {
       <button class="skip-seat" :disabled="saving" @click="finishScan(false)">跳过</button>
     </section>
     <section v-else-if="categories.length" class="menu">
-      <nav aria-label="菜品分类" class="category-list">
-        <button
-          type="button"
-          v-for="category in categories"
-          :key="category.nav_id"
-          :aria-label="category.nav_name"
-          :aria-description="
-            badges.get(category.nav_id) ? '已点' + badges.get(category.nav_id) + '款' : undefined
-          "
-          :aria-pressed="activeId === category.nav_id"
-          @click="select(category.nav_id)"
-        >
-          <component
-            :is="categoryIcon(category.nav_id)"
-            aria-hidden="true"
-            :size="22"
-            :stroke-width="1.6"
-          />
-          <span>{{ category.nav_name }}</span>
-          <span class="category-count" v-if="badges.get(category.nav_id)" aria-hidden="true">{{
-            badges.get(category.nav_id)
-          }}</span>
-        </button>
-      </nav>
-      <section ref="page" class="dishes" aria-label="菜品列表" :aria-busy="loading">
-        <div class="dish-heading">
-          <h3>{{ selected?.nav_name }}</h3>
-          <span>{{ dishes.length }} 款</span>
-        </div>
-        <article
-          v-for="item in dishes"
-          :key="item.dishid"
-          class="dish-row"
-          :class="{ 'can-order': cart, 'with-amount': amount(item.dishid) }"
-        >
-          <button
-            type="button"
-            class="dish"
-            :data-dish="item.dishid"
-            :aria-label="item.dName"
-            :aria-describedby="'cost-' + item.dishid"
-            aria-haspopup="dialog"
-            @click="view(item, $event)"
+      <nav id="navBar" aria-label="菜品分类" class="category-list">
+        <dl>
+          <dd
+            v-for="category in categories"
+            :key="category.nav_id"
+            :categoryId="category.nav_id"
+            :class="{ active: activeId === category.nav_id }"
           >
-            <DishPicture :dish="item" />
-            <span class="dish-info">
-              <span class="dish-title"
-                ><b>{{ item.dName }}</b
-                ><ChevronRight :size="15" aria-hidden="true"
-              /></span>
-              <span class="dish-summary" v-if="item.dDescribe">{{ item.dDescribe }}</span>
-              <span class="dish-meta" v-if="(item.dIsHot ?? 0) > 0 || item.dSubCount">
-                <span v-if="(item.dIsHot ?? 0) > 0">人气</span>
-                <span v-if="item.dSubCount">{{ item.dSubCount }} 人点过</span>
-              </span>
-              <span v-if="custom(item.dishid)" class="custom-count"
-                >另有 {{ custom(item.dishid) }} 份指定做法</span
-              >
-              <DishPrice :id="'cost-' + item.dishid" :dish="item" />
-            </span>
-          </button>
-          <div
-            v-if="cart"
-            class="menu-stepper"
-            @pointerup="stop"
-            @pointercancel="cancel"
-            @contextmenu.prevent
-          >
-            <template v-if="amount(item.dishid)">
-              <button
-                type="button"
-                :aria-label="'减少' + item.dName"
-                :disabled="saving || loading"
-                @pointerdown="press(item.dishid, -1, $event)"
-                @click="change(item.dishid, -1)"
-              >
-                <Minus :size="16" />
-              </button>
-              <span :class="{ preview: preview?.id === item.dishid }" aria-live="polite">{{
-                preview?.id === item.dishid ? preview.quantity : amount(item.dishid)
-              }}</span>
-            </template>
             <button
               type="button"
-              :aria-label="'增加' + item.dName"
-              :disabled="saving || loading || amount(item.dishid) >= 999"
-              @pointerdown="press(item.dishid, 1, $event)"
-              @click="change(item.dishid, 1)"
+              :aria-label="category.nav_name"
+              :aria-description="
+                badges.get(category.nav_id) ? '已点' + badges.get(category.nav_id) + '款' : undefined
+              "
+              :aria-pressed="activeId === category.nav_id"
+              @click="select(category.nav_id)"
             >
-              <Plus :size="18" />
+              <component
+                :is="categoryIcon(category.nav_id)"
+                aria-hidden="true"
+                :size="22"
+                :stroke-width="1.6"
+              />
+              <span>{{ category.nav_name }}</span>
+              <span class="category-count" v-if="badges.get(category.nav_id)" aria-hidden="true">{{
+                badges.get(category.nav_id)
+              }}</span>
             </button>
+          </dd>
+        </dl>
+      </nav>
+      <section id="infoSection" ref="page" class="dishes" aria-label="菜品列表" :aria-busy="loading">
+        <article id="pInfo">
+          <div class="dish-heading">
+            <h3>{{ selected?.nav_name }}</h3>
+            <span>{{ dishes.length }} 款</span>
           </div>
+          <dl
+            v-for="item in dishes"
+            :dishid="item.dishid"
+            :key="item.dishid"
+            class="dish-row"
+            :class="{ 'can-order': cart, 'with-amount': amount(item.dishid) }"
+          >
+            <dt>
+              <button
+                type="button"
+                class="dish dataIn"
+                :data-dish="item.dishid"
+                :aria-label="item.dName"
+                :aria-describedby="'cost-' + item.dishid"
+                aria-haspopup="dialog"
+                @click="view(item, $event)"
+              >
+                <DishPicture :dish="item" />
+                <span class="dish-info">
+                  <span class="dish-title"
+                    ><b>{{ item.dName }}</b
+                    ><ChevronRight :size="15" aria-hidden="true"
+                  /></span>
+                  <span class="dish-summary" v-if="item.dDescribe">{{ item.dDescribe }}</span>
+                  <span class="dish-meta" v-if="(item.dIsHot ?? 0) > 0 || item.dSubCount">
+                    <span v-if="(item.dIsHot ?? 0) > 0">人气</span>
+                    <span class="dpNum" v-if="item.dSubCount">{{ item.dSubCount }} 人点过</span>
+                  </span>
+                  <span v-if="custom(item.dishid)" class="custom-count"
+                    >另有 {{ custom(item.dishid) }} 份指定做法</span
+                  >
+                  <DishPrice :id="'cost-' + item.dishid" :dish="item" />
+                </span>
+              </button>
+            </dt>
+            <dd
+              v-if="cart"
+              class="menu-stepper btn"
+              @pointerup="stop"
+              @pointercancel="cancel"
+              @contextmenu.prevent
+            >
+              <template v-if="amount(item.dishid)">
+                <button
+                  type="button"
+                  :aria-label="'减少' + item.dName"
+                  class="minus"
+                  :disabled="saving || loading"
+                  @pointerdown="press(item.dishid, -1, $event)"
+                  @click="change(item.dishid, -1)"
+                >
+                  <Minus :size="16" />
+                </button>
+                <span :class="{ preview: preview?.id === item.dishid }" aria-live="polite">{{
+                  preview?.id === item.dishid ? preview.quantity : amount(item.dishid)
+                }}</span>
+              </template>
+              <button
+                type="button"
+                :aria-label="'增加' + item.dName"
+                class="add"
+                :disabled="saving || loading || amount(item.dishid) >= 999"
+                @pointerdown="press(item.dishid, 1, $event)"
+                @click="change(item.dishid, 1)"
+              >
+                <Plus :size="18" />
+              </button>
+            </dd>
+          </dl>
+          <p class="empty" v-if="!dishes.length">本分类暂无可点菜品</p>
         </article>
-        <p class="empty" v-if="!dishes.length">本分类暂无可点菜品</p>
       </section>
     </section>
     <div class="notice" v-else-if="failure" role="alert">
@@ -345,12 +372,12 @@ onMounted(() => {
     <div v-if="loading" class="notice" :class="{ updating: menu }" role="status">
       <VanLoading color="#35634e" size="21px" />正在更新菜单…
     </div>
-    <footer class="basket-dock" v-if="menu && (cart || access)">
+    <footer class="basket-dock footFix footLeft" v-if="menu && (cart || access)">
       <p v-if="cartError && !show" class="menu-warning" role="alert">{{ cartError }}</p>
       <button
         v-if="cart"
         ref="basketButton"
-        class="basket-button"
+        class="basket-button btn_change"
         :disabled="saving || loading"
         aria-label="我的餐车"
         aria-haspopup="dialog"
@@ -378,6 +405,8 @@ onMounted(() => {
     :menu="menu"
     :session="session"
     :example="example"
+    @history="emit('history')"
+    @submitted="emit('submitted', $event)"
     @update="cart = $event"
     @close="closeBasket"
   />
@@ -400,11 +429,11 @@ onMounted(() => {
     </button>
     <template v-if="dish">
       <DishPicture :dish="dish" large />
-      <div class="details">
+      <div class="details content">
         <h2>{{ dish.dName }}</h2>
         <DishPrice :dish="dish" />
-        <p class="dish-meta" v-if="dish.dTaste || (dish.dIsHot ?? 0) > 0 || dish.dSubCount">
-          <span v-if="dish.dTaste">口味 · {{ dish.dTaste }}</span>
+        <h3 v-if="dish.dTaste" class="dish-meta">口味 · {{ dish.dTaste }}</h3>
+        <p class="dish-meta" v-if="(dish.dIsHot ?? 0) > 0 || dish.dSubCount">
           <span v-if="(dish.dIsHot ?? 0) > 0">人气</span>
           <span v-if="dish.dSubCount">{{ dish.dSubCount }} 人点过</span>
         </p>

@@ -1,3 +1,4 @@
+import { mealPaymentClient } from './mealPayment'
 import { spring, type WireOptions } from './trade'
 
 export interface BranchCategory {
@@ -84,7 +85,44 @@ export interface MealCart {
   cartToken: string
   selectedTableId: string
 }
+// CateDaoMapper 的历史查询和详情使用不同投影，旧餐单上的可空字段不能补成当前门店值。
+interface MealOrderStatus {
+  order_id: string
+  total_price: number | null
+  receive_status: number | null
+  is_outsend: number | null
+  is_payed: number | null
+  is_send: number | null
+  pay_method: number | null
+}
+export interface MealHistoryRow extends MealOrderStatus {
+  visual_number: string | null
+  order_time: number | null // 服务端 UNIX 时间戳，单位为秒
+  consume_table_id: string | null
+  consume_subbranch_id: string | null
+  session_id: string | null
+  round_no: number | null
+}
+export interface MealOrderHeader extends MealOrderStatus {
+  cus_mark_del: number | null
+}
+export interface MealOrderLine {
+  cate_id: string
+  cate_name: string | null
+  amount: number | null
+  price: number
+  special_mark: string | null
+  unit_name: string | null
+}
+export interface MealOrderDetail {
+  order: MealOrderHeader
+  rows: MealOrderLine[]
+}
+export interface MealOrderHistory {
+  rows: MealHistoryRow[]
+}
 type Saved = { errCode: 0; errMsg: 'ok' }
+export type MealEditCheck = Saved | { errCode: 10000; errMsg: string }
 export type MealConfirmation = Saved & { data: { newOrderId: string } }
 export function cateringClient(options: WireOptions) {
   // 同一浏览器另一页可能切换登录。核对写前拿到令牌的账号与首次读餐车的账号，
@@ -101,6 +139,7 @@ export function cateringClient(options: WireOptions) {
   }
   const request = spring(options, checkGuest)
   const branch = '/Subbranch/CateMenu/'
+  const orders = '/CateIndustry/CateOrder/'
   const write = (op: string, fields: Record<string, string | number | boolean | null | undefined>) => {
     const form = new URLSearchParams()
     for (const [key, value] of Object.entries(fields)) {
@@ -183,6 +222,32 @@ export function cateringClient(options: WireOptions) {
         '/CateIndustry/MenuView/checkScanTable',
         new URLSearchParams({ subbranch_id: branchId, table_id: tableId }),
       ),
+    payment: mealPaymentClient(options, checkGuest),
+    historyOrders: (page = 1, rows = 20) =>
+      request<MealOrderHistory>(
+        orders + 'historyOrder?' + new URLSearchParams({ page: String(page), rows: String(rows) }),
+      ),
+    orderInfo: (oid: string) =>
+      request<MealOrderDetail>(orders + 'orderInfo?' + new URLSearchParams({ oid })),
+    // 原 PHP 模板的撤单与删除参数不同。撤单恢复餐车，删除未完成餐单不退回菜品。
+    cancelOrder: (oid: string) =>
+      request<Saved>(orders + 'orderCancel', new URLSearchParams({ order_id: oid })),
+    deleteOrder: (oid: string) => request<Saved>(orders + 'delOrder', new URLSearchParams({ oid })),
+    payMethod: (oid: string, method: 1 | 2 | 3) =>
+      request<Saved>(
+        orders + 'payMethodConfirm',
+        new URLSearchParams({ order_id: oid, method: String(method) }),
+      ),
+    async editOrderCheck(oid: string): Promise<MealEditCheck> {
+      try {
+        return await request<MealEditCheck>(orders + 'editOrderCheck', new URLSearchParams({ oid }))
+      } catch (error) {
+        // spring 将非零 errCode 统一抛出。预检的 10000 是 HTTP 200 下的正常分支。
+        if (error instanceof Error && 'code' in error && error.code === 10000)
+          return { errCode: 10000, errMsg: error.message }
+        throw error
+      }
+    },
     async confirmMeal(branchId: string, tableId: string, cartToken: string, key: string) {
       // Java 收到空指纹会读取旧版无门店餐车。新入口只提交顾客刚核对的门店报价。
       if (!cartToken) throw new Error('缺少本店报价，请刷新餐车后重新确认')

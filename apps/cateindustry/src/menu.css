@@ -827,3 +827,46 @@ button:focus-visible {
     height: 40px;
   }
 }
+
+#navBar dl,
+#navBar dd,
+#pInfo dl,
+#pInfo dd {
+  margin: 0;
+}
+.order-shortcut {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--pine);
+  min-height: 44px;
+  font-size: 13px;
+}
+.bar .order-shortcut + .refresh {
+  margin-left: 14px;
+}
+.bar h2 {
+  white-space: nowrap;
+}
+.bar .table-name {
+  min-width: 0;
+  max-width: 32%;
+  margin-left: 8px;
+}
+@media (max-width: 359px) {
+  .bar {
+    padding: 0 10px;
+  }
+  .bar .order-shortcut + .refresh {
+    margin-left: 8px;
+  }
+  .bar h2 {
+    font-size: 15px;
+  }
+  .bar .table-name {
+    max-width: 25%;
+    padding-inline: 6px;
+  }
+}

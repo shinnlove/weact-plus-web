@@ -33,6 +33,7 @@ export function menuEntry(demo: boolean) {
   const category = parameter('category')
   if (tableId && !branchId && !entryError) entryError = '请先选择就餐门店，再确认桌号。'
   return {
+    initialRoute: url.hash.slice(1) || url.pathname + url.search,
     eid,
     branchId,
     navId,

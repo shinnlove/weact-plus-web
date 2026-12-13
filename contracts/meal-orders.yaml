@@ -1,0 +1,282 @@
+openapi: 3.0.3
+info:
+  title: 微动餐饮 · 本人餐单与付款方式
+  version: '15.1'
+  description: >-
+    对照 weact 020584f279c299cc27a8891aea372d0259f98486 的 CateOrderAction 和
+    weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的 CateIndustryController、
+    CateService、MealCartService、CateDaoMapper.xml。顾客浏览当前企业内本人的各店餐单。
+    发送 Accept 为 application/json，浏览器携带餐饮应用会话。每次 POST 先按 meal.yaml
+    的 GET /auth/status 取本次 X-CSRF-Token，表单中不传 e_id、openid 或门店归属。
+security:
+  - CustomerSession: []
+paths:
+  /CateIndustry/CateOrder/historyOrder:
+    get:
+      operationId: historyOrders
+      summary: 按下单时间和订单号倒序分页，不返回已取消或顾客已隐藏的记录
+      description: 原历史页按月份展示。Java 别名 historyOrder2 与本路径响应相同。
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+        - name: rows
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 直接返回当页 rows，无 total 或 data 包装。无订单或越过最后一页时返回空数组。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealOrderHistory' }
+        '400': { description: 页码或每页条数超出范围 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Ambiguous' }
+  /CateIndustry/CateOrder/orderInfo:
+    get:
+      operationId: orderInfo
+      summary: 按业务订单号读取本人的主单与菜品快照
+      description: >-
+        Java 别名 orderInfo2、singleOrderInfo。仅从同一订单的历史数据补充展示号、桌号、门店和时间。
+        详情主单本身没有这些字段。旧明细缺少名称、单位快照时回查本企业菜品。
+      parameters:
+        - name: oid
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 按 detail_id 排序的行明细和主单，直接返回 order 和 rows。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealOrderDetail' }
+        '400': { description: 缺少 oid }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Ambiguous' }
+  /CateIndustry/CateOrder/editOrderCheck:
+    post:
+      operationId: editOrderCheck
+      summary: 历史页点编辑前核对未付状态和渠道占用
+      description: >-
+        与原模板一样用 POST，Java 也接受 GET。未付、无未关闭的支付记录，并且可撤单或尚未选择付款方式时返回 0。
+        检查通过不保证之后的写入成功，写时还须复核。
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [oid]
+              properties:
+                oid: { type: string }
+      responses:
+        '200':
+          description: OrderEditCheckVO 允许编辑返回 0，禁止编辑仍为 HTTP 200 且 errCode 为 10000。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealEditCheck' }
+        '400': { description: 缺少 oid }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Ambiguous' }
+  /CateIndustry/CateOrder/orderCancel:
+    post:
+      operationId: cancelOrder
+      summary: 撤销未付且符合条件的餐单并合并回原门店餐车
+      description: >-
+        堂食须未接收，外送按未付款判断。存在未关闭的渠道记录会阻止撤单。
+        在同一事务中按店、菜号和做法恢复，保留已停售项供删除，重新提交时重新核价。
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [order_id]
+              properties:
+                order_id: { type: string }
+      responses:
+        '200':
+          description: 撤销成功，重新查询本人原店餐车。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccess' }
+        '400': { description: 缺少 order_id }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { description: 不可撤单、渠道占用、餐车合并冲突或订单状态变化 }
+  /CateIndustry/CateOrder/delOrder:
+    post:
+      operationId: deleteOrder
+      summary: 隐藏已完成餐单或删除可撤单记录，均不恢复餐车
+      description: >-
+        已收款且已接收且已上齐的餐单仅设 cus_mark_del。可撤单时还会将 is_del 设为 1。
+        Java 仅返回操作结果，原 PHP 的 data.ordernumber 改为重查历史。
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [oid]
+              properties:
+                oid: { type: string }
+      responses:
+        '200':
+          description: 删除或隐藏成功。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccess' }
+        '400': { description: 缺少 oid }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { description: 不允许删除、撤单渠道占用或状态变化 }
+  /CateIndustry/CateOrder/payMethodConfirm:
+    post:
+      operationId: payMethod
+      summary: 确认或改选当前原单的支付方式
+      description: >-
+        同一方式重复提交返回成功，外送限制微信。仅选择微信但尚未发起渠道支付时可以改选。
+        此操作只登记方式，到账与收款须以后端核定的 is_payed 为准。
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [order_id, method]
+              properties:
+                order_id: { type: string }
+                method:
+                  type: integer
+                  enum: [1, 2, 3]
+                  description: 1 现金，2 微信，3 现场银行卡
+      responses:
+        '200':
+          description: 付款方式已记录。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccess' }
+        '400': { description: 缺少 order_id 或 method，或方式不是 1、2、3 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { description: 原单已付款、渠道占用、外送改用现场支付或状态变化 }
+components:
+  securitySchemes:
+    CustomerSession:
+      type: apiKey
+      in: cookie
+      name: __Host-wa-cateindustry
+      description: 由服务端解析 CUSTOMER 会话，Mock 才使用演示身份。
+  parameters:
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
+  responses:
+    Unauthorized: { description: 顾客未登录或会话失效 }
+    Forbidden: { description: 非顾客角色或写入缺少有效 CSRF 令牌 }
+    Missing: { description: 顾客资料缺失、订单不存在、已撤销或不属于当前企业和顾客 }
+    Ambiguous: { description: 旧数据不唯一 }
+  schemas:
+    MealOrderHistory:
+      type: object
+      required: [rows]
+      properties:
+        rows: { type: array, items: { $ref: '#/components/schemas/MealHistoryRow' } }
+    MealHistoryRow:
+      type: object
+      required:
+        [
+          order_id,
+          visual_number,
+          total_price,
+          order_time,
+          receive_status,
+          is_payed,
+          is_send,
+          pay_method,
+          consume_table_id,
+          consume_subbranch_id,
+          session_id,
+          round_no,
+          is_outsend,
+        ]
+      properties:
+        order_id: { type: string }
+        visual_number: { type: string, nullable: true }
+        total_price: { type: number, nullable: true, description: 餐单总价，单位元 }
+        order_time: { type: integer, nullable: true, description: 下单时间，Unix 秒 }
+        receive_status: { type: integer, nullable: true }
+        is_payed: { type: integer, nullable: true }
+        is_send: { type: integer, nullable: true }
+        pay_method: { type: integer, nullable: true }
+        consume_table_id: { type: string, nullable: true }
+        consume_subbranch_id: { type: string, nullable: true }
+        session_id: { type: string, nullable: true }
+        round_no: { type: integer, nullable: true }
+        is_outsend: { type: integer, nullable: true }
+    MealOrderDetail:
+      type: object
+      required: [order, rows]
+      properties:
+        order: { $ref: '#/components/schemas/MealOrderHeader' }
+        rows: { type: array, items: { $ref: '#/components/schemas/MealOrderLine' } }
+    MealOrderHeader:
+      type: object
+      required:
+        [order_id, total_price, receive_status, is_outsend, is_payed, is_send, pay_method, cus_mark_del]
+      properties:
+        order_id: { type: string }
+        total_price: { type: number, nullable: true, description: 餐单总价，单位元 }
+        receive_status: { type: integer, nullable: true }
+        is_outsend: { type: integer, nullable: true }
+        is_payed: { type: integer, nullable: true }
+        is_send: { type: integer, nullable: true }
+        pay_method: { type: integer, nullable: true }
+        cus_mark_del: { type: integer, nullable: true }
+    MealOrderLine:
+      type: object
+      required: [cate_id, cate_name, amount, price, special_mark, unit_name]
+      properties:
+        cate_id: { type: string }
+        cate_name: { type: string, nullable: true }
+        amount: { type: integer, nullable: true }
+        price: { type: number, description: 成交单价，单位元 }
+        special_mark: { type: string, nullable: true }
+        unit_name: { type: string, nullable: true }
+    OperationSuccess:
+      type: object
+      required: [errCode, errMsg]
+      properties:
+        errCode: { type: integer, enum: [0] }
+        errMsg: { type: string, enum: [ok] }
+    MealEditCheck:
+      oneOf:
+        - { $ref: '#/components/schemas/OperationSuccess' }
+        - type: object
+          required: [errCode, errMsg]
+          properties:
+            errCode: { type: integer, enum: [10000] }
+            errMsg: { type: string, enum: ['订单不能被编辑'] }

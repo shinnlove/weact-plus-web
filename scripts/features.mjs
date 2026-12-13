@@ -114,6 +114,13 @@ export const groups = [
       ],
       [
         'cateindustry',
+        '/CateOrder/historyOrder',
+        '我的餐饮订单',
+        '从我的订单查看菜品明细，取消未接单餐单，登记现金或刷卡，模拟微信支付与查单',
+        'v15',
+      ],
+      [
+        'cateindustry',
         '/',
         '山岚咖啡菜单',
         '在 CateIndustry 浏览金华店的分类与菜品，点开拿铁咖啡查看详情',

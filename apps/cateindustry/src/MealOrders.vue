@@ -1,0 +1,580 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Banknote,
+  RefreshCw,
+  ShoppingBasket,
+  ReceiptText,
+  Check,
+  Utensils,
+} from '@lucide/vue'
+import type { cateringClient, MealHistoryRow, MealOrderDetail, MealOrderHeader } from '@weact/api'
+import Scenery from './Scenery.vue'
+import MealPayment from './MealPayment.vue'
+
+const props = defineProps<{
+  api: ReturnType<typeof cateringClient>
+  oid: string
+  submitted: boolean
+  page: number
+  eid: string
+  branchId: string
+  example: boolean
+}>()
+const emit = defineEmits<{
+  history: [page: number]
+  detail: [oid: string, page: number]
+  menu: []
+  basket: [branchId?: string]
+}>()
+
+const size = 20
+const records = ref<MealHistoryRow[]>([])
+const detail = ref<MealOrderDetail>()
+const order = computed(() => detail.value?.order)
+const summary = computed(() => records.value.find((row) => row.order_id === props.oid))
+const openRow = ref<MealOrderDetail>()
+const viewport = ref<HTMLElement>()
+const loading = ref(false)
+const acting = ref(false)
+const paying = ref(false)
+const busy = computed(() => loading.value || acting.value || paying.value)
+const error = ref('')
+const notice = ref('')
+const sheet = ref<HTMLDialogElement>()
+type Prompt =
+  { kind: 'remove'; entry: MealHistoryRow } | { kind: 'counter' | 'cancel'; entry: MealOrderHeader }
+const prompt = ref<Prompt>()
+const counter = ref<1 | 3>()
+type Order = MealHistoryRow | MealOrderHeader
+const cancellable = (o: Order) => o.is_payed === 0 && (o.receive_status === 0 || o.is_outsend === 1)
+const complete = (o: Order) => o.is_payed === 1 && o.is_send === 1 && o.receive_status === 1
+const payment = (o: Order) =>
+  ['未选择', '现金支付', '微信支付', '刷卡支付'][o.pay_method ?? -1] ?? '未记录'
+const status = (o: Order) => (o.is_payed === 1 ? '已支付' : o.is_payed === 0 ? '未支付' : '付款状态待核')
+const received = (o: Order) =>
+  o.receive_status === 1 ? '已接收' : o.receive_status === 0 ? '等待接收' : '接收状态待核'
+const amount = (value: number | null) => (value == null ? '—' : '¥' + value.toFixed(2))
+const moment = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+const month = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: 'long',
+})
+const when = (time?: number | null) => (time ? moment.format(time * 1000) : '时间未记录')
+const place = (record: MealHistoryRow) => {
+  const shop = record.consume_subbranch_id
+  const name = props.example && shop === 'cafe-jinhua' ? '金华店' : shop
+  const table =
+    record.is_outsend === 1 ? '外卖' : record.consume_table_id ? record.consume_table_id + ' 桌' : null
+  const round = record.round_no ? '第 ' + record.round_no + ' 轮' : null
+  return [name, table, round].filter(Boolean).join(' · ')
+}
+const groups = computed(() => {
+  const data = new Map<string, MealHistoryRow[]>()
+  for (const entry of records.value) {
+    const key = entry.order_time ? month.format(entry.order_time * 1000) : '其他订单'
+    if (!data.has(key)) data.set(key, [])
+    data.get(key)!.push(entry)
+  }
+  return [...data]
+})
+const message = (e: unknown) => (e instanceof Error ? e.message : '订单暂时无法读取，请重试。')
+let version = 0
+async function readOrder(id: string) {
+  const data = await props.api.orderInfo(id)
+  if (data.order.order_id !== id || data.order.cus_mark_del === 1)
+    throw Error('未找到该订单，请返回我的订单。')
+  return data
+}
+async function refresh(feedback = '', warning = '') {
+  const current = ++version
+  acting.value = false
+  loading.value = true
+  detail.value = undefined
+  records.value = []
+  openRow.value = undefined
+  notice.value = feedback
+  error.value = warning
+  const { oid, page, eid } = props
+  try {
+    const actor = await props.api.session()
+    if (!actor.authenticated || actor.role !== 'CUSTOMER' || !actor.userId || actor.tenantId !== eid)
+      throw Error('请使用本店的顾客账号查看订单。')
+    if (current !== version) return
+    if (oid) {
+      // 详情没有桌号、流水号和时间，只能取同一历史主单补充，不能套用当前设备的选桌。
+      const [data, list] = await Promise.all([
+        readOrder(oid),
+        props.api.historyOrders(page, size).catch(() => null),
+      ])
+      if (current !== version) return
+      detail.value = data
+      records.value = list?.rows ?? []
+      if (!summary.value)
+        notice.value = [feedback, '未取得这笔订单的下单时间和桌号，可从「我的订单」重新进入。']
+          .filter(Boolean)
+          .join(' ')
+    } else {
+      const list = await props.api.historyOrders(page, size)
+      if (current !== version) return
+      if (!list.rows.length && page > 1 && feedback) {
+        emit('history', page - 1)
+        return
+      }
+      records.value = list.rows
+    }
+  } catch (e) {
+    if (current === version)
+      error.value =
+        (e as { status?: number }).status === 404 ? '未找到该订单，可能已取消或删除。' : message(e)
+  } finally {
+    if (current === version) {
+      loading.value = false
+      if (viewport.value) viewport.value.scrollTop = 0
+    }
+  }
+}
+function dismiss() {
+  sheet.value?.close()
+  prompt.value = undefined
+  counter.value = undefined
+}
+function ask(action: Prompt) {
+  if (busy.value) return
+  prompt.value = action
+  counter.value = undefined
+  void nextTick(() => sheet.value?.showModal())
+}
+async function perform(task: (current: number) => Promise<void>) {
+  if (busy.value) return
+  const current = version
+  acting.value = true
+  notice.value = ''
+  error.value = ''
+  try {
+    await task(current)
+  } catch (e) {
+    if (current === version) await refresh('', message(e))
+  } finally {
+    if (current === version) acting.value = false
+  }
+}
+function confirm() {
+  const action = prompt.value
+  const method = counter.value
+  if (!action || busy.value || (action.kind === 'counter' && !method)) return
+  dismiss()
+  void perform(async (current) => {
+    const id = action.entry.order_id
+    if (action.kind === 'remove') {
+      await props.api.deleteOrder(id)
+      if (current === version) await refresh('该订单已从我的订单中移除。')
+    } else if (action.kind === 'cancel') {
+      const shop = summary.value?.consume_subbranch_id
+      await props.api.cancelOrder(id)
+      if (current !== version) return
+      if (shop) emit('basket', shop)
+      else emit('history', props.page)
+    } else if (method) {
+      await props.api.payMethod(id, method)
+      if (current === version) emit('history', props.page)
+    }
+  })
+}
+function edit(entry: MealHistoryRow) {
+  void perform(async (current) => {
+    const result = await props.api.editOrderCheck(entry.order_id)
+    if (current !== version) return
+    if (result.errCode === 0) emit('detail', entry.order_id, props.page)
+    else await refresh('', result.errMsg || '订单状态已变化，请重新查看。')
+  })
+}
+function toggle(entry: MealHistoryRow) {
+  if (openRow.value?.order.order_id === entry.order_id) {
+    openRow.value = undefined
+    return
+  }
+  void perform(async (current) => {
+    const data = await readOrder(entry.order_id)
+    if (current === version) {
+      openRow.value = data
+      // 展开明细的同时刷新该行的收款及接收状态。
+      Object.assign(entry, {
+        is_payed: data.order.is_payed,
+        receive_status: data.order.receive_status,
+        is_send: data.order.is_send,
+        pay_method: data.order.pay_method,
+      })
+    }
+  })
+}
+watch(
+  () => [props.eid, props.oid, props.page, props.branchId],
+  () => {
+    dismiss()
+    paying.value = false
+    acting.value = false
+    document.title = (props.oid ? '订单详情' : '我的订单') + (props.example ? ' · 山岚咖啡' : '')
+    void refresh(props.submitted ? '您的订单已经提交，可在「我的订单」中查看。' : '')
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  version++
+  dismiss()
+})
+</script>
+<template>
+  <main id="page_intelOrder" :class="{ myOrderCon: !!oid }">
+    <header class="masthead">
+      <Scenery v-if="example" />
+      <button
+        class="back"
+        type="button"
+        :aria-label="oid ? '返回我的订单' : '返回菜单'"
+        :disabled="busy"
+        @click="oid ? emit('history', page) : emit('menu')"
+      >
+        <ChevronLeft :size="23" />
+      </button>
+      <div>
+        <span class="wordmark">{{ example ? 'SHANLAN COFFEE' : 'ORDER' }}</span>
+        <h1>{{ oid ? '订单详情' : '我的订单' }}</h1>
+      </div>
+      <button type="button" class="reload" :disabled="busy" aria-label="刷新订单" @click="refresh()">
+        <RefreshCw :size="17" />
+      </button>
+    </header>
+    <div class="center" ref="viewport" :aria-busy="loading">
+      <p v-if="notice" role="status" class="notice-message">{{ notice }}</p>
+      <p v-if="error" role="alert" class="notice-message warning">
+        {{ error }} <button type="button" :disabled="busy" @click="refresh()">重试</button>
+      </p>
+      <p v-if="loading" class="hint" role="status">正在读取订单…</p>
+      <div v-else-if="oid && detail && order" class="oneHistory">
+        <article class="orderinfo" :data-id="oid">
+          <div class="content2">
+            <div class="conTop"></div>
+            <div class="conCenter">
+              <div class="ticket-label">
+                <span class="table">{{
+                  (summary && place(summary)) || (order.is_outsend === 1 ? '外卖' : '餐单')
+                }}</span>
+                <span class="pay_status" :class="{ paid: order.is_payed === 1 }">{{
+                  status(order)
+                }}</span>
+              </div>
+              <h2 class="total">
+                本次消费总金额<em>{{ amount(order.total_price) }}</em>
+              </h2>
+              <p v-if="summary" class="buyTime">{{ when(summary.order_time) }}</p>
+              <table class="details-table">
+                <tbody>
+                  <tr>
+                    <th>订单号</th>
+                    <td>{{ summary?.visual_number || oid }}</td>
+                  </tr>
+                  <tr>
+                    <th>接收状态</th>
+                    <td>{{ received(order) }}</td>
+                  </tr>
+                  <tr v-if="order.receive_status === 1 && order.is_send !== null">
+                    <th>{{ order.is_outsend === 1 ? '配送状态' : '上餐状态' }}</th>
+                    <td>
+                      {{
+                        order.is_outsend === 1
+                          ? order.is_send
+                            ? '已送达'
+                            : '未送达'
+                          : order.is_send
+                            ? '已上齐'
+                            : '未上齐'
+                      }}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>支付方式</th>
+                    <td>{{ payment(order) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p
+                class="notable"
+                v-if="
+                  summary && order.is_outsend === 0 && !summary.consume_table_id && order.is_send === 0
+                "
+              >
+                请扫描桌号绑定订单。
+              </p>
+              <p
+                v-if="order.is_payed === 0 && (order.pay_method === 1 || order.pay_method === 3)"
+                class="counter-info"
+              >
+                请等候店员{{
+                  order.pay_method === 1 ? '收取现金' : '刷卡结账'
+                }}，收款后刷新订单查看支付状态。
+              </p>
+              <h3 class="dishes-title">
+                点餐明细<span>{{ detail.rows.length }} 项</span>
+              </h3>
+              <ul>
+                <li v-for="(item, index) in detail.rows" :key="index" class="fixed">
+                  <p>
+                    <span class="seq">{{ index + 1 }}</span>{{ item.cate_name || item.cate_id }}
+                    <span class="units">× {{ item.amount ?? '—' }}</span>
+                    <small v-if="item.special_mark">{{ item.special_mark }}</small>
+                  </p>
+                  <em
+                    >{{ amount(item.price)
+                    }}<small v-if="item.unit_name"> / {{ item.unit_name }}</small></em
+                  >
+                </li>
+              </ul>
+              <p v-if="!detail.rows.length" class="hint">暂无菜品明细</p>
+            </div>
+            <div class="conBottom"></div>
+          </div>
+        </article>
+      </div>
+      <template v-else-if="!oid">
+        <section class="content buyHistory" v-for="[label, entries] in groups" :key="label">
+          <div class="oneHistory">
+            <h2 class="data">{{ label }}</h2>
+            <article
+              class="orderinfo"
+              v-for="item in entries"
+              :key="item.order_id"
+              :data-id="item.order_id"
+            >
+              <div class="content3">
+                <div class="conTop"></div>
+                <div class="conCenter">
+                  <div class="operateOrder">
+                    <h2>
+                      总金额 <em>{{ amount(item.total_price) }}</em>
+                    </h2>
+                    <button
+                      class="small ui-color-button blue editorder"
+                      type="button"
+                      :disabled="busy"
+                      v-if="item.is_payed === 0 && item.pay_method === 0"
+                      @click="edit(item)"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      class="small ui-color-button bright-red delorder"
+                      type="button"
+                      :disabled="busy"
+                      v-if="cancellable(item) || complete(item)"
+                      @click="ask({ kind: 'remove', entry: item })"
+                    >
+                      删除
+                    </button>
+                  </div>
+                  <p class="table" v-if="place(item)">{{ place(item) }}</p>
+                  <p class="buyTime">订单号 {{ item.visual_number || item.order_id }}</p>
+                  <p class="buyTime">下单时间 {{ when(item.order_time) }}</p>
+                  <table class="orderstatus">
+                    <thead>
+                      <tr>
+                        <th>订餐方式</th>
+                        <th>支付方式</th>
+                        <th>订单状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="orderstyle">
+                          {{
+                            item.is_outsend === 1 ? '外卖' : item.is_outsend === 0 ? '堂食' : '未记录'
+                          }}
+                        </td>
+                        <td class="paymethod">{{ payment(item) }}</td>
+                        <td class="paystatus" :class="{ paid: item.is_payed === 1 }">
+                          {{ status(item) }}<small class="thisreceived">{{ received(item) }}</small>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <p
+                    v-if="item.is_payed === 0 && (item.pay_method === 1 || item.pay_method === 3)"
+                    class="counter-info"
+                  >
+                    已选择{{ item.pay_method === 1 ? '现金' : '刷卡' }}，请等候店员结账。
+                  </p>
+                  <ul v-if="openRow?.order.order_id === item.order_id">
+                    <li v-for="(line, index) in openRow.rows" :key="index" class="fixed">
+                      <p>
+                        {{ line.cate_name || line.cate_id }} × {{ line.amount ?? '—'
+                        }}<small v-if="line.special_mark">{{ line.special_mark }}</small>
+                      </p>
+                      <em
+                        >{{ amount(line.price)
+                        }}<small v-if="line.unit_name"> / {{ line.unit_name }}</small></em
+                      >
+                    </li>
+                    <li class="hint" v-if="!openRow.rows.length">暂无菜品明细</li>
+                  </ul>
+                  <div class="view-links">
+                    <button
+                      type="button"
+                      :disabled="busy"
+                      :aria-expanded="openRow?.order.order_id === item.order_id"
+                      @click="toggle(item)"
+                    >
+                      {{ openRow?.order.order_id === item.order_id ? '收起明细' : '展开明细'
+                      }}<ChevronDown :size="14" aria-hidden="true" />
+                    </button>
+                    <button
+                      class="show-order"
+                      type="button"
+                      :disabled="busy"
+                      @click="emit('detail', item.order_id, page)"
+                    >
+                      查看详情<ChevronRight :size="15" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+                <div class="conBottom"></div>
+              </div>
+            </article>
+          </div>
+        </section>
+        <div class="oneHistory" v-if="!records.length && !error">
+          <div class="orderinfo">
+            <div class="content2">
+              <div class="conTop"></div>
+              <div class="conCenter empty-orders">
+                <ReceiptText :size="36" :stroke-width="1.5" />
+                <h2>{{ page === 1 ? '暂时没有任何您的订单信息。' : '本页没有点餐记录。' }}</h2>
+              </div>
+              <div class="conBottom"></div>
+            </div>
+          </div>
+        </div>
+        <nav v-if="page > 1 || records.length === size" aria-label="订单分页">
+          <button type="button" :disabled="busy || page <= 1" @click="emit('history', page - 1)">
+            上一页
+          </button>
+          <span>第 {{ page }} 页</span>
+          <button
+            type="button"
+            :disabled="busy || records.length < size"
+            @click="emit('history', page + 1)"
+          >
+            下一页
+          </button>
+        </nav>
+      </template>
+    </div>
+    <footer class="footFix" v-if="oid">
+      <button type="button" class="historyorder" :disabled="busy" @click="emit('history', page)">
+        我的订单
+      </button>
+      <template v-if="order && order.is_payed === 0">
+        <button
+          type="button"
+          v-if="cancellable(order)"
+          class="cancelorder"
+          :disabled="busy"
+          @click="ask({ kind: 'cancel', entry: order })"
+        >
+          取消订单
+        </button>
+        <button
+          type="button"
+          v-if="order.is_outsend === 0"
+          class="cashcardpay"
+          :disabled="busy"
+          @click="ask({ kind: 'counter', entry: order })"
+        >
+          现金/刷卡
+        </button>
+        <MealPayment
+          :api="api"
+          :order="order"
+          :disabled="busy"
+          :example="example"
+          @busy="paying = $event"
+          @refresh="refresh($event)"
+        />
+      </template>
+      <button type="button" v-else class="cateshop" :disabled="busy" @click="emit('menu')">
+        继续点餐
+      </button>
+    </footer>
+    <footer class="footFix" v-else>
+      <button type="button" class="cateshop" :disabled="busy" @click="emit('menu')">
+        <Utensils :size="16" />继续点餐
+      </button>
+      <button type="button" class="mycart" :disabled="busy" @click="emit('basket')">
+        <ShoppingBasket :size="17" />我的餐车
+      </button>
+    </footer>
+    <dialog ref="sheet" aria-labelledby="order-action-title" @cancel.prevent="dismiss">
+      <template v-if="prompt">
+        <h2 id="order-action-title">
+          {{
+            prompt.kind === 'counter' ? '现金/刷卡' : prompt.kind === 'cancel' ? '取消订单' : '删除订单'
+          }}
+        </h2>
+        <template v-if="prompt.kind === 'counter'">
+          <p>请选择到店结账方式，实际收款由店员确认。</p>
+          <div class="counter-choices">
+            <button
+              type="button"
+              :aria-pressed="counter === 1"
+              :disabled="prompt.entry.pay_method === 1"
+              @click="counter = 1"
+            >
+              <Banknote :size="21" />现金<Check v-if="counter === 1" :size="16" />
+            </button>
+            <button
+              type="button"
+              :aria-pressed="counter === 3"
+              :disabled="prompt.entry.pay_method === 3"
+              @click="counter = 3"
+            >
+              <CreditCard :size="21" />刷卡<Check v-if="counter === 3" :size="16" />
+            </button>
+          </div>
+        </template>
+        <p v-else-if="prompt.kind === 'cancel'">
+          确定取消这笔订单吗？菜品会按原来的制作要求退回下单门店的餐车。
+        </p>
+        <p v-else-if="complete(prompt.entry)">从「我的订单」中删除这笔已完成的订单？此操作无法撤销。</p>
+        <p v-else>删除会取消这笔订单，菜品不会退回餐车。确定删除吗？</p>
+        <div class="confirm-row">
+          <button type="button" @click="dismiss">
+            {{ prompt.kind === 'counter' ? '取消' : '暂不' }}
+          </button>
+          <button
+            type="button"
+            :class="{ danger: prompt.kind !== 'counter' }"
+            :disabled="busy || (prompt.kind === 'counter' && !counter)"
+            @click="confirm"
+          >
+            {{
+              prompt.kind === 'counter' ? '确认选择' : prompt.kind === 'cancel' ? '确认取消' : '确认删除'
+            }}
+          </button>
+        </div>
+      </template>
+    </dialog>
+  </main>
+</template>
+<style scoped src="./mealOrders.css"></style>

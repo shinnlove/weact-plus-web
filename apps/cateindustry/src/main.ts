@@ -5,7 +5,7 @@ import 'vant/es/overlay/index.css'
 import 'vant/es/popup/index.css'
 import 'vant/es/loading/index.css'
 import './menu.css'
-import App from './App.vue'
+import DiningRoot from './DiningRoot.vue'
 import { menuEntry } from './menuEntry'
 
 async function start() {
@@ -21,7 +21,7 @@ async function start() {
     adapter,
     baseURL: demo ? undefined : import.meta.env.VITE_API_BASE_URL,
   })
-  createApp(App, { api, ...menuEntry(demo) }).mount('#app')
+  createApp(DiningRoot, { api, entry: menuEntry(demo) }).mount('#app')
 }
 void start().catch(() => {
   const root = document.querySelector('#app')

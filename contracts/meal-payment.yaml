@@ -1,0 +1,128 @@
+openapi: 3.0.3
+info:
+  title: 微动餐饮 · 单张餐单微信付款
+  version: '15.1'
+  description: >-
+    对应 weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的
+    CateIndustryWeChatPayController、CatePaymentAttemptService 和 CateringCashierManager。
+    顾客在 CateOrder/payMethodConfirm 选择 2，再按原餐单申请网页付款。
+    服务端从会话、原餐单和支付台账核对付款人及金额。余额、金额和企业编号不由页面提交。
+    本次 Vue 只开放离线或 MSW 模拟，不连接微信。顾客退出支付桥也要查单。
+security:
+  - customer: []
+paths:
+  /wechat/cate/pay/{orderId}/JSAPI:
+    post:
+      operationId: mealJsapiPay
+      description: 原单网页付款，空请求体，复用有效商户单号。新号不能用旧凭据操作。
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '200':
+          description: WXPayJSAPIVO。pay_id 留在餐单页，向支付桥只传其余六个字段。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Unconfirmed' }
+  /wechat/cate/pay/{orderId}:
+    get:
+      operationId: mealPaymentQuery
+      description: 从未取得商户单号时可只按原单查询。拿到 pay_id 后须原样带回。
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - in: query
+          name: pay_id
+          required: false
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200': { $ref: '#/components/responses/Trade' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Unconfirmed' }
+  /wechat/cate/pay/{orderId}/close:
+    post:
+      operationId: mealPaymentClose
+      description: >-
+        页面先查询原单，只有 NOTPAY 才显示关单确认。Java 对首笔兼容省略 pay_id，
+        本页始终带已核对的商户单号。关闭微信交易不会取消餐单。到账交错时以服务端实际结果为准。
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                pay_id: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200': { $ref: '#/components/responses/Trade' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Unconfirmed' }
+components:
+  securitySchemes:
+    customer:
+      type: apiKey
+      in: cookie
+      name: __Host-wa-cateindustry
+  parameters:
+    OrderId:
+      in: path
+      name: orderId
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    Csrf:
+      in: header
+      name: X-CSRF-Token
+      required: true
+      description: 通过 GET /auth/status 取得当前顾客的 csrfToken。
+      schema: { type: string, minLength: 1 }
+  schemas:
+    Id: { type: string, pattern: '^[A-Za-z0-9_-]{1,32}$' }
+    Ticket:
+      type: object
+      required: [pay_id, appId, timeStamp, nonceStr, package, signType, paySign]
+      properties:
+        pay_id: { $ref: '#/components/schemas/Id' }
+        appId: { type: string, minLength: 1 }
+        timeStamp: { type: string, pattern: '^[0-9]+$', description: 秒级时间戳 }
+        nonceStr: { type: string, minLength: 1 }
+        package: { type: string, pattern: '^prepay_id=.+$' }
+        signType: { type: string, enum: [RSA] }
+        paySign: { type: string, minLength: 1 }
+    Trade:
+      type: object
+      required: [order_id, pay_id, trade_state]
+      properties:
+        order_id: { $ref: '#/components/schemas/Id' }
+        pay_id: { $ref: '#/components/schemas/Id' }
+        trade_state:
+          type: string
+          enum: [SUCCESS, REFUND, NOTPAY, CLOSED, REVOKED, USERPAYING, PAYERROR, ACCEPT, PENDING]
+  responses:
+    Trade:
+      description: WXPayTradeVO。核对餐单号、商户单号和交易状态后重新读取服务端餐单。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Trade' }
+    BadRequest: { description: 餐单编号不合法 }
+    Unauthorized: { description: 缺少登录会话 }
+    Forbidden: { description: 非顾客身份或 CSRF 校验失败 }
+    NotFound: { description: 未找到本人餐单 }
+    Conflict: { description: 不可付款、未找到渠道交易、商户单号过期或台账不符 }
+    Unconfirmed: { description: 渠道结果待核对，只补查原单 }
