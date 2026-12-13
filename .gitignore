@@ -1,0 +1,39 @@
+# Dependencies and package manager caches
+node_modules/
+.pnpm-store/
+.npm/
+.pnp.*
+.yarn/cache/
+*.log
+*.tsbuildinfo
+
+# Bundles, generated workers and test reports
+dist/
+dist-ssr/
+.vite/
+.cache/
+coverage/
+playwright-report/
+test-results/
+apps/*/public/mockServiceWorker.js
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+.local/
+*.pem
+*.key
+
+# Editor and operating system
+.idea/
+.vscode/
+!.vscode/
+.vscode/*
+!.vscode/extensions.json
+*.iml
+.DS_Store
+Thumbs.db
+*.swp
