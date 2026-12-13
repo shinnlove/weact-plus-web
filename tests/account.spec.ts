@@ -26,7 +26,7 @@ test('个人资料同步到会员卡，积分流水、等级和本店换购规�
   await button(page, '等级权益').click()
   await expect(card(page, '知己')).toContainText('500 积分起')
   await button(page, '积分换购').click()
-  await expect(page.getByText(/暂未开放兑换/)).toBeVisible()
+  await expect(button(card(page, '双面羊毛大衣'), '去兑换')).toBeDisabled()
   const offer = page.getByRole('link', { name: /双面羊毛大衣/ })
   await expect(offer).toContainText('还差 700 分')
   await offer.click()

@@ -17,5 +17,7 @@ void start('admin', App, {
   '/import': () => import('./pages/Import.vue'),
   '/recycle': () => import('./pages/Recycle.vue'),
   '/allocate': () => import('./pages/Allocate.vue'),
+  '/redemptions': () => import('@weact/ui/Redemptions.vue'),
+  '/reviews': () => import('@weact/ui/Reviews.vue'),
   '/movements': () => import('./pages/Movements.vue'),
 })

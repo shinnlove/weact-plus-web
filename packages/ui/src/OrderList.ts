@@ -132,8 +132,12 @@ export function downloadOrders(title: string, orders: Order[]) {
         delivery ? orderTime(delivery.shippedAt) : '',
         order.remark,
         order.cancelReason,
-        order.guideName || '',
-        order.commission ?? '',
+        ['online', 'cloud'].includes(order.storeId) || !order.guideId || order.guideId === '-1'
+          ? ''
+          : order.guideName || '',
+        ['online', 'cloud'].includes(order.storeId) || !order.guideId || order.guideId === '-1'
+          ? ''
+          : (order.commission ?? ''),
         order.rewardPoints ?? '',
         order.buyerNote || '',
         order.coupon?.name ?? '',

@@ -56,7 +56,7 @@ async function command(action: string) {
   }
   try {
     await ElMessageBox.confirm(
-      '将重置云总店与各分店的商品、库存、调拨、订单、退款、优惠券、会员、积分、导购与收货地址。商城购物车和收藏仍保留。确定继续吗？',
+      '将重置云总店与各分店的商品、库存、调拨、订单、退款、优惠券、会员、积分、兑换单、评价、导购与收货地址。商城购物车和收藏仍保留。确定继续吗？',
       '重置演示数据',
       { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
     )

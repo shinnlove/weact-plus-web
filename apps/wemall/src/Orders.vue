@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Check, ChevronRight, RefreshCw, Store, Truck, Package } from '@lucide/vue'
 import { showConfirmDialog, showToast } from 'vant'
@@ -17,6 +17,9 @@ const router = useRouter()
 const id = typeof route.params.id === 'string' ? route.params.id : ''
 const orders = ref<MallOrder[]>([])
 const order = ref<MallOrder>()
+const online = computed(() => !!order.value && ['online', 'cloud'].includes(order.value.storeId))
+const seller = computed(() => (online.value ? '云总店' : '门店'))
+const tabs = ref<HTMLElement>()
 const loading = ref(false)
 const saving = ref(false)
 const failure = ref('')
@@ -25,6 +28,8 @@ const titles = {
   paid: '待发货',
   shipped: '待收货',
   completed: '已完成',
+  awaiting_review: '待评价',
+  reviewed: '已评价',
   refund_pending: '退款审核中',
   refunded: '已退款',
   cancelled: '已关闭',
@@ -34,7 +39,21 @@ const status = computed(() =>
     ? route.query.status
     : '',
 )
-const shown = computed(() => orders.value.filter((o) => !status.value || o.status === status.value))
+// 通过“已评价订单”等链接进入时，保持选中的筛选项在手机可视范围内。
+watch(
+  [tabs, status],
+  () => {
+    tabs.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  },
+  { flush: 'post' },
+)
+const shown = computed(() =>
+  orders.value.filter((o) => {
+    if (status.value === 'reviewed') return o.reviewed
+    if (status.value === 'awaiting_review') return o.status === 'completed' && !o.reviewed
+    return !status.value || o.status === status.value
+  }),
+)
 function title(o: MallOrder) {
   if (o.deliveryMethod === 'pickup') {
     if (o.status === 'paid') return '待自提'
@@ -121,7 +140,7 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
       <button class="button outline" @click="load">再试一次</button>
     </Notice>
     <template v-else-if="!id">
-      <div class="strip">
+      <div class="strip" ref="tabs">
         <button :class="{ active: !status }" @click="router.replace('/orders')">全部</button>
         <button
           v-for="(value, key) in titles"
@@ -141,7 +160,10 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
           ><span class="accent">{{ title(o) }}</span>
         </div>
         <p class="muted">
-          {{ o.number }}<span v-if="o.refund?.status === 'rejected'"> · 退款申请未通过</span>
+          {{ o.number }}
+          <span v-if="o.reviewed"> · 已评价</span>
+          <span v-else-if="o.status === 'completed'"> · 待评价</span>
+          <span v-if="o.refund?.status === 'rejected'"> · 退款申请未通过</span>
         </p>
         <OrderLines :items="o.items" />
         <div class="split card-bottom">
@@ -167,7 +189,7 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
           </button>
         </div>
         <p v-if="order.status === 'paid'">
-          {{ order.accepted ? '门店已接单' : '等待门店接单' }} ·
+          {{ order.accepted ? seller + '已接单' : '等待' + seller + '接单' }} ·
           {{ order.deliveryMethod === 'pickup' ? '到店自提' : '快递配送' }}
         </p>
         <p v-if="order.status === 'unpaid'">
@@ -193,7 +215,9 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
       </section>
       <section class="panel stack">
         <div class="split">
-          <strong>{{ order.storeName }}</strong><span v-if="order.guideName" class="muted"
+          <strong>{{ order.storeName }}</strong><span
+            v-if="!online && order.guideId && order.guideId !== '-1' && order.guideName"
+            class="muted"
             >导购　{{ order.guideName }}</span
           >
         </div>
@@ -258,6 +282,13 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
         >
           确认收货
         </button>
+        <RouterLink
+          v-else-if="order.reviewed || order.status === 'completed'"
+          :to="'/reviews/' + encodeURIComponent(order.id)"
+          class="button stretch"
+        >
+          {{ order.reviewed ? '查看评价' : '去评价' }}
+        </RouterLink>
         <RouterLink v-else to="/" class="button stretch">继续购物</RouterLink>
       </footer>
     </template>

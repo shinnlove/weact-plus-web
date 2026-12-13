@@ -15,6 +15,7 @@ import { api, available, useShop } from './shop'
 import { money, errorText } from './format'
 import PageHeader from './PageHeader.vue'
 import Grid from './Grid.vue'
+import ReviewFeed from './ReviewFeed.vue'
 import Notice from './Notice.vue'
 
 const shop = useShop()
@@ -41,6 +42,11 @@ const related = computed(() =>
     .filter((p) => p.id !== product.value?.id && p.category === product.value?.category)
     .slice(0, 4),
 )
+function delivery(p: MallProduct) {
+  const freight = p.postage === 'free' ? '快递包邮' : '运费以结算为准'
+  if (['online', 'cloud'].includes(p.storeId)) return freight + ' · 仅支持快递配送'
+  return p.delivery === 'pickup' ? '仅支持到店自提' : freight + ' · 支持到店自提'
+}
 function preview(list: string[], start: number) {
   showImagePreview({ images: list, startPosition: start, closeable: false })
 }
@@ -125,14 +131,7 @@ function confirm() {
           <p v-if="product.description">{{ product.description }}</p>
           <div class="info">
             <div class="row"><span>门店</span>{{ shop.store?.name }}</div>
-            <div class="row">
-              <span>配送</span
-              >{{
-                product.delivery === 'pickup'
-                  ? '仅支持到店自提'
-                  : (product.postage === 'free' ? '快递包邮' : '运费以结算为准') + ' · 支持到店自提'
-              }}
-            </div>
+            <div class="row"><span>配送</span>{{ delivery(product) }}</div>
             <button class="row" :disabled="!available(product)" @click="dialog = 'cart'">
               <span>规格</span
               ><b class="stretch">{{
@@ -143,6 +142,12 @@ function confirm() {
           </div>
         </div>
       </section>
+      <ReviewFeed
+        kind="product"
+        :target-id="product.id"
+        :store-id="product.storeId"
+        :store-name="shop.store?.name || ''"
+      />
       <div class="rich">
         <h2 class="display">商品详情</h2>
         <p class="muted">

@@ -97,6 +97,7 @@ export const useShop = defineStore('wemall', () => {
   const stores = ref<Store[]>([])
   const storeId = ref('')
   const store = computed(() => stores.value.find((s) => s.id === storeId.value))
+  const online = computed(() => storeId.value === 'online')
   const guides = ref<MallGuide[]>([])
   const guide = computed(() => guides.value.find((g) => g.selected))
   const guideId = computed(() => guide.value?.id || '')
@@ -124,7 +125,7 @@ export const useShop = defineStore('wemall', () => {
       products.value = result.filter((p) => p.storeId === id)
   }
   async function loadStore(id: string) {
-    const [items, sales] = await Promise.all([api.products(id), api.guides(id)])
+    const [items, sales] = await Promise.all([api.products(id), id === 'online' ? [] : api.guides(id)])
     const assigned = sales.filter((g) => g.storeId === id)
     refreshId++
     products.value = items.filter((p) => p.storeId === id)
@@ -238,6 +239,7 @@ export const useShop = defineStore('wemall', () => {
   return {
     stores,
     storeId,
+    online,
     store,
     guides,
     guide,

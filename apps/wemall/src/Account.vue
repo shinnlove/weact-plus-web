@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {
+  Gift,
+  Star,
   ChevronRight,
   Heart,
   MapPin,
@@ -68,6 +70,12 @@ const statuses = [
       <RouterLink class="row" to="/profile">
         <UserRound :size="19" /><span class="stretch">编辑个人资料</span><ChevronRight :size="16" />
       </RouterLink>
+      <RouterLink class="row" to="/orders?status=awaiting_review">
+        <Star :size="19" /><span class="stretch">待评价</span><ChevronRight :size="16" />
+      </RouterLink>
+      <RouterLink class="row" to="/redemptions">
+        <Gift :size="19" /><span class="stretch">积分兑换单</span><ChevronRight :size="16" />
+      </RouterLink>
       <RouterLink class="row" to="/addresses">
         <MapPinned :size="19" /><span class="stretch">收货地址</span><ChevronRight :size="16" />
       </RouterLink>
@@ -78,7 +86,7 @@ const statuses = [
         ><Heart :size="19" /><span class="stretch">我的收藏</span>{{ shop.likes.length
         }}<ChevronRight :size="16"
       /></RouterLink>
-      <RouterLink class="row" to="/guides" aria-label="我的导购">
+      <RouterLink v-if="!shop.online" class="row" to="/guides" aria-label="我的导购">
         <UserRoundCheck :size="19" /><span class="stretch">我的导购</span>
         <small class="clamp">{{ shop.guide?.name || '选择导购' }}</small><ChevronRight :size="16" />
       </RouterLink>

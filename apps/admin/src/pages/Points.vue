@@ -28,7 +28,14 @@ const term = ref('')
 const period = ref<string[] | null>(null)
 const page = ref(1)
 const size = 10
-const labels = { opening: '期初积分', adjust: '人工调整', earn: '订单返分', refund: '退款冲回' }
+const labels = {
+  opening: '期初积分',
+  adjust: '人工调整',
+  earn: '订单返分',
+  refund: '退款冲回',
+  redeem: '积分兑换',
+  return: '兑换退回',
+}
 const editing = ref(false)
 const saving = ref(false)
 const amount = ref('')
@@ -281,7 +288,18 @@ function exportRecords() {
           <el-table-column label="关联订单" min-width="174"
             ><template #default="{ row }">
               <el-button
-                v-if="row.orderNumber && viewOrders"
+                v-if="
+                  row.orderNumber &&
+                  ['redeem', 'return'].includes(row.type) &&
+                  profile.permissions.includes('redemption:read')
+                "
+                link
+                type="primary"
+                @click="router.push({ path: '/redemptions', query: { id: row.orderNumber } })"
+                >{{ row.orderNumber }}</el-button
+              >
+              <el-button
+                v-else-if="row.orderNumber && viewOrders && !['redeem', 'return'].includes(row.type)"
                 link
                 type="primary"
                 @click="openOrder(row.orderNumber)"

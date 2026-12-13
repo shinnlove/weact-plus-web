@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Order } from '@weact/api'
 import {
   type ActionType,
@@ -8,8 +9,10 @@ import {
   orderState,
   statusTone,
 } from './OrderList'
-defineProps<{ order: Order; actions: ActionType[]; editing: boolean }>()
+const props = defineProps<{ order: Order; actions: ActionType[]; editing: boolean }>()
 defineEmits<{ close: []; edit: [action: ActionType] }>()
+const physical = computed(() => !['online', 'cloud'].includes(props.order.storeId))
+const guided = computed(() => physical.value && !!props.order.guideId && props.order.guideId !== '-1')
 const demo = __WEACT_BACKEND__ !== 'api'
 </script>
 <template>
@@ -67,9 +70,11 @@ const demo = __WEACT_BACKEND__ !== 'api'
       <img :src="item.image" alt="" />
       <div class="name">
         <b>{{ item.name }}</b><small>{{ item.code }}　·　{{ item.color }} / {{ item.size }}</small>
-        <small v-if="item.commission != null"
-          >预计提成 {{ money(item.commission) }}　·　购买返 {{ item.rewardPoints ?? 0 }} 分</small
-        >
+        <small v-if="item.rewardPoints != null || (guided && item.commission != null)">
+          <template v-if="guided && item.commission != null"
+            >预计提成 {{ money(item.commission) }}　·　</template
+          >购买返 {{ item.rewardPoints ?? 0 }} 分
+        </small>
       </div>
       <span>{{ money(item.unitPrice) }} × {{ item.quantity }}</span>
       <b>{{ money((Math.round(item.unitPrice * 100) * item.quantity) / 100) }}</b>
@@ -86,14 +91,15 @@ const demo = __WEACT_BACKEND__ !== 'api'
       <span v-if="order.paymentMethod"> · {{ order.paymentMethod }}</span>
     </div>
     <template v-if="order.customerId">
-      <h3>WeMall 门店订单</h3>
+      <h3>{{ physical ? 'WeMall 门店订单' : 'WeMall 线上云总店订单' }}</h3>
       <dl class="mall">
-        <dt>接待导购</dt>
-        <dd>{{ order.guideName || '未选择' }}</dd>
+        <dt v-if="physical">接待导购</dt>
+        <dd v-if="physical">{{ guided ? order.guideName : '未选择' }}</dd>
         <dt>下单快照</dt>
         <dd>
-          提成 {{ money(order.commission ?? 0) }}　·　返 {{ order.rewardPoints ?? 0 }} 分
-          <small>按下单时的商品规则计算，改价后保留原记录。实际结算和积分到账以业务系统为准。</small>
+          <template v-if="guided">提成 {{ money(order.commission ?? 0) }}　·　</template>返
+          {{ order.rewardPoints ?? 0 }} 分
+          <small>按下单时的商品规则计算，改价后保留原记录。签收后返分，整单退款后按原流水冲回。</small>
         </dd>
         <dt>买家留言</dt>
         <dd>{{ order.buyerNote || '无' }}</dd>

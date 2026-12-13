@@ -10,7 +10,8 @@ const channel = ref('')
 const period = ref<string[] | null>(null)
 const page = ref(1)
 const size = 8
-const store = (id: string) => props.stores?.find((item) => item.id === id)?.name ?? id
+const store = (id: string) =>
+  props.stores?.find((item) => item.id === id)?.name ?? (id === 'online' ? '线上云总店' : id)
 const matches = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return props.rows.filter((row) => {
