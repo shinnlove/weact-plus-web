@@ -118,6 +118,7 @@ export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
 export type Ledger = {
   catering?: import('./catering').CateringState
+  meals?: import('./meal').MealState
   branchGrants?: import('./authority').Grant[]
   shopDirectory?: import('./directory').ShopState
   tariffs?: import('./postage').Tariff[]

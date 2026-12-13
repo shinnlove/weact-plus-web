@@ -1,3 +1,4 @@
+import { mealRequest } from './meal'
 import { branchMenu, customerMenu } from './catering'
 import { authority, services } from './authority'
 import { manageDirectory, customerDirectory, shopUpload } from './directory'
@@ -20,6 +21,7 @@ interface MockRequest {
   path: string
   authorization?: string | null
   csrf?: string
+  idempotencyKey?: string
   contentType?: string
   form?: FormData
   body?: string
@@ -184,23 +186,80 @@ async function route(
   throw Object.assign(new Error('未找到该接口'), { status: 404 })
 }
 
+// 以下均是餐饮顾客会话。公开菜单可只读，点单能力不从页面入参取得。
+const diningPaths = new Set([
+  '/CateIndustry/CateCart/myCateCart',
+  '/CateIndustry/CateCart/myCateCart2',
+  '/CateIndustry/MenuView/updateCateNumber',
+  '/CateIndustry/MenuView/removeCateOrder',
+  '/CateIndustry/CateCart/clearCateCart',
+  '/CateIndustry/MenuView/checkScanTable',
+  '/CateIndustry/CateOrder/orderConfirm',
+])
+
+async function diningRoute(req: MockRequest, method: string, token: string, storage: Storage) {
+  const { pathname: path, search: query } = new URL(req.path, 'https://weact.invalid')
+  const ledger = sharedLedger(storage)
+  if (path === '/CateIndustry/MenuView/menu' || path === '/CateIndustry/CateView/cateShow2') {
+    if (method !== 'GET') fail(405, '请求方法不匹配')
+    return customerMenu(ledger.snapshot(), path.split('/')[3], new URLSearchParams(query))
+  }
+  const authenticated = token === 'cateindustry-demo'
+  const csrfToken = 'mock-csrf-cateindustry'
+  const actor = { tenantId: 'demo-cafe', userId: 'cafe-guest', deviceId: 'cafe-device', memberLevel: 0 }
+  if (path === '/auth/status' && method === 'GET')
+    return {
+      authenticated,
+      csrfToken: authenticated ? csrfToken : null,
+      role: authenticated ? 'CUSTOMER' : null,
+      userId: authenticated ? actor.userId : null,
+      tenantId: authenticated ? actor.tenantId : null,
+      branchId: null,
+    }
+  if (!diningPaths.has(path)) fail(404, '未找到餐饮入口')
+  if (!authenticated) fail(401, '请先登录餐饮顾客账号')
+  const read =
+    path === '/CateIndustry/CateCart/myCateCart' || path === '/CateIndustry/CateCart/myCateCart2'
+  if (method !== (read ? 'GET' : 'POST')) fail(405, '请求方法不匹配')
+  if (!read && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
+  const db = ledger.snapshot()
+  // Spring @RequestParam 从查询串和表单取值，JSON 属性不绑定到这些字段。
+  const fields = new URLSearchParams(query)
+  if (
+    !read &&
+    req.contentType?.split(';')[0].trim().toLowerCase() === 'application/x-www-form-urlencoded'
+  )
+    new URLSearchParams(req.body).forEach((value, name) => fields.append(name, value))
+  const result = await mealRequest(db, actor, path, fields, req.idempotencyKey ?? '')
+  if (!read) ledger.persist(db)
+  return result
+}
+
+// 本地预览和支持 Web Locks 的浏览器按同源串行写入。测试环境或不支持锁的
+// 离线页至少在同一份 Storage 上串行，防止异步核价后用旧快照覆盖另一请求。
+const pending = new WeakMap<Storage, Promise<void>>()
+async function inOrder<T>(storage: Storage, task: () => Promise<T>) {
+  if (typeof navigator !== 'undefined' && navigator.locks)
+    return navigator.locks.request('weact:mock-transaction', task)
+  const previous = pending.get(storage)
+  let done!: () => void
+  const tail = new Promise<void>((resolve) => (done = resolve))
+  pending.set(storage, tail)
+  try {
+    await previous
+    return await task()
+  } finally {
+    done()
+    if (pending.get(storage) === tail) pending.delete(storage)
+  }
+}
+
 export async function dispatch(scope: MockScope, req: MockRequest, storage: Storage) {
   try {
     const token = req.authorization?.match(/^Bearer (.+)$/)?.[1] || ''
     const run = async () => {
       const methodName = req.method.toUpperCase()
-      if (scope === 'cateindustry') {
-        const publicRoute = /^\/CateIndustry\/(MenuView\/menu|CateView\/cateShow2)(?:\?(.*))?$/.exec(
-          req.path,
-        )
-        if (!publicRoute) fail(404, '未找到餐饮入口')
-        if (methodName !== 'GET') fail(405, '请求方法不匹配')
-        return customerMenu(
-          sharedLedger(storage).snapshot(),
-          publicRoute[1].split('/')[1],
-          new URLSearchParams(publicRoute[2]),
-        )
-      }
+      if (scope === 'cateindustry') return diningRoute(req, methodName, token, storage)
       const springPath = /^\/(Home|WeMall|Admin|Subbranch)\//.test(req.path)
       if (springPath || req.path === '/auth/status') {
         const lookup = req.path.match(/^\/WeMall\/Store\/(querySubbranch|storeDetail)\?(.*)$/)
@@ -361,11 +420,7 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
       if (method !== 'GET') persist(db)
       return result
     }
-    // Serialize writers from different tabs on the joint preview origin.
-    const data =
-      typeof navigator !== 'undefined' && navigator.locks
-        ? await navigator.locks.request('weact:mock-transaction', run)
-        : await run()
+    const data = await inOrder(storage, run)
     return { status: data == null ? 204 : 200, data }
   } catch (error) {
     const fault = error as Error & { status?: number }
@@ -383,6 +438,7 @@ export function offlineAdapter(scope: MockScope): AxiosAdapter {
         path: config.url || '/',
         authorization: config.headers.Authorization?.toString(),
         csrf: config.headers.get('X-CSRF-Token')?.toString(),
+        idempotencyKey: config.headers.get('Idempotency-Key')?.toString(),
         contentType: config.headers.get('Content-Type')?.toString(),
         ...(config.data instanceof FormData ? { form: config.data } : { body: config.data }),
       },

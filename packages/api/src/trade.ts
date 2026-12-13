@@ -62,7 +62,14 @@ export interface WireOptions {
   mock?: boolean
 }
 // Java uses the signed session cookie. Only the mock transport needs the simulated actor.
-export function spring(opts: WireOptions) {
+export function spring(
+  opts: WireOptions,
+  checkSession?: (session: {
+    userId: string | null
+    tenantId: string | null
+    role: string | null
+  }) => void,
+) {
   const client = axios.create({
     baseURL: (opts.baseURL || '').replace(/\/$/, ''),
     adapter: opts.adapter,
@@ -84,18 +91,24 @@ export function spring(opts: WireOptions) {
               new Error(
                 error.response?.data?.errMsg ||
                   error.response?.data?.message ||
+                  error.response?.data?.error ||
                   '请求失败，请刷新后重试',
               ),
               { status: error.response?.status },
             ),
           ),
   )
-  async function request<T>(url: string, payload?: object): Promise<T> {
+  async function request<T>(url: string, payload?: object, idempotencyKey?: string): Promise<T> {
     const headers: Record<string, string> = {}
     if (payload) {
       const session = (await client.get('/auth/status')).data
-      if (!session.authenticated || !session.csrfToken) throw new Error('请先登录微动')
+      if (session?.authenticated !== true)
+        throw Object.assign(new Error('请先登录微动'), { status: 401 })
+      if (!session.csrfToken)
+        throw Object.assign(new Error('未取得本次访问的 CSRF 令牌，请刷新后重试'), { status: 403 })
+      checkSession?.(session)
       headers['X-CSRF-Token'] = session.csrfToken
+      if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey
     }
     const response = payload ? await client.post(url, payload, { headers }) : await client.get(url)
     const data = response.data

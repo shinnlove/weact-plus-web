@@ -1,0 +1,295 @@
+openapi: 3.0.3
+info:
+  title: 微动餐饮 · 顾客餐车与堂食点单
+  version: '15'
+  description: >-
+    核对 shinnlove/weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的
+    ClientLoginController、MealOrderController、CateIndustryController、MealCartService、
+    MealCheckoutService 和 DiningSessionService。金额单位为元，顾客身份与设备从微动会话取得。
+    本版限定有门店的顾客餐车，始终传 subbranch_id。Java 读车、改量、移除及清车省略门店时
+    使用早期无门店餐车，确认时空 cart_token 也会切到该范围，当前入口不使用这两种兼容方式。
+    请求 Accept 为 application/json，写前通过 /auth/status 获取 CSRF 令牌。
+security:
+  - CustomerSession: []
+paths:
+  /auth/status:
+    get:
+      operationId: session
+      security: []
+      summary: 检查本浏览器在餐饮应用的会话
+      responses:
+        '200':
+          description: 未登录时 authenticated 为 false，不能仅凭有 CSRF 令牌判断已登录。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealSession' }
+  /CateIndustry/CateCart/myCateCart:
+    get:
+      operationId: cart
+      description: Java 还接受同参数别名 /CateIndustry/CateCart/myCateCart2。
+      summary: 读取本人指定门店餐车、报价指纹和本设备桌号
+      parameters:
+        - name: subbranch_id
+          in: query
+          schema: { type: string, maxLength: 32, default: '' }
+      responses:
+        '200':
+          description: 直接返回餐车。按菜号和餐车行号排序，停售行保留供移除，空车仍有指纹。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealCart' }
+        '400': { description: 门店编号含首尾空白或超长 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/MissingCustomer' }
+  /CateIndustry/MenuView/updateCateNumber:
+    post:
+      operationId: setQuantity
+      summary: 按菜号和制作要求写入最终份数，零份可移除任意数量的停售行
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [dishid, o2uNum]
+              properties:
+                subbranch_id: { type: string, maxLength: 32, default: '' }
+                dishid: { type: string, minLength: 1, maxLength: 32 }
+                o2uNum: { type: integer, minimum: 0, maximum: 999 }
+                special_mark:
+                  {
+                    type: string,
+                    maxLength: 255,
+                    default: '',
+                    description: 去除首尾空白后精确区分不同做法,
+                  }
+      responses:
+        '200':
+          description: 份数已设置，重新读车取得当前价格和报价指纹。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealQuantity' }
+        '400': { description: 门店编号、菜号、制作要求或份数无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/MissingCustomer' }
+        '409': { description: 正份数要求门店营业、在本店菜单且可售，或添加餐车失败 }
+  /CateIndustry/MenuView/removeCateOrder:
+    post:
+      operationId: removeLast
+      summary: 仅在当前行恰好一份时移除
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [dishid]
+              properties:
+                subbranch_id: { type: string, maxLength: 32, default: '' }
+                dishid: { type: string, minLength: 1, maxLength: 32 }
+                special_mark: { type: string, maxLength: 255, default: '' }
+      responses:
+        '200':
+          description: 行不存在或仍有多份也返回成功，保留其他做法。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealQuantity' }
+        '400': { description: 门店编号、菜号或制作要求无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/MissingCustomer' }
+  /CateIndustry/CateCart/clearCateCart:
+    post:
+      operationId: clearCart
+      description: 仅旧版可省略门店或传空串，限定为本人无门店餐车。
+      summary: 仅清空本人本店餐车
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                subbranch_id: { type: string, maxLength: 32, default: '' }
+      responses:
+        '200':
+          description: 本店餐车已清空
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccessVO' }
+        '400': { description: 门店编号无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/MissingCustomer' }
+  /CateIndustry/MenuView/checkScanTable:
+    post:
+      operationId: scanTable
+      summary: 顾客确认扫码后登记桌号，换桌时仅移动本人本店待送餐单
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subbranch_id, table_id]
+              properties:
+                subbranch_id: { type: string, minLength: 1, maxLength: 32 }
+                table_id: { type: string, minLength: 1, maxLength: 32 }
+      responses:
+        '200':
+          description: 已送餐单保留原桌，本设备本店的选择保留 30 分钟。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccessVO' }
+        '400': { description: 门店编号或桌号无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: 顾客资料或营业门店不存在 }
+        '409': { description: 待送旧单不唯一、用餐会话或桌号冲突、并发换桌等 }
+  /CateIndustry/CateOrder/orderConfirm:
+    post:
+      operationId: confirmMeal
+      summary: 按当前门店餐车报价提交一轮餐单
+      description: >-
+        堂食只发门店、桌号和餐车指纹。控制器先校验本设备选桌，服务再按企业、顾客和请求键查重。
+        同一轮超时重发必须保留原键、原门店、原桌号和原指纹。已接单未付可继续加餐，
+        本店仍有未付且未接单的餐单时阻止新单。每轮单独建单并冻结餐品快照。
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64, pattern: '^[!-~]{1,64}$' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subbranch_id, cart_token]
+              properties:
+                subbranch_id: { type: string, minLength: 1, maxLength: 32 }
+                table_id:
+                  {
+                    type: string,
+                    maxLength: 32,
+                    default: '',
+                    description: 堂食允许无桌，已扫码须与当前桌号一致,
+                  }
+                cart_token:
+                  { type: string, pattern: '^[0-9a-f]{64}$', description: 原样回传本次预览的 cartToken }
+                send_address:
+                  type: string
+                  maxLength: 255
+                  default: ''
+                  description: Java 外送参数，非空时不允许传非空桌号，当前堂食入口不提交。
+      responses:
+        '200':
+          description: 首次成功后清空本人本店已提交餐车。原请求重放返回原单号，保留后续加购。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MealConfirmation' }
+        '400': { description: 参数或请求键格式不合法，桌号与地址冲突等 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/MissingCustomer' }
+        '409':
+          description: 桌号变化、同键异单、门店停业、未接未付、空车、报价变化、停售、用餐冲突或事务写入不完整
+components:
+  securitySchemes:
+    CustomerSession:
+      type: apiKey
+      in: cookie
+      name: __Host-wa-cateindustry
+      description: 浏览器携带本应用的签名会话，由服务端核实 CUSTOMER 角色。
+  parameters:
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
+  responses:
+    Unauthorized: { description: 未登录或缺少所需的认证设备 }
+    Forbidden: { description: 非顾客身份或写入缺少有效 CSRF 令牌 }
+    MissingCustomer: { description: 当前企业顾客资料不存在 }
+  schemas:
+    MealSession:
+      type: object
+      required: [authenticated, tenantId, userId, branchId, role, csrfToken]
+      properties:
+        authenticated: { type: boolean }
+        tenantId: { type: string, nullable: true }
+        userId: { type: string, nullable: true }
+        branchId: { type: string, nullable: true }
+        role: { type: string, nullable: true }
+        csrfToken: { type: string, nullable: true }
+    MealCart:
+      type: object
+      required: [rows, cartToken, selectedTableId]
+      properties:
+        rows: { type: array, items: { $ref: '#/components/schemas/MealRow' } }
+        cartToken: { type: string, pattern: '^[0-9a-f]{64}$' }
+        selectedTableId: { type: string, description: 当前设备在该店的桌号，未选择为空串 }
+    MealRow:
+      type: object
+      required:
+        [
+          cart_id,
+          cate_id,
+          cate_name,
+          unit_name,
+          price,
+          member_price,
+          unit_price,
+          amount,
+          special_mark,
+          available,
+        ]
+      properties:
+        cart_id: { type: string }
+        cate_id: { type: string }
+        cate_name: { type: string, nullable: true }
+        unit_name: { type: string, nullable: true }
+        price: { type: number, nullable: true }
+        member_price: { type: number, nullable: true }
+        unit_price: { type: number, nullable: true, description: 服务端按会员等级核定的本次单价，单位元 }
+        amount: { type: integer }
+        special_mark: { type: string }
+        available: { type: boolean, description: 不可售行只能移除，不能跳过该行下单 }
+    MealQuantity:
+      type: object
+      required: [code]
+      properties:
+        code: { type: integer, enum: [0] }
+    OperationSuccessVO:
+      type: object
+      required: [errCode, errMsg]
+      properties:
+        errCode: { type: integer, enum: [0] }
+        errMsg: { type: string, enum: ['ok'] }
+    MealConfirmation:
+      type: object
+      required: [errCode, errMsg, data]
+      properties:
+        errCode: { type: integer, enum: [0] }
+        errMsg: { type: string, enum: ['ok'] }
+        data:
+          type: object
+          required: [newOrderId]
+          properties:
+            newOrderId: { type: string, minLength: 1 }

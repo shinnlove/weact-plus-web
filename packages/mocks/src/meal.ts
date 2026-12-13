@@ -1,0 +1,390 @@
+import type { MealRow } from '@weact/api'
+import { cateringStore, type CateringState } from './catering'
+import type { Ledger } from './fixtures'
+import { fail } from './productRules'
+
+type Guest = { tenantId: string; userId: string; deviceId: string; memberLevel: number }
+type Scope = Pick<Guest, 'tenantId' | 'userId'> & { branchId: string }
+type Recipe = { dishId: string; amount: number; specialMark: string }
+type Round = Scope & {
+  orderId: string
+  visualNumber: string
+  orderTime: number
+  address: string
+  delivery: boolean
+  tableId: string | null
+  orderedTableId: string | null
+  sessionId: string | null
+  roundNo: number | null
+  receiveStatus: number
+  isSend: boolean
+  isPayed: boolean
+  deleted: boolean
+  total: number
+  lines: (Recipe & { detailId: string; name: string | null; unitName: string | null; price: number })[]
+}
+type Dining = Scope & { sessionId: string; tableId: string | null; roundCount: number }
+
+export type MealState = {
+  carts: (Scope & Recipe & { cartId: string })[]
+  orders: Round[]
+  sessions: Dining[]
+  selections: (Scope & { deviceId: string; tableId: string; expiresAt: number })[]
+  moves: (Scope & {
+    sessionId: string | null
+    legacyOrderId: string | null
+    previousTableId: string | null
+    tableId: string
+  })[]
+  requests: (Scope & {
+    key: string
+    orderId: string
+    tableId: string
+    address: string
+    cartToken: string
+  })[]
+}
+
+const id = () => crypto.randomUUID().replaceAll('-', '')
+const belongs = (s: Scope) => (r: Scope) =>
+  r.tenantId === s.tenantId && r.userId === s.userId && r.branchId === s.branchId
+const ok = () => ({ errCode: 0, errMsg: 'ok' }) as const
+const confirmed = (newOrderId: string) => ({ ...ok(), data: { newOrderId } })
+const trimmed = (s: string) => s.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '')
+const invalidId = (s: string) => s.length > 32 || trimmed(s) !== s
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+// MealCartService.fingerprint 对每个值按 UTF-8 字节数加四字节大端前缀。
+// DB 的 price / member_price 是 DECIMAL(18,2)，Java BigDecimal 保留末尾零。
+async function fingerprint(s: Scope, rows: MealRow[]) {
+  const encoder = new TextEncoder()
+  const values = [s.tenantId, s.userId, s.branchId]
+  for (const r of rows)
+    values.push(
+      r.cart_id,
+      r.cate_id,
+      r.cate_name ?? '',
+      r.unit_name ?? '',
+      r.special_mark,
+      String(r.amount),
+      r.unit_price == null ? 'null' : r.unit_price.toFixed(2),
+    )
+  const parts = values.map((v) => encoder.encode(v))
+  const message = new Uint8Array(parts.reduce((n, b) => n + 4 + b.length, 0))
+  const length = new DataView(message.buffer)
+  let offset = 0
+  for (const part of parts) {
+    length.setUint32(offset, part.length)
+    message.set(part, offset + 4)
+    offset += 4 + part.length
+  }
+  const hash = await crypto.subtle.digest('SHA-256', message)
+  return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
+}
+
+function lookup(store: CateringState | null, dishId: string) {
+  const menu = store?.menu
+  const dish = menu?.dishes.find((d) => d.dishId === dishId)
+  const available = !!(
+    menu?.rootNavId &&
+    dish?.onShelf &&
+    !dish.soldOut &&
+    menu.categories.some((c) => c.categoryId === dish.categoryId && c.enabled)
+  )
+  return { dish, available }
+}
+
+// 旧无店餐车与本店餐车分开读写。缺失或停售菜仍保留原行供移除。
+async function quote(
+  state: MealState,
+  s: Scope,
+  store: CateringState | null,
+  memberLevel: number,
+  cartBranch = s.branchId,
+) {
+  const rows: MealRow[] = state.carts
+    .filter(belongs({ ...s, branchId: cartBranch }))
+    .sort((a, b) => compare(a.dishId, b.dishId) || compare(a.cartId, b.cartId))
+    .map((line) => {
+      const { dish, available } = lookup(store, line.dishId)
+      const price = dish?.price ?? null
+      const member = dish?.memberPrice ?? null
+      const unit = memberLevel > 0 && member !== null && member > 0 ? member : price
+      return {
+        cart_id: line.cartId,
+        cate_id: line.dishId,
+        cate_name: dish?.name ?? null,
+        unit_name: dish?.unitName ?? null,
+        price,
+        member_price: member,
+        unit_price: unit,
+        amount: line.amount,
+        special_mark: line.specialMark,
+        available: available && unit !== null && unit >= 0,
+      }
+    })
+  return { rows, cartToken: await fingerprint(s, rows) }
+}
+
+function setLine(
+  state: MealState,
+  s: Scope,
+  store: CateringState | null,
+  form: URLSearchParams,
+  lastOnly: boolean,
+) {
+  const dishId = form.get('dishid') ?? ''
+  const specialMark = trimmed(form.get('special_mark') ?? '')
+  if (!dishId.trim() || dishId.length > 32 || specialMark.length > 255) fail(400, '请核对菜品和制作要求')
+  const raw = lastOnly ? '0' : (form.get('o2uNum')?.trim() ?? '')
+  const amount = Number(raw)
+  if (!/^[+-]?\d+$/.test(raw) || amount < 0 || amount > 999) fail(400, '单项点餐数量应为 0 至 999')
+  const own = belongs(s)
+  const line = state.carts.find((r) => own(r) && r.dishId === dishId && r.specialMark === specialMark)
+  if (amount === 0) {
+    if (line && (!lastOnly || line.amount === 1)) state.carts.splice(state.carts.indexOf(line), 1)
+  } else {
+    if (s.branchId && !store?.open) fail(409, '请选择营业中的门店')
+    if (!lookup(store, dishId).available) fail(409, '菜品不在当前菜单或已停止供应')
+    if (line) line.amount = amount
+    else state.carts.push({ ...s, cartId: id(), dishId, amount, specialMark })
+  }
+  return { code: 0 }
+}
+
+// 设备的扫码选择会过期。堂食是否结束只看本店本人的餐单状态。
+function selected(state: MealState, s: Scope, deviceId: string) {
+  if (!deviceId?.trim()) fail(401, '请先登录')
+  const own = belongs(s)
+  return (
+    state.selections.find((r) => own(r) && r.deviceId === deviceId && r.expiresAt > Date.now())
+      ?.tableId ?? ''
+  )
+}
+
+function currentDining(state: MealState, s: Scope) {
+  const own = belongs(s)
+  const dineIn = state.orders.filter((r) => own(r) && !r.delivery && !r.deleted)
+  const active = dineIn.filter((r) => r.sessionId !== null && (!r.isSend || !r.isPayed))
+  const pending = active.filter((r) => !r.isSend)
+  if (!active.length)
+    return { session: null, pending, legacy: dineIn.filter((r) => r.sessionId === null && !r.isSend) }
+  const session = state.sessions.find((r) => own(r) && r.sessionId === active[0].sessionId)
+  if (!session) fail(409, '找不到本店对应的用餐记录')
+  if (active.some((r) => r.sessionId !== session.sessionId))
+    fail(409, '存在多次未结束的用餐，请联系门店核对')
+  if (pending.some((r) => r.tableId !== session.tableId))
+    fail(409, '待送餐单的桌号不一致，请联系门店核对')
+  return { session, pending, legacy: [] }
+}
+
+function relocate(state: MealState, s: Scope, session: Dining, pending: Round[], tableId: string) {
+  if (tableId === session.tableId) return
+  state.moves.push({
+    ...s,
+    sessionId: session.sessionId,
+    legacyOrderId: null,
+    previousTableId: session.tableId,
+    tableId,
+  })
+  session.tableId = tableId
+  for (const order of pending) order.tableId = tableId
+}
+
+function scan(
+  state: MealState,
+  s: Scope,
+  store: CateringState | null,
+  deviceId: string,
+  tableId: string,
+) {
+  if (!trimmed(s.branchId) || s.branchId.length > 32) fail(400, '请检查 subbranch_id')
+  if (!trimmed(tableId) || tableId.length > 32) fail(400, '请检查 table_id')
+  if (!store?.open) fail(404, '记录不存在')
+  if (!deviceId?.trim()) fail(401, '请先登录')
+  const { session, pending, legacy } = currentDining(state, s)
+  if (session) relocate(state, s, session, pending, tableId)
+  else {
+    if (legacy.length > 1) fail(409, '存在多笔待送历史餐单，请联系门店核对')
+    const old = legacy[0]
+    if (old && old.tableId !== tableId) {
+      state.moves.push({
+        ...s,
+        sessionId: null,
+        legacyOrderId: old.orderId,
+        previousTableId: old.tableId,
+        tableId,
+      })
+      old.tableId = tableId
+    }
+  }
+  const own = belongs(s)
+  const now = Date.now()
+  state.selections = state.selections.filter(
+    (r) => r.expiresAt > now && !(own(r) && r.deviceId === deviceId),
+  )
+  state.selections.push({ ...s, deviceId, tableId, expiresAt: now + 30 * 60_000 })
+  return ok()
+}
+
+function attach(state: MealState, s: Scope, requested: string, order: Round) {
+  const { session, pending } = currentDining(state, s)
+  const current = session ?? { ...s, sessionId: id(), tableId: null, roundCount: 0 }
+  if (requested.trim() && requested !== current.tableId) {
+    if (current.tableId !== null) fail(409, '当前用餐桌号不同，请先扫码换桌')
+    relocate(state, s, current, pending, requested)
+  }
+  if (!session) state.sessions.push(current)
+  order.sessionId = current.sessionId
+  order.roundNo = ++current.roundCount
+  order.orderedTableId = order.tableId = current.tableId
+}
+
+// 请求记录保存的是提交时的原始桌号，后续换桌不能改变同键重试的判定。
+async function checkout(
+  state: MealState,
+  s: Scope,
+  store: CateringState | null,
+  actor: Guest,
+  form: URLSearchParams,
+  key: string,
+) {
+  const cartToken = form.get('cart_token') ?? ''
+  const address = form.get('send_address') ?? ''
+  let tableId = form.get('table_id') ?? ''
+  if (!form.has('subbranch_id') || !key) fail(400, '请核对门店、桌号、外送地址和提交凭证')
+  if (!address && (cartToken || !tableId)) {
+    const current = selected(state, s, actor.deviceId)
+    if (!cartToken) tableId = current
+    else if (current && current !== tableId) fail(409, '桌号已变更，请重新核对本轮点单')
+  }
+  if (
+    !s.branchId.trim() ||
+    invalidId(s.branchId) ||
+    invalidId(tableId) ||
+    address.length > 255 ||
+    (address && (!address.trim() || tableId)) ||
+    !/^[!-~]{1,64}$/.test(key) ||
+    (cartToken && !/^[0-9a-f]{64}$/.test(cartToken))
+  )
+    fail(400, '请核对门店、桌号、外送地址和提交凭证')
+
+  const previous = state.requests.find(
+    (r) => r.tenantId === s.tenantId && r.userId === s.userId && r.key === key,
+  )
+  if (previous) {
+    if (
+      previous.branchId !== s.branchId ||
+      previous.tableId !== tableId ||
+      previous.address !== address ||
+      previous.cartToken !== cartToken
+    )
+      fail(409, '同一请求键对应不同的餐车、门店或送餐信息')
+    return confirmed(previous.orderId)
+  }
+  if (!store?.open) fail(409, '请选择营业中的门店')
+  const own = belongs(s)
+  if (state.orders.some((r) => own(r) && !r.deleted && !r.isPayed && r.receiveStatus === 0))
+    fail(409, '本店还有未支付且未接收的餐单，请先处理')
+  const cartBranch = cartToken ? s.branchId : ''
+  const cart = await quote(state, s, store, actor.memberLevel, cartBranch)
+  if (!cart.rows.length) fail(409, '餐车为空，请确认当前门店')
+  if (cartToken && cart.cartToken !== cartToken) fail(409, '餐车内容或价格已变化，请刷新后重新确认')
+
+  let cents = 0
+  const lines = cart.rows.map((r) => {
+    const price = r.unit_price
+    if (
+      !r.available ||
+      price === null ||
+      !Number.isFinite(price) ||
+      price > 9999999.99 ||
+      Number(price.toFixed(2)) !== price ||
+      !Number.isInteger(r.amount) ||
+      r.amount < 1 ||
+      r.amount > 999
+    )
+      fail(409, '菜品已停售、价格或数量无效，请刷新餐车')
+    cents += Math.round(price * 100) * r.amount
+    return {
+      detailId: id(),
+      dishId: r.cate_id,
+      name: r.cate_name,
+      unitName: r.unit_name,
+      price,
+      amount: r.amount,
+      specialMark: r.special_mark,
+    }
+  })
+  const orderId = id()
+  const orderTime = Date.now()
+  const order: Round = {
+    ...s,
+    orderId,
+    orderTime,
+    visualNumber: String(orderTime) + orderId.slice(0, 6),
+    address,
+    delivery: !!address,
+    tableId,
+    orderedTableId: null,
+    sessionId: null,
+    roundNo: null,
+    receiveStatus: 0,
+    isPayed: false,
+    isSend: false,
+    deleted: false,
+    total: cents / 100,
+    lines,
+  }
+  if (!order.delivery) attach(state, s, tableId, order)
+  state.orders.push(order)
+  const original = belongs({ ...s, branchId: cartBranch })
+  state.carts = state.carts.filter((r) => !original(r))
+  state.requests.push({ ...s, orderId, key, tableId, address, cartToken })
+  return confirmed(orderId)
+}
+
+// 调用方在同一份账本快照上串行处理并仅在成功后持久化。身份、设备、等级来自会话。
+export async function mealRequest(
+  db: Ledger,
+  actor: Guest,
+  path: string,
+  form: URLSearchParams,
+  key: string,
+) {
+  const s = { tenantId: actor.tenantId, userId: actor.userId, branchId: form.get('subbranch_id') ?? '' }
+  const state: MealState = db.meals ?? {
+    carts: [],
+    orders: [],
+    sessions: [],
+    selections: [],
+    moves: [],
+    requests: [],
+  }
+  const store = cateringStore(db, s.tenantId, s.branchId)
+  if (path === '/CateIndustry/CateCart/myCateCart' || path === '/CateIndustry/CateCart/myCateCart2') {
+    const selectedTableId = s.branchId ? selected(state, s, actor.deviceId) : ''
+    if (invalidId(s.branchId)) fail(400, '请核对门店编号')
+    return { ...(await quote(state, s, store, actor.memberLevel)), selectedTableId }
+  }
+  let result
+  if (path === '/CateIndustry/CateOrder/orderConfirm')
+    result = await checkout(state, s, store, actor, form, key)
+  else if (path === '/CateIndustry/MenuView/checkScanTable')
+    result = scan(state, s, store, actor.deviceId, form.get('table_id') ?? '')
+  else {
+    if (invalidId(s.branchId)) fail(400, '请核对门店编号')
+    if (path === '/CateIndustry/CateCart/clearCateCart') {
+      const own = belongs(s)
+      state.carts = state.carts.filter((r) => !own(r))
+      result = ok()
+    } else if (
+      path === '/CateIndustry/MenuView/updateCateNumber' ||
+      path === '/CateIndustry/MenuView/removeCateOrder'
+    ) {
+      result = setLine(state, s, store, form, path.endsWith('/removeCateOrder'))
+    } else fail(404, '未找到餐饮入口')
+  }
+  db.meals = state
+  return result
+}

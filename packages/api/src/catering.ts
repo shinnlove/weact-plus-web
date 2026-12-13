@@ -58,9 +58,48 @@ export interface CateMenu {
   categories: CateCategory[]
   dishes: CateDish[]
 }
+export interface MealSession {
+  authenticated: boolean
+  tenantId: string | null
+  userId: string | null
+  branchId: string | null
+  role: string | null
+  csrfToken: string | null
+}
+export interface MealRow {
+  cart_id: string
+  cate_id: string
+  // 菜品资料丢失时仍返回餐车行，以便顾客按原菜号和做法移除。
+  cate_name: string | null
+  unit_name: string | null
+  price: number | null
+  member_price: number | null
+  unit_price: number | null
+  amount: number
+  special_mark: string
+  available: boolean
+}
+export interface MealCart {
+  rows: MealRow[]
+  cartToken: string
+  selectedTableId: string
+}
 type Saved = { errCode: 0; errMsg: 'ok' }
+export type MealConfirmation = Saved & { data: { newOrderId: string } }
 export function cateringClient(options: WireOptions) {
-  const request = spring(options)
+  // 同一浏览器另一页可能切换登录。核对写前拿到令牌的账号与首次读餐车的账号，
+  // 防止把原顾客看到的份数或桌号写入新顾客的餐车。后端仍独立校验会话与权限。
+  let guest: MealSession | undefined
+  const checkGuest = (current: Pick<MealSession, 'userId' | 'tenantId' | 'role'>) => {
+    if (
+      guest &&
+      (guest.tenantId !== current.tenantId ||
+        guest.userId !== current.userId ||
+        guest.role !== current.role)
+    )
+      throw Object.assign(new Error('点餐账号已变更，请重新打开门店菜单。'), { status: 401 })
+  }
+  const request = spring(options, checkGuest)
   const branch = '/Subbranch/CateMenu/'
   const write = (op: string, fields: Record<string, string | number | boolean | null | undefined>) => {
     const form = new URLSearchParams()
@@ -68,6 +107,17 @@ export function cateringClient(options: WireOptions) {
       if (value != null) form.set(key, String(value))
     }
     return request<Saved>(branch + op, form)
+  }
+  const quantity = async (
+    op: 'updateCateNumber' | 'removeCateOrder',
+    fields: Record<string, string>,
+  ) => {
+    const result = await request<{ code: 0 }>(
+      '/CateIndustry/MenuView/' + op,
+      new URLSearchParams(fields),
+    )
+    if (result.code !== 0) throw new Error('餐车未更新，请刷新后重试')
+    return result
   }
   return {
     read: () => request<BranchMenu>(branch + 'read'),
@@ -102,5 +152,47 @@ export function cateringClient(options: WireOptions) {
         '/CateIndustry/CateView/cateShow2?' +
           new URLSearchParams({ e_id: eid, cate_id: dishId, subbranch_id: branchId }),
       ),
+    async session() {
+      const current = await request<MealSession>('/auth/status')
+      if (current.authenticated) {
+        checkGuest(current)
+        if (current.role === 'CUSTOMER') guest ??= { ...current, csrfToken: null }
+      }
+      return current
+    },
+    cart: (branchId: string) =>
+      request<MealCart>(
+        '/CateIndustry/CateCart/myCateCart?' + new URLSearchParams({ subbranch_id: branchId }),
+      ),
+    setQuantity: (branchId: string, dishId: string, amount: number, mark = '') =>
+      quantity('updateCateNumber', {
+        subbranch_id: branchId,
+        dishid: dishId,
+        o2uNum: String(amount),
+        special_mark: mark,
+      }),
+    removeLast: (branchId: string, dishId: string, mark = '') =>
+      quantity('removeCateOrder', { subbranch_id: branchId, dishid: dishId, special_mark: mark }),
+    clearCart: (branchId: string) =>
+      request<Saved>(
+        '/CateIndustry/CateCart/clearCateCart',
+        new URLSearchParams({ subbranch_id: branchId }),
+      ),
+    scanTable: (branchId: string, tableId: string) =>
+      request<Saved>(
+        '/CateIndustry/MenuView/checkScanTable',
+        new URLSearchParams({ subbranch_id: branchId, table_id: tableId }),
+      ),
+    async confirmMeal(branchId: string, tableId: string, cartToken: string, key: string) {
+      // Java 收到空指纹会读取旧版无门店餐车。新入口只提交顾客刚核对的门店报价。
+      if (!cartToken) throw new Error('缺少本店报价，请刷新餐车后重新确认')
+      const result = await request<MealConfirmation>(
+        '/CateIndustry/CateOrder/orderConfirm',
+        new URLSearchParams({ subbranch_id: branchId, table_id: tableId, cart_token: cartToken }),
+        key,
+      )
+      if (!result.data?.newOrderId) throw new Error('未收到餐单编号，请保留本页并核实点餐记录')
+      return result
+    },
   }
 }
