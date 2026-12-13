@@ -1,0 +1,53 @@
+import axios, { type AxiosAdapter } from 'axios'
+import type { MerchantApi, Scope } from './types'
+export * from './types'
+
+export interface ClientOptions {
+  token: () => string
+  expired: () => void
+  adapter?: AxiosAdapter
+  baseURL?: string
+}
+
+/** Both mock transports and Spring use this same HTTP contract. */
+export function createClient(scope: Scope, options: ClientOptions): MerchantApi {
+  const http = axios.create({
+    baseURL: (options.baseURL || '').replace(/\/$/, '') + '/api/' + scope,
+    adapter: options.adapter,
+    timeout: 15000,
+  })
+  http.interceptors.request.use((config) => {
+    const token = options.token()
+    if (token && config.url !== '/login') config.headers.Authorization = 'Bearer ' + token
+    return config
+  })
+  http.interceptors.response.use(
+    (response) => response,
+    (error) => {
+      if (error.response?.status === 401 && error.config?.url !== '/login') options.expired()
+      const reason = error.response?.data?.message || '网络异常，请稍后再试'
+      return Promise.reject(new Error(reason))
+    },
+  )
+  const get = async (path: string) => (await http.get(path)).data
+  const post = async (path: string, data?: unknown) => (await http.post(path, data)).data
+  const item = (id: string) => '/products/' + encodeURIComponent(id)
+  const move = (id: string) => '/movements/' + encodeURIComponent(id)
+  return {
+    login: (username, password) => post('/login', { username, password }),
+    me: () => get('/me'),
+    logout: () => post('/logout'),
+    dashboard: () => get('/dashboard'),
+    products: () => get('/products'),
+    createProduct: (data) => post('/products', data),
+    updateProduct: async (id, data) => (await http.put(item(id), data)).data,
+    setActive: async (id, active) => (await http.patch(item(id) + '/active', { active })).data,
+    authorize: async (id, storeIds) => (await http.put(item(id) + '/authorization', { storeIds })).data,
+    stores: () => get('/stores'),
+    movements: () => get('/movements'),
+    move: (data) => post('/movements', data),
+    receive: (id) => post(move(id) + '/receive'),
+    cancel: (id) => post(move(id) + '/cancel'),
+    reset: () => post('/reset'),
+  }
+}

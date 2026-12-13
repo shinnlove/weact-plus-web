@@ -1,0 +1,12 @@
+{
+  "name": "@weact/mocks",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@weact/api": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./worker": "./src/worker.ts"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@weact/ui",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@weact/mocks": "workspace:*",
+    "@weact/api": "workspace:*"
+  },
+  "exports": {
+    "./*": "./src/*"
+  }
+}

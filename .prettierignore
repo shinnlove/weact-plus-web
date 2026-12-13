@@ -1,0 +1,5 @@
+pnpm-lock.yaml
+**/public/mockServiceWorker.js
+**/dist*/
+test-results
+playwright-report

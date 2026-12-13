@@ -9,7 +9,7 @@ node_modules/
 
 # Bundles, generated workers and test reports
 dist/
-dist-ssr/
+dist-*/
 .vite/
 .cache/
 coverage/
