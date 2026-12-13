@@ -1,6 +1,7 @@
 import type {
   MallCheckout,
-  MallGuide,
+  GuideSelection,
+  ProfileUpdate,
   MallOrder,
   MallOrderLine,
   MallProduct,
@@ -10,6 +11,9 @@ import type {
   OrderLine,
   Sku,
 } from '@weact/api'
+import { mallGuides, selectGuide } from './guides'
+import { memberCenter, updateProfile, syncOrderPoints, requireActiveMember } from './members'
+import { addresses, saveAddress, deleteAddress } from './addresses'
 import { branches, type Ledger, type StockedProduct } from './fixtures'
 import { closeUnpaid } from './orders'
 import { applyRefund, claimRefund } from './refunds'
@@ -18,18 +22,8 @@ import { fail } from './inventory'
 
 // 只在 Mock 分发器中识别此演示身份，商户会话和请求体中的顾客编号均不能用于访问。
 const customerId = 'demo-customer'
-const staff: Record<string, string[]> = {
-  jinhua: ['陈溪', '方晴'],
-  hangzhou: ['林潇', '徐宁'],
-  shanghai: ['吴桐', '谢岚'],
-}
-
 function branch(id: string) {
   return branches.find((store) => store.id === id) ?? fail(404, '未找到该门店')
-}
-
-function guides(storeId: string): MallGuide[] {
-  return staff[storeId].map((name, i) => ({ id: storeId + '-' + (i + 1), name, storeId }))
 }
 
 function onShelf(p: StockedProduct, storeId: string) {
@@ -252,9 +246,10 @@ function commissionCents(p: StockedProduct, quantity: number) {
 function calculate(db: Ledger, selection: MallSelection) {
   const { storeId, guideId, deliveryMethod } = selection
   const store = branch(storeId)
-  const guideName = guideId
-    ? (guides(storeId).find((g) => g.id === guideId)?.name ?? fail(400, '请选择本店导购'))
-    : ''
+  const choices = mallGuides(db, customerId, storeId)
+  const guide = choices.find((g) => g.id === guideId)
+  if (guideId && !guide) fail(400, '请选择本店导购')
+  const guideName = guide?.name ?? ''
   const reservations: { sku: Sku; quantity: number }[] = []
   const modes = new Set<string>()
   let subtotalCents = 0,
@@ -293,11 +288,15 @@ function calculate(db: Ledger, selection: MallSelection) {
   const coupon = selection.couponId
     ? discountCoupon(db, customerId, storeId, selection.couponId, items)
     : undefined
+  // OrderRequest::orderConfirm 按结算门店查绑定关系。允许本单不计提成，不能指定未绑定的同店导购。
+  if (guide && !guide.selected) fail(409, '本店专属导购已变更，请重新选择')
   const discountCents = Math.round((coupon?.amount ?? 0) * 100)
   // 只对顾客可见的成交条件做快照。该值仅用于发现报价变化，不作为定价、验权或扣款依据。
   const quoteKey = JSON.stringify([
     storeId,
     guideId,
+    choices.find((g) => g.selected)?.id ?? '',
+    guide?.version ?? 0,
     deliveryMethod,
     freight,
     items.map((i) => [i.productId, i.skuId, i.quantity, i.unitPrice, i.rewardPoints]),
@@ -344,6 +343,7 @@ function submit(db: Ledger, data: MallCheckout): MallOrder {
     if (replay.payload !== payload) fail(409, '下单请求编号已使用，请核对已有订单')
     return presentOrder(ownOrder(db, replay.orderId))
   }
+  const customer = requireActiveMember(db, customerId)
   const { store, guideName, items, reservations, quote, commission } = calculate(db, data)
   if (data.quoteKey !== quote.quoteKey) fail(409, '商品报价已更新，请重新确认订单')
   const createdAt = new Date().toISOString()
@@ -356,7 +356,7 @@ function submit(db: Ledger, data: MallCheckout): MallOrder {
     storeId: store.id,
     storeName: store.name,
     customerId,
-    customer: '顾客小禾',
+    customer: customer.name,
     receiver,
     phone,
     address: deliveryMethod === 'pickup' ? '到店自提' : data.address,
@@ -414,6 +414,7 @@ function advance(db: Ledger, order: Order, op: string, raw: unknown) {
     if (order.status !== 'shipped') fail(409, '仅已发货或已交付的订单可以签收')
     order.status = 'completed'
     order.signedAt = at
+    syncOrderPoints(db, order)
     order.history.push({
       at,
       operator: '顾客',
@@ -434,14 +435,21 @@ function decode(value: string) {
 
 export function handleMall(db: Ledger, method: string, path: string, data: unknown, token: string) {
   if (token !== 'wemall-demo') fail(401, '请使用有效的顾客身份访问商城')
+  if (method === 'PUT') {
+    if (path === '/profile') return updateProfile(db, customerId, data as ProfileUpdate)
+    const address = path.match(/^\/addresses\/([^/]+)$/)
+    if (address) return saveAddress(db, customerId, data, decode(address[1]))
+  }
   if (method === 'GET') {
+    if (path === '/member-center') return memberCenter(db, customerId)
+    if (path === '/addresses') return addresses(db, customerId)
     if (path === '/stores') return structuredClone(branches)
     if (path === '/orders') return db.orders.filter((o) => o.customerId === customerId).map(presentOrder)
     const route = path.match(/^\/stores\/([^/]+)\/(guides|products|coupons)(?:\/([^/]+))?$/)
     if (route) {
       const storeId = branch(decode(route[1])).id
       if (route[2] === 'coupons' && !route[3]) return wallet(db, customerId, storeId)
-      if (route[2] === 'guides' && !route[3]) return guides(storeId)
+      if (route[2] === 'guides' && !route[3]) return mallGuides(db, customerId, storeId)
       if (route[2] === 'products') {
         if (route[3]) return presentProduct(findProduct(db, storeId, decode(route[3])), storeId)
         return db.catalog.filter((p) => onShelf(p, storeId)).map((p) => presentProduct(p, storeId))
@@ -451,9 +459,16 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (detail) return presentOrder(ownOrder(db, decode(detail[1])))
   }
   if (method === 'POST') {
+    if (path === '/addresses') return saveAddress(db, customerId, data)
+    const address = path.match(/^\/addresses\/([^/]+)\/delete$/)
+    if (address)
+      return deleteAddress(db, customerId, decode(address[1]), fields(data, ['version']).version)
+    const guide = path.match(/^\/stores\/([^/]+)\/guides\/select$/)
+    if (guide) return selectGuide(db, customerId, branch(decode(guide[1])).id, data as GuideSelection)
     const claim = path.match(/^\/coupons\/([^/]+)\/claim$/)
     if (claim) {
       const { storeId } = fields(data, ['storeId'])
+      requireActiveMember(db, customerId)
       return claimCoupon(db, customerId, decode(claim[1]), branch(text(storeId, '门店', 80)).id)
     }
     if (path === '/quote') return quoteOrder(db, selection(fields(data, commonKeys)))

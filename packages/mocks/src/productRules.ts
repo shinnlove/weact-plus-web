@@ -1,5 +1,5 @@
 import { productCategories } from '@weact/api'
-import type { Commission, ExchangeRule, ProductBlock, ProductInput } from '@weact/api'
+import type { Commission, ExchangeRule, ExchangeUpdate, ProductBlock, ProductInput } from '@weact/api'
 import type { StockedProduct } from './fixtures'
 import { productImage } from './images'
 
@@ -128,6 +128,42 @@ const noExchange: ExchangeRule[] = [
   { level: 2, enabled: false, points: 0 },
   { level: 3, enabled: false, points: 0 },
 ]
+
+// 只比较和更新换购条件，避免覆盖运营人员同期修改的售价与库存。
+export function applyExchangeRules(product: StockedProduct, input: ExchangeUpdate) {
+  const before = input?.previous
+  if (
+    !before ||
+    Object.keys(input).some((k) => !['exchangeRules', 'exchangeEnabled', 'previous'].includes(k)) ||
+    Object.keys(before).some((k) => !['exchangeRules', 'exchangeEnabled'].includes(k))
+  )
+    fail(400, '请提交原积分换购规则')
+  const previous = exchange(before.exchangeEnabled, before.exchangeRules)
+  const current = exchange(product.exchangeEnabled ?? false, product.exchangeRules ?? noExchange)
+  if (JSON.stringify(previous) !== JSON.stringify(current)) fail(409, '换购规则已变更，请刷新后重试')
+  const rules = exchange(input.exchangeEnabled, input.exchangeRules)
+  product.exchangeEnabled = input.exchangeEnabled
+  product.exchangeRules = rules
+}
+
+/** 商品编辑和积分商品两个入口共用同一权限和旧值校验。 */
+export function checkProductExchange(data: ProductInput, allowed: boolean, product?: StockedProduct) {
+  if (data?.exchangeEnabled === undefined && data?.exchangeRules === undefined) return
+  const enabled = data.exchangeEnabled ?? product?.exchangeEnabled ?? false
+  const desired = exchange(enabled, data.exchangeRules ?? product?.exchangeRules ?? noExchange)
+  const current = exchange(product?.exchangeEnabled ?? false, product?.exchangeRules ?? noExchange)
+  if (JSON.stringify(desired) === JSON.stringify(current)) return
+  if (!allowed) fail(403, '当前账号不能设置积分商品')
+  if (product) {
+    const previous = data.previousExchange
+    if (
+      !previous ||
+      JSON.stringify(exchange(previous.exchangeEnabled, previous.exchangeRules)) !==
+        JSON.stringify(current)
+    )
+      fail(409, '换购规则已变更，请刷新后重试')
+  }
+}
 
 export function productFields(data: ProductInput, old?: StockedProduct) {
   const category = classification(data, old)

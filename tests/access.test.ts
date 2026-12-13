@@ -31,6 +31,8 @@ for (const scope of ['admin', 'subbranch'] as const) {
       ...(admin ? ['/erp', '/allocate'] : ['/transfer']),
       '/orders',
       '/refunds',
+      '/members',
+      '/guides',
       '/movements',
     ])
     assert.deepEqual(paths(full), [
@@ -39,6 +41,9 @@ for (const scope of ['admin', 'subbranch'] as const) {
       '/orders',
       '/refunds',
       '/coupons',
+      '/members',
+      ...(admin ? ['/points', '/points-products'] : []),
+      '/guides',
       '/movements',
     ])
     assert.equal(as(full).permissions.includes('order:cancel'), admin)
@@ -154,6 +159,9 @@ test('逐个身份对照登录、刷新、工作台待办和对应菜单的实�
       )
       const requests = {
         '/movements': () => api.movements(),
+        '/members': () => api.members(),
+        '/points': () => api.memberPoints('demo-customer'),
+        '/guides': () => api.guides(),
         '/orders': () => api.orders(),
         '/refunds': () => api.refunds(),
         '/coupons': () => api.couponRecords(),

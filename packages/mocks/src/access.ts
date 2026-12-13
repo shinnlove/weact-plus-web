@@ -5,6 +5,8 @@ const plus = ['product:read', 'product:write'] as const
 const pro100 = [...plus, 'order:read', 'order:write'] as const
 const pro200 = [
   ...pro100,
+  'member:read',
+  'guide:read',
   'order:price',
   'refund:read',
   'product:erp',
@@ -16,6 +18,10 @@ const pro200 = [
 ] as const
 const ultra = [
   ...pro200,
+  'member:write',
+  'member:points',
+  'member:program',
+  'guide:write',
   'product:import',
   'product:recycle',
   'order:cancel',
@@ -34,6 +40,9 @@ export type Subscription = {
 }
 
 const adminOnly = new Set<Permission>([
+  'member:write',
+  'member:points',
+  'member:program',
   'product:authorize',
   'product:erp',
   'product:import',
@@ -43,6 +52,8 @@ const adminOnly = new Set<Permission>([
   'coupon:manage',
 ])
 const readOnly = new Set<Permission>([
+  'guide:read',
+  'member:read',
   'product:read',
   'order:read',
   'refund:read',
@@ -71,6 +82,7 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
   // 关闭一个入口时，同时收回依赖它的动作。单独撤回改价不影响接单和发货。
   if (!permissions.has('order:read')) {
     permissions.delete('order:write')
+    permissions.delete('guide:read')
     permissions.delete('refund:read')
   }
   if (!permissions.has('refund:read') || !permissions.has('order:write'))
@@ -85,6 +97,8 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('movement:cancel')
   }
   if (!permissions.has('product:read')) {
+    permissions.delete('member:read')
+    permissions.delete('guide:read')
     permissions.delete('coupon:manage')
     permissions.delete('coupon:redeem')
     permissions.delete('product:write')
@@ -96,6 +110,12 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('product:import')
     permissions.delete('product:recycle')
   }
+  if (!permissions.has('member:read')) {
+    permissions.delete('member:write')
+    permissions.delete('member:program')
+    permissions.delete('member:points')
+  }
+  if (!permissions.has('guide:read')) permissions.delete('guide:write')
   return permissions
 }
 
@@ -145,6 +165,24 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
       path: '/coupons',
     })
   }
+  if (access.has('member:read')) {
+    const children: Menu[] = [
+      { key: 'members', title: admin ? '全部会员' : '本店会员', path: '/members' },
+    ]
+    if (access.has('member:points')) {
+      children.push({ key: 'points', title: '积分管理', path: '/points' })
+      if (access.has('product:write'))
+        children.push({ key: 'points-products', title: '积分商品', path: '/points-products' })
+    }
+    menus.push({ key: 'membership', title: '会员管理', icon: 'members', children })
+  }
+  if (access.has('guide:read'))
+    menus.push({
+      key: 'guides',
+      title: admin ? '导购管理' : '本店导购',
+      icon: 'guides',
+      path: '/guides',
+    })
   if (access.has('movement:read')) {
     menus.push({ key: 'movements', title: '单据记录', icon: 'movements', path: '/movements' })
   }
