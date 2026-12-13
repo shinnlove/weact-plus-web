@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.6.0
+  version: 1.7.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
@@ -1235,6 +1235,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/carriers:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: carriers
+      summary: 获取本品牌常用快递公司
+      description: 总店与分店均需 order:write。按展示次序返回，发货时也可手动填写其他公司。
+      responses:
+        '200':
+          description: 当前版本和名称列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CarrierSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: updateCarriers
+      summary: 保存本品牌常用快递公司及顺序
+      description: 仅总店 carrier:manage。提交当前版本和完整列表，空列表清空选项。变更后版本加一，重复保存相同列表不递增。旧版本返回 409。已发货订单、兑换单和运费均保持不变。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CarrierSettings' }
+            example: { version: 1, names: [顺丰速运, 圆通速递] }
+      responses:
+        '200':
+          description: 保存后的版本和名称列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CarrierSettings' }
+              example: { version: 2, names: [顺丰速运, 圆通速递] }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/orders:
     parameters:
@@ -2617,6 +2653,23 @@ components:
                     properties:
                       color: { type: string }
                       size: { type: string }
+    CarrierSettings:
+      type: object
+      additionalProperties: false
+      required: [version, names]
+      properties:
+        version: { type: integer, minimum: 1 }
+        names:
+          type: array
+          description: 名称去除首尾空白后保存，按 NFKC 规范化并忽略大小写校验重复。
+          maxItems: 30
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 30
+            pattern: '^(?=.*\S)[^\x00-\x1f\x7f]*$'
+      example: { version: 1, names: [顺丰速运, 中通速递, 圆通速递, 申通快递, 韵达快递, 中国邮政EMS] }
     OrderLine:
       type: object
       required: [productId, code, name, image, skuId, color, size, quantity, unitPrice]
@@ -4274,6 +4327,7 @@ components:
             'product:import',
             'product:recycle',
             'order:cancel',
+            'carrier:manage',
             'refund:review',
             'coupon:manage',
           ]
@@ -4295,6 +4349,7 @@ components:
             children:
               - { key: orders, title: 全部订单, path: /orders }
               - { key: refunds, title: 退款审核, path: /refunds }
+              - { key: carriers, title: 常用快递公司, path: /carriers }
           - { key: coupons, title: 优惠券管理, icon: coupons, path: /coupons }
           - key: membership
             title: 会员管理

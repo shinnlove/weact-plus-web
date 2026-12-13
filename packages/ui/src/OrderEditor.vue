@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import type { MerchantApi, Order, OrderAction } from '@weact/api'
+import CarrierInput from './CarrierInput.vue'
 import { actionLabel, orderCurrency, failureText } from './OrderList'
 
 const props = defineProps<{ api: MerchantApi; order: Order; action: OrderAction['type'] }>()
@@ -55,8 +56,8 @@ function request(): OrderAction {
     case 'ship':
     case 'logistics':
       if (!carrier) throw new Error('请填写快递公司')
-      if (!/^[A-Za-z0-9-]{6,40}$/.test(trackingNo))
-        throw new Error('快递单号须为 6 至 40 位字母、数字或连字符')
+      if (!/^[A-Za-z0-9-]{6,40}$/.test(trackingNo) || !/[A-Za-z0-9]/.test(trackingNo))
+        throw new Error('快递单号须为 6 至 40 位字母、数字或连字符，不能全部为连字符')
       return { type, version, carrier, trackingNo }
   }
 }
@@ -132,7 +133,7 @@ async function save() {
       <template v-if="action === 'ship' || action === 'logistics'">
         <p class="recipient">{{ order.receiver }}　{{ order.phone }}<br />{{ order.address }}</p>
         <el-form-item label="快递公司" required>
-          <el-input v-model="form.carrier" placeholder="请输入快递公司" maxlength="30" />
+          <CarrierInput v-model="form.carrier" :api="api" :disabled="busy || stale" />
         </el-form-item>
         <el-form-item label="快递单号" required>
           <el-input v-model="form.trackingNo" placeholder="请输入快递单号" maxlength="40" />

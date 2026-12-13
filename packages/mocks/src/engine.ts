@@ -20,6 +20,7 @@ import { dashboard } from './dashboard'
 import type { Account, MerchantApi, Profile, Scope } from '@weact/api'
 import { demoPassword, loginChoices, profileFor, seedLedger, users } from './fixtures'
 import type { Ledger } from './fixtures'
+import { carriers, updateCarriers } from './carriers'
 import { actOnOrder, orderDetail, visibleOrders } from './orders'
 import { categories, createCategory, updateCategory, deleteCategory } from './categories'
 import { batchProducts, importProducts, recycledProducts, erpProducts, receiveStock } from './catalog'
@@ -220,6 +221,13 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     },
     async redeemCoupon(data) {
       return change('coupon:redeem', (db, actor) => redeemCoupon(db, actor, data))
+    },
+    async carriers() {
+      current('order:write')
+      return carriers(snapshot())
+    },
+    async updateCarriers(data) {
+      return change('carrier:manage', (db, actor) => updateCarriers(db, actor, data))
     },
     async orders() {
       const actor = current('order:read')

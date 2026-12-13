@@ -69,6 +69,10 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
       return api.checkCoupon(data)
     case 'POST /coupons/redeem':
       return api.redeemCoupon(data)
+    case 'GET /carriers':
+      return api.carriers()
+    case 'PUT /carriers':
+      return api.updateCarriers(data)
     case 'GET /orders':
       return api.orders()
     case 'POST /products':

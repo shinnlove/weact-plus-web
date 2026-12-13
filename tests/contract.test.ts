@@ -214,6 +214,11 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   await branch.receive((await admin.move(move)).id)
   await admin.cancel((await admin.move(move)).id)
   await branch.movements()
+  const initial = await admin.carriers()
+  const names = ['城市同送', ...initial.names]
+  const settings = await admin.updateCarriers({ version: initial.version, names })
+  assert.deepEqual(settings, { version: initial.version + 1, names })
+  assert.deepEqual(await branch.carriers(), settings)
   const orders = await branch.orders()
   const [a, b] = orders.filter((o) => o.actions.includes('accept'))
   await admin.order(a.id)
@@ -364,6 +369,23 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   const mallIds = Object.keys(mall).map((key) => 'mall' + key[0].toUpperCase() + key.slice(1))
   assert.deepEqual(operations.sort(), [...Object.keys(admin), ...mallIds].sort())
   assert.deepEqual([...seen].sort(), operations)
+})
+
+test('快递公司契约拒绝越权参数、重名、空白、超长及超出容量的列表', () => {
+  const request = paths['/api/{scope}/carriers'].put.requestBody
+  const body = { version: 1, names: ['顺丰速运'] }
+  checkBody(request, { ...body, names: [] }, '清空常用公司')
+  for (const fields of [
+    { version: 0 },
+    { names: ['  '] },
+    { names: ['第一行\n第二行'] },
+    { names: ['快'.repeat(31)] },
+    { names: ['同城', '同城'] },
+    { names: Array.from({ length: 31 }, (_, i) => String(i)) },
+    { storeId: 'jinhua' },
+    { freight: 5 },
+  ])
+    assert.throws(() => checkBody(request, { ...body, ...fields }, '非法快递公司列表'))
 })
 
 test('对照订单写接口的错误契约，拒绝未登录、只读、越店、非法值与旧版本', async () => {

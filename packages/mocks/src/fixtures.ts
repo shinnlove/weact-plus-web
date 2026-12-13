@@ -4,7 +4,7 @@ import type { DeliveryAddress } from '@weact/api'
 import { seedGuides, seedGuideOrders, type GuideState } from './guides'
 import { seedMembers, type MemberState } from './members'
 import { categoryRows } from './categories'
-import { productCategories, type Order } from '@weact/api'
+import { productCategories, type CarrierSettings, type Order } from '@weact/api'
 import { seedCoupons, type CouponState } from './coupons'
 import { seedOrders } from './orders'
 import type { Account, Movement, Product, Profile, Scope, Sku, Store } from '@weact/api'
@@ -123,6 +123,7 @@ export type Ledger = {
   addresses?: Record<string, DeliveryAddress[]>
   coupons?: CouponState
   mallSubmissions?: { customerId: string; requestId: string; payload: string; orderId: string }[]
+  carriers?: CarrierSettings
   orders: Order[]
   catalog: StockedProduct[]
   documents: DocumentRow[]
