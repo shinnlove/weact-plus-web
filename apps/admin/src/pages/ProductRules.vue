@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { Product, ProductInput, ExchangeRule } from '@weact/api'
 
-const props = defineProps<{ product?: Product }>()
+const props = defineProps<{ canExchange: boolean; product?: Product }>()
 const delivery = ref(props.product?.delivery ?? 'both')
 const postage = ref(props.product?.postage ?? 'free')
 const pickUp = computed(() => delivery.value === 'pickup')
@@ -123,12 +123,12 @@ defineExpose({ read })
         <template #append>分</template>
       </el-input>
     </div>
-    <div class="row">
+    <div v-if="canExchange" class="row">
       <strong>积分换购</strong>
       <el-switch aria-label="积分换购" v-model="exchange" />
       <p v-if="exchange">按会员等级选择可换购人群，并填写各等级所需积分。</p>
     </div>
-    <div v-if="exchange" class="levels">
+    <div v-if="canExchange && exchange" class="levels">
       <div v-for="rule in rules" :key="rule.level">
         <el-checkbox v-model="rule.enabled">{{ rule.level }} 级会员</el-checkbox>
         <el-input

@@ -1,0 +1,24 @@
+import { onMounted, ref } from 'vue'
+import type { MemberCenter } from '@weact/api'
+import { api } from './shop'
+import { errorText } from './format'
+
+export function useMember() {
+  const center = ref<MemberCenter>()
+  const loading = ref(false)
+  const failure = ref('')
+  async function reload() {
+    if (loading.value) return
+    loading.value = true
+    failure.value = ''
+    try {
+      center.value = await api.memberCenter()
+    } catch (e) {
+      failure.value = errorText(e)
+    } finally {
+      loading.value = false
+    }
+  }
+  onMounted(reload)
+  return { center, loading, failure, reload }
+}

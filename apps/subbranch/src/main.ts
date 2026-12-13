@@ -8,6 +8,8 @@ void start('subbranch', App, {
   '/orders': () => import('./pages/Orders.vue'),
   '/refunds': () => import('@weact/ui/RefundTable.vue'),
   '/coupons': () => import('./pages/Coupons.vue'),
+  '/guides': () => import('./pages/Guides.vue'),
+  '/members': () => import('@weact/ui/MemberTable.vue'),
   '/products': () => import('./pages/Products.vue'),
   '/transfer': () => import('./pages/Transfer.vue'),
   '/movements': () => import('./pages/Movements.vue'),

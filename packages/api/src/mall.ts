@@ -2,7 +2,15 @@ import axios, { type AxiosAdapter } from 'axios'
 import type { CouponDiscount, CouponTicket, CouponWallet, RefundApplication } from './types'
 import type { Address, Order, OrderLine, Product, Sku, Store } from './types'
 
-export type MallGuide = { id: string; name: string; storeId: string }
+import type {
+  MallGuide,
+  GuideSelection,
+  MemberCenter,
+  ProfileUpdate,
+  DeliveryDraft,
+  DeliveryUpdate,
+  DeliveryAddress,
+} from './types'
 export type MallSku = Pick<Sku, 'id' | 'size' | 'color' | 'stock' | 'sortOrder'>
 export type MallProduct = Pick<
   Product,
@@ -88,6 +96,13 @@ export type MallOrder = Pick<
 }
 export interface MallApi {
   stores(): Promise<Store[]>
+  addresses(): Promise<DeliveryAddress[]>
+  createAddress(data: DeliveryDraft): Promise<DeliveryAddress[]>
+  updateAddress(id: string, data: DeliveryUpdate): Promise<DeliveryAddress[]>
+  deleteAddress(id: string, version: number): Promise<DeliveryAddress[]>
+  memberCenter(): Promise<MemberCenter>
+  updateProfile(data: ProfileUpdate): Promise<MemberCenter>
+  selectGuide(storeId: string, data: GuideSelection): Promise<MallGuide[]>
   guides(storeId: string): Promise<MallGuide[]>
   products(storeId: string): Promise<MallProduct[]>
   product(storeId: string, id: string): Promise<MallProduct>
@@ -135,6 +150,15 @@ export function createMallClient(options: {
   const order = (id: string) => '/orders/' + encodeURIComponent(id)
   return {
     stores: () => get('/stores'),
+    memberCenter: () => get('/member-center'),
+    updateProfile: async (data) => (await http.put('/profile', data)).data,
+    addresses: () => get('/addresses'),
+    createAddress: (data) => post('/addresses', data),
+    updateAddress: async (id, data) =>
+      (await http.put('/addresses/' + encodeURIComponent(id), data)).data,
+    deleteAddress: (id, version) =>
+      post('/addresses/' + encodeURIComponent(id) + '/delete', { version }),
+    selectGuide: (id, data) => post(store(id) + '/guides/select', data),
     guides: (id) => get(store(id) + '/guides'),
     products: (id) => get(store(id) + '/products'),
     product: (storeId, id) => get(store(storeId) + '/products/' + encodeURIComponent(id)),

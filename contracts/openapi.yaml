@@ -1,11 +1,12 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.3.0
+  version: 1.4.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
     成功直接返回 JSON 数据，退出和重置返回空响应。库存单位为件，金额单位为元。
+    会员、会员卡配置、地址和导购各自维护版本号。写入发生冲突时重新读取对应资源。
     退款与订单共用 version。模拟支付、模拟退款不触发真实资金变动。
     券活动与顾客领取的券使用不同标识，在线结算只提交顾客的券 ID，不传抵扣金额。
     Prism 静态示例默认展示总店。有分店示例的接口可发送请求头
@@ -333,6 +334,158 @@ paths:
                 default: { $ref: '#/components/examples/MallRefundClaimed' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/member-center:
+    get:
+      operationId: mallMemberCenter
+      summary: 查看个人会员卡、积分与换购条件
+      description: 身份由当前顾客会话确定。积分明细隐藏内部备注和操作人。
+      responses:
+        '200':
+          description: 查看个人会员卡、积分与换购条件
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberCenter' }
+              examples:
+                default: { $ref: '#/components/examples/MemberCenter' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /api/wemall/profile:
+    put:
+      operationId: mallUpdateProfile
+      summary: 编辑本人会员资料
+      description: 携带本人会员版本号。不能修改卡号、门店、等级或积分。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileUpdate' }
+      responses:
+        '200':
+          description: 编辑本人会员资料
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberCenter' }
+              examples:
+                default: { $ref: '#/components/examples/UpdatedCenter' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/stores/{storeId}/guides/select:
+    parameters:
+      - $ref: '#/components/parameters/MallStoreId'
+    post:
+      operationId: mallSelectGuide
+      summary: 选择、更换或解绑本店导购
+      description: 填写该店上次选中的导购编号，无绑定时传空字符串。跨店不可选，选择冲突时请重新读取。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GuideSelection' }
+      responses:
+        '200':
+          description: 选择、更换或解绑本店导购
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MallGuide' }
+              examples:
+                default: { $ref: '#/components/examples/MallGuidesChanged' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/addresses:
+    get:
+      operationId: mallAddresses
+      summary: 查询本人收货地址簿
+      description: 只返回当前顾客的地址，最多十条。
+      responses:
+        '200':
+          description: 查询本人收货地址簿
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryList' }
+              examples:
+                default: { $ref: '#/components/examples/Addresses' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+    post:
+      operationId: mallCreateAddress
+      summary: 新增收货地址
+      description: 首次新增自动设为默认。设为默认时原默认地址也会更新，请使用返回的完整列表。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliveryDraft' }
+      responses:
+        '200':
+          description: 新增收货地址
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryList' }
+              examples:
+                default: { $ref: '#/components/examples/Addresses' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/addresses/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AddressId'
+    put:
+      operationId: mallUpdateAddress
+      summary: 编辑本人收货地址
+      description: 使用当前地址的版本号。修改地址簿不影响历史订单。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliveryUpdate' }
+      responses:
+        '200':
+          description: 编辑本人收货地址
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryList' }
+              examples:
+                default: { $ref: '#/components/examples/UpdatedAddresses' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/addresses/{id}/delete:
+    parameters:
+      - $ref: '#/components/parameters/AddressId'
+    post:
+      operationId: mallDeleteAddress
+      summary: 删除本人收货地址
+      description: 版本过期时拒绝删除。返回删除后的完整地址簿。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliveryDelete' }
+      responses:
+        '200':
+          description: 删除本人收货地址
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryList' }
+              examples:
+                default: { $ref: '#/components/examples/EmptyAddresses' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/login:
@@ -1100,6 +1253,316 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/members:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: members
+      summary: 查询可见会员
+      description: 总店查看品牌会员。分店只查看本店会员，姓名、卡号及手机号均已掩码。
+      responses:
+        '200':
+          description: 查询可见会员
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberList' }
+              examples:
+                admin: { $ref: '#/components/examples/Members' }
+                subbranch: { $ref: '#/components/examples/BranchMembers' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createMember
+      summary: 新增线下会员
+      description: 仅云总店可新增。手机号与会员卡号在品牌内唯一。
+      parameters:
+        - $ref: '#/components/parameters/AdminScope'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberDraft' }
+      responses:
+        '200':
+          description: 新增线下会员
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+              examples:
+                default: { $ref: '#/components/examples/CreatedMember' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/members/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - $ref: '#/components/parameters/MemberId'
+    get:
+      operationId: member
+      summary: 查看会员详情
+      description: 仅云总店可查询，含联系方式、会员卡及当前等级。
+      responses:
+        '200':
+          description: 查看会员详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+              examples:
+                default: { $ref: '#/components/examples/SingleMember' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+    put:
+      operationId: updateMember
+      summary: 编辑会员与定级方式
+      description: 按当前会员版本更新资料和定级规则。积分调整使用独立接口。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberUpdate' }
+      responses:
+        '200':
+          description: 编辑会员与定级方式
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+              examples:
+                default: { $ref: '#/components/examples/UpdatedMember' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/members/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - $ref: '#/components/parameters/MemberId'
+    patch:
+      operationId: setMemberStatus
+      summary: 启用或停用会员
+      description: 携带当前会员版本号。停用保留历史资料和积分流水。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberStatus' }
+      responses:
+        '200':
+          description: 启用或停用会员
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+              examples:
+                default: { $ref: '#/components/examples/DisabledMember' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/members/{id}/points:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - $ref: '#/components/parameters/MemberId'
+    get:
+      operationId: memberPoints
+      summary: 查询会员积分流水
+      description: 云总店按会员查询，包含变动额、变动后余额及内部操作信息。
+      responses:
+        '200':
+          description: 查询会员积分流水
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PointsEntry' }
+              examples:
+                default: { $ref: '#/components/examples/MemberPoints' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+    post:
+      operationId: adjustPoints
+      summary: 调整会员积分
+      description: 携带会员版本号及非零变动额，扣减不能超过现有余额。原因只向有权限的商户展示。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PointsAdjustment' }
+      responses:
+        '200':
+          description: 调整会员积分
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+              examples:
+                default: { $ref: '#/components/examples/AdjustedMember' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/member-program:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+    get:
+      operationId: memberProgram
+      summary: 查看品牌会员卡配置
+      description: 云总店查看当前卡面和三级会员权益。
+      responses:
+        '200':
+          description: 查看品牌会员卡配置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberProgram' }
+              examples:
+                default: { $ref: '#/components/examples/Program' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: updateMemberProgram
+      summary: 保存品牌会员卡配置
+      description: 携带会员卡配置版本。三档积分门槛和名称统一校验。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberProgram' }
+            examples:
+              admin: { $ref: '#/components/examples/Program' }
+      responses:
+        '200':
+          description: 保存品牌会员卡配置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberProgram' }
+              examples:
+                default: { $ref: '#/components/examples/UpdatedProgram' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/products/{id}/exchange-rules:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - $ref: '#/components/parameters/ProductId'
+    put:
+      operationId: setExchangeRules
+      summary: 设置商品分级换购规则
+      description: 仅更改兑换开关和各级所需积分。previous 必须与当前规则一致，冲突时重新查询商品。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExchangeUpdate' }
+      responses:
+        '200':
+          description: 设置商品分级换购规则
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/guides:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: guides
+      summary: 查询导购、专属顾客和订单业绩
+      description: 总店查询品牌导购，分店只查询本店，顾客姓名掩码展示。业绩仅统计已完成订单。
+      responses:
+        '200':
+          description: 查询导购、专属顾客和订单业绩
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Guide' }
+              examples:
+                admin: { $ref: '#/components/examples/Guides' }
+                subbranch: { $ref: '#/components/examples/BranchGuides' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createGuide
+      summary: 新增导购
+      description: 工号和手机在品牌内唯一，分店只能为本店新增。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GuideDraft' }
+      responses:
+        '200':
+          description: 新增导购
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Guide' }
+              examples:
+                default: { $ref: '#/components/examples/CreatedGuide' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/guides/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/GuideId'
+    put:
+      operationId: updateGuide
+      summary: 编辑导购资料
+      description: 携带当前版本号，不能变更所属门店。历史订单采用成交时的导购信息。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GuideEdit' }
+      responses:
+        '200':
+          description: 编辑导购资料
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Guide' }
+              examples:
+                default: { $ref: '#/components/examples/UpdatedGuide' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/guides/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/GuideId'
+    patch:
+      operationId: setGuideActive
+      summary: 启用或停用导购
+      description: 停用时解除所属顾客的当前绑定，恢复时不自动重新绑定。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GuideStatus' }
+      responses:
+        '200':
+          description: 启用或停用导购
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Guide' }
+              examples:
+                default: { $ref: '#/components/examples/DisabledGuide' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/reset:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -1134,6 +1597,24 @@ components:
       required: true
       description: 仅限分店
       schema: { type: string, enum: [subbranch], example: subbranch }
+    MemberId:
+      name: id
+      in: path
+      required: true
+      description: 品牌内会员标识
+      schema: { type: string, example: demo-customer }
+    GuideId:
+      name: id
+      in: path
+      required: true
+      description: 门店导购标识
+      schema: { type: string, example: jinhua-1 }
+    AddressId:
+      name: id
+      in: path
+      required: true
+      description: 当前顾客的地址标识
+      schema: { type: string, example: A1001 }
     CampaignId:
       name: id
       in: path
@@ -1409,6 +1890,7 @@ components:
             value: { type: number, minimum: 0.01, maximum: 999999.99, multipleOf: 0.01 }
     ExchangeRule:
       type: object
+      maxProperties: 3
       required: [level, enabled, points]
       properties:
         level: { type: integer, enum: [1, 2, 3] }
@@ -1493,6 +1975,11 @@ components:
         - type: object
           required: [skus]
           properties:
+            previousExchange:
+              description: 修改已有商品的换购规则时传回编辑前的值。只改普通商品资料时可省略所有换购字段。
+              allOf:
+                - $ref: '#/components/schemas/ExchangeSettings'
+                - { type: object, maxProperties: 2 }
             removedSkuIds:
               type: array
               uniqueItems: true
@@ -2189,14 +2676,502 @@ components:
       properties:
         version: { $ref: '#/components/schemas/OrderVersion' }
       example: { version: 1 }
+    RecordVersion:
+      type: integer
+      minimum: 1
+      description: 从当前资源读取的版本号。发生冲突后，请重新查询再提交。
+    Phone:
+      type: string
+      pattern: '^1[3-9][0-9]{9}$'
+    Birthday:
+      description: 生日不可晚于今天。未填写时传空字符串。
+      oneOf:
+        - { type: string, enum: [''] }
+        - { type: string, format: date }
+    MemberLevel:
+      type: integer
+      enum: [1, 2, 3]
+    MemberTier:
+      type: object
+      additionalProperties: false
+      required: [level, name, minPoints, benefit]
+      properties:
+        level: { $ref: '#/components/schemas/MemberLevel' }
+        name: { type: string, minLength: 1, maxLength: 20, pattern: '\S' }
+        minPoints: { type: integer, minimum: 0, maximum: 999999 }
+        benefit: { type: string, minLength: 1, maxLength: 120, pattern: '\S' }
+      oneOf:
+        - properties:
+            level: { type: integer, enum: [1] }
+            minPoints: { type: integer, enum: [0] }
+        - properties:
+            level: { type: integer, enum: [2, 3] }
+            minPoints: { type: integer, minimum: 1 }
+    MemberProgram:
+      type: object
+      additionalProperties: false
+      required: [version, cardName, theme, benefits, tiers]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        cardName: { type: string, minLength: 1, maxLength: 30, pattern: '\S' }
+        theme: { type: string, enum: [ink, gold, jade] }
+        benefits: { type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
+        tiers:
+          type: array
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          description: 按等级 1、2、3 排列，首档积分门槛为零，逐档递增，名称互不重复
+          items: { $ref: '#/components/schemas/MemberTier' }
+    MemberProfile:
+      type: object
+      required: [name, nickname, phone, gender, birthday, email, address]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 30, pattern: '\S' }
+        nickname: { type: string, maxLength: 30 }
+        phone: { $ref: '#/components/schemas/Phone' }
+        gender: { type: string, enum: [男, 女, 保密] }
+        birthday: { $ref: '#/components/schemas/Birthday' }
+        email: { type: string, maxLength: 100, pattern: '^([^\s@]+@[^\s@]+\.[^\s@]+)?$' }
+        address: { type: string, maxLength: 200, description: 会员资料地址，与收货地址簿独立 }
+    MemberCard:
+      type: object
+      required: [storeId, cardNumber, manualLevel]
+      properties:
+        storeId: { type: string, minLength: 1, description: 归属分店或云总店 cloud }
+        cardNumber:
+          { type: string, pattern: '^([A-Za-z0-9-]{4,32})?$', description: 新增时留空可自动发卡 }
+        manualLevel:
+          { type: integer, nullable: true, enum: [1, 2, 3, null], description: null 表示按积分定级 }
+    MemberDraft:
+      allOf:
+        - $ref: '#/components/schemas/MemberProfile'
+        - $ref: '#/components/schemas/MemberCard'
+        - { type: object, maxProperties: 10 }
+      example:
+        name: 陶宁
+        nickname: 小陶
+        phone: '13900005512'
+        gender: 保密
+        birthday: ''
+        email: ''
+        address: ''
+        storeId: jinhua
+        cardNumber: ''
+        manualLevel: null
+    MemberUpdate:
+      allOf:
+        - $ref: '#/components/schemas/MemberProfile'
+        - $ref: '#/components/schemas/MemberCard'
+        - type: object
+          maxProperties: 11
+          required: [version]
+          properties:
+            version: { $ref: '#/components/schemas/RecordVersion' }
+      example:
+        version: 1
+        name: 陶宁
+        nickname: 阿宁
+        phone: '13900005512'
+        gender: 保密
+        birthday: ''
+        email: ''
+        address: ''
+        storeId: jinhua
+        cardNumber: SC00001512
+        manualLevel: 2
+    MemberStatus:
+      type: object
+      additionalProperties: false
+      required: [version, enabled]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        enabled: { type: boolean }
+      example: { version: 2, enabled: false }
+    Member:
+      allOf:
+        - $ref: '#/components/schemas/MemberProfile'
+        - $ref: '#/components/schemas/MemberCard'
+        - type: object
+          maxProperties: 19
+          required: [id, version, enabled, createdAt, source, storeName, level, levelName, points]
+          properties:
+            id: { type: string, minLength: 1 }
+            version: { $ref: '#/components/schemas/RecordVersion' }
+            enabled: { type: boolean }
+            createdAt: { type: string, format: date-time }
+            source: { type: string, enum: [online, offline] }
+            storeName: { type: string }
+            cardNumber: { type: string, minLength: 4 }
+            level: { $ref: '#/components/schemas/MemberLevel' }
+            levelName: { type: string }
+            points: { type: integer, description: 品牌积分余额，已消耗积分因退款冲回时允许出现负数 }
+    BranchMember:
+      type: object
+      additionalProperties: false
+      description: 仅限本店会员。姓名、手机与卡号已掩码，不含生日、邮箱和地址。
+      required:
+        [
+          id,
+          name,
+          phone,
+          level,
+          levelName,
+          points,
+          enabled,
+          createdAt,
+          source,
+          storeId,
+          storeName,
+          cardNumber,
+        ]
+      properties:
+        id: { type: string, minLength: 1 }
+        name: { type: string, pattern: '^.\*{2}$' }
+        phone: { type: string, pattern: '^1[3-9][0-9]\*{4}[0-9]{4}$' }
+        cardNumber: { type: string, pattern: '^(\*{4}[A-Za-z0-9-]{4}|\*{6}[A-Za-z0-9-]{2})$' }
+        storeId: { type: string, minLength: 1 }
+        storeName: { type: string }
+        createdAt: { type: string, format: date-time }
+        source: { type: string, enum: [online, offline] }
+        level: { $ref: '#/components/schemas/MemberLevel' }
+        levelName: { type: string }
+        points: { type: integer }
+        enabled: { type: boolean }
+    MemberList:
+      description: 总店使用完整资料列表，分店只能返回已掩码的列表。
+      anyOf:
+        - type: array
+          items: { $ref: '#/components/schemas/Member' }
+        - type: array
+          items: { $ref: '#/components/schemas/BranchMember' }
+    ProfileUpdate:
+      allOf:
+        - $ref: '#/components/schemas/MemberProfile'
+        - type: object
+          maxProperties: 8
+          required: [version]
+          properties:
+            version: { $ref: '#/components/schemas/RecordVersion' }
+      example:
+        version: 1
+        name: 许宁
+        nickname: 小禾
+        phone: '13900000001'
+        gender: 女
+        birthday: '1994-01-15'
+        email: ''
+        address: 浙江省金华市
+    PointsAdjustment:
+      type: object
+      additionalProperties: false
+      required: [version, delta, reason]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        delta: { type: integer, minimum: -999999, maximum: 999999, not: { enum: [0] } }
+        reason: { $ref: '#/components/schemas/OrderReason' }
+      example: { version: 1, delta: 30, reason: 补登活动积分 }
+    PointsEntry:
+      type: object
+      additionalProperties: false
+      required: [id, at, type, delta, balance, reason]
+      properties:
+        id: { type: string, minLength: 1 }
+        at: { type: string, format: date-time }
+        type: { type: string, enum: [opening, adjust, earn, refund] }
+        delta: { type: integer }
+        balance: { type: integer }
+        reason: { type: string }
+        orderNumber: { type: string }
+        operator: { type: string }
+    MallPointsEntry:
+      description: 顾客只能看到业务说明，隐藏操作员、内部调整原因
+      allOf:
+        - $ref: '#/components/schemas/PointsEntry'
+        - type: object
+          not: { required: [operator] }
+          properties:
+            reason: { type: string, enum: [期初积分, 品牌调整, 订单签收, 退款冲回] }
+    MemberCenter:
+      type: object
+      additionalProperties: false
+      required: [member, program, entries, exchangeOffers]
+      properties:
+        member: { $ref: '#/components/schemas/Member' }
+        program: { $ref: '#/components/schemas/MemberProgram' }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/MallPointsEntry' }
+        exchangeOffers:
+          type: array
+          description: 当前会员等级可见的门店商品兑换规则。展示积分门槛，不会扣减余额。
+          items:
+            type: object
+            additionalProperties: false
+            required: [storeId, productId, points]
+            properties:
+              storeId: { type: string, minLength: 1 }
+              productId: { type: string, minLength: 1 }
+              points: { type: integer, minimum: 1, maximum: 999999 }
+    ExchangeSettings:
+      type: object
+      required: [exchangeEnabled, exchangeRules]
+      properties:
+        exchangeEnabled: { type: boolean }
+        exchangeRules:
+          type: array
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          description: 每级各一条。开启时至少启用一级，关闭时各级均须停用。
+          items: { $ref: '#/components/schemas/ExchangeRule' }
+      oneOf:
+        - properties:
+            exchangeEnabled: { type: boolean, enum: [false] }
+            exchangeRules: { type: array, items: { properties: { enabled: { enum: [false] } } } }
+        - properties:
+            exchangeEnabled: { type: boolean, enum: [true] }
+            exchangeRules:
+              { type: array, not: { items: { properties: { enabled: { enum: [false] } } } } }
+    ExchangeUpdate:
+      allOf:
+        - $ref: '#/components/schemas/ExchangeSettings'
+        - type: object
+          maxProperties: 3
+          required: [previous]
+          properties:
+            previous:
+              description: 上次查询的兑换设置，与当前值不符时拒绝写入
+              allOf:
+                - $ref: '#/components/schemas/ExchangeSettings'
+                - { type: object, maxProperties: 2 }
+      example:
+        previous:
+          exchangeEnabled: false
+          exchangeRules:
+            - { level: 1, enabled: false, points: 0 }
+            - { level: 2, enabled: false, points: 0 }
+            - { level: 3, enabled: false, points: 0 }
+        exchangeEnabled: true
+        exchangeRules:
+          - { level: 1, enabled: true, points: 1000 }
+          - { level: 2, enabled: true, points: 800 }
+          - { level: 3, enabled: true, points: 600 }
+    GuideProfile:
+      type: object
+      required: [storeId, number, name, nickname, phone, sex, birthday, level, role, introduction]
+      properties:
+        storeId: { type: string, minLength: 1 }
+        number:
+          { type: string, pattern: '^[A-Za-z0-9_-]{1,20}$', description: 工号在品牌内唯一，不区分大小写 }
+        name: { type: string, minLength: 1, maxLength: 20, pattern: '\S' }
+        nickname: { type: string, maxLength: 20 }
+        phone:
+          {
+            type: string,
+            pattern: '^1[3-9][0-9]([0-9]{4}|\*{4})[0-9]{4}$',
+            description: 只读账号仅查看掩码手机号,
+          }
+        sex: { type: string, enum: [男, 女, 未填写] }
+        birthday: { $ref: '#/components/schemas/Birthday' }
+        level: { type: string, enum: [普通, 中级, 高级] }
+        role: { type: string, enum: [普通导购, 大堂经理] }
+        introduction: { type: string, maxLength: 120 }
+    GuideDraft:
+      allOf:
+        - $ref: '#/components/schemas/GuideProfile'
+        - type: object
+          maxProperties: 10
+          properties:
+            phone: { $ref: '#/components/schemas/Phone' }
+      example:
+        storeId: jinhua
+        number: JH-87
+        name: 沈欣
+        nickname: 欣欣
+        phone: '13900007716'
+        sex: 女
+        birthday: ''
+        level: 普通
+        role: 普通导购
+        introduction: 擅长通勤搭配
+    GuideEdit:
+      allOf:
+        - $ref: '#/components/schemas/GuideProfile'
+        - type: object
+          maxProperties: 11
+          required: [version]
+          properties:
+            phone: { $ref: '#/components/schemas/Phone' }
+            version: { $ref: '#/components/schemas/RecordVersion' }
+      example:
+        storeId: jinhua
+        number: JH-87
+        name: 沈欣
+        nickname: 欣欣
+        phone: '13900007716'
+        sex: 女
+        birthday: ''
+        level: 中级
+        role: 普通导购
+        introduction: 擅长通勤搭配
+        version: 1
+    GuideStatus:
+      type: object
+      additionalProperties: false
+      required: [version, active]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        active: { type: boolean }
+      example: { version: 2, active: false }
+    GuideCustomer:
+      type: object
+      additionalProperties: false
+      required: [customerId, name, selectedAt]
+      properties:
+        customerId: { type: string }
+        name: { type: string }
+        selectedAt: { type: string, format: date-time }
+    GuideSale:
+      type: object
+      additionalProperties: false
+      required: [number, createdAt, customer, status, paidAmount, commission]
+      properties:
+        number: { type: string }
+        createdAt: { type: string, format: date-time }
+        customer: { type: string }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        paidAmount: { type: number, minimum: 0, multipleOf: 0.01 }
+        commission: { type: number, minimum: 0, multipleOf: 0.01 }
+    Guide:
+      allOf:
+        - $ref: '#/components/schemas/GuideProfile'
+        - type: object
+          maxProperties: 20
+          required:
+            [
+              id,
+              version,
+              active,
+              storeName,
+              createdAt,
+              customers,
+              completedCount,
+              sales,
+              commission,
+              recentOrders,
+            ]
+          properties:
+            id: { type: string, minLength: 1 }
+            version: { $ref: '#/components/schemas/RecordVersion' }
+            active: { type: boolean }
+            storeName: { type: string }
+            createdAt: { type: string, format: date-time }
+            customers:
+              type: array
+              items: { $ref: '#/components/schemas/GuideCustomer' }
+            completedCount: { type: integer, minimum: 0 }
+            sales: { type: number, minimum: 0, multipleOf: 0.01 }
+            commission: { type: number, minimum: 0, multipleOf: 0.01 }
+            recentOrders:
+              type: array
+              maxItems: 3
+              items: { $ref: '#/components/schemas/GuideSale' }
     MallGuide:
       type: object
       additionalProperties: false
-      required: [id, name, storeId]
+      description: 仅返回顾客可见资料和本人在该店的选择状态
+      required:
+        [id, storeId, name, nickname, level, role, introduction, version, selected, hasPreference]
       properties:
-        id: { type: string }
-        name: { type: string }
-        storeId: { type: string }
+        id: { type: string, minLength: 1 }
+        storeId: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1, maxLength: 20 }
+        nickname: { type: string, maxLength: 20 }
+        level: { type: string, enum: [普通, 中级, 高级] }
+        role: { type: string, enum: [普通导购, 大堂经理] }
+        introduction: { type: string, maxLength: 120 }
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        hasPreference: { type: boolean, description: 在本店有过选定或解绑记录 }
+        selected: { type: boolean }
+        selectedAt: { type: string, format: date-time }
+      oneOf:
+        - properties:
+            selected: { type: boolean, enum: [true] }
+          required: [selectedAt]
+        - properties:
+            selected: { type: boolean, enum: [false] }
+          not: { required: [selectedAt] }
+    GuideSelection:
+      type: object
+      additionalProperties: false
+      required: [guideId, previousGuideId]
+      properties:
+        guideId: { type: string, maxLength: 80, description: 选定的导购标识，空字符串表示解绑 }
+        previousGuideId:
+          { type: string, maxLength: 80, description: 上次读取的本店已选导购标识，无绑定时传空字符串 }
+      example: { guideId: jinhua-2, previousGuideId: jinhua-1 }
+    DeliveryFields:
+      type: object
+      description: 省、市、区和详细地址合计最多 180 字符，省市同名时只计一次
+      required: [receiver, phone, province, city, district, detail, isDefault]
+      properties:
+        receiver: { type: string, minLength: 1, maxLength: 40, pattern: '\S' }
+        phone: { $ref: '#/components/schemas/Phone' }
+        province: { type: string, minLength: 1, maxLength: 30, pattern: '\S' }
+        city: { type: string, minLength: 1, maxLength: 30, pattern: '\S' }
+        district: { type: string, minLength: 1, maxLength: 30, pattern: '\S' }
+        detail: { type: string, minLength: 1, maxLength: 120, pattern: '\S' }
+        isDefault: { type: boolean }
+    DeliveryDraft:
+      allOf:
+        - $ref: '#/components/schemas/DeliveryFields'
+        - { type: object, maxProperties: 7 }
+      example:
+        receiver: 许宁
+        phone: '13900000001'
+        province: 浙江省
+        city: 金华市
+        district: 婺城区
+        detail: 示例路 12 号
+        isDefault: true
+    DeliveryUpdate:
+      allOf:
+        - $ref: '#/components/schemas/DeliveryFields'
+        - type: object
+          maxProperties: 8
+          required: [version]
+          properties:
+            version: { $ref: '#/components/schemas/RecordVersion' }
+      example:
+        receiver: 许宁
+        phone: '13900000001'
+        province: 浙江省
+        city: 金华市
+        district: 婺城区
+        detail: 示例路 12 号 2 栋
+        isDefault: true
+        version: 1
+    DeliveryDelete:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+      example: { version: 2 }
+    DeliveryAddress:
+      allOf:
+        - $ref: '#/components/schemas/DeliveryFields'
+        - type: object
+          maxProperties: 9
+          required: [id, version]
+          properties:
+            id: { type: string, minLength: 1 }
+            version: { $ref: '#/components/schemas/RecordVersion' }
+    DeliveryList:
+      type: array
+      maxItems: 10
+      items: { $ref: '#/components/schemas/DeliveryAddress' }
     MallSku:
       type: object
       additionalProperties: false
@@ -2322,7 +3297,7 @@ components:
             deliveryMethod: { type: string, enum: [pickup] }
       example: &regularCheckout
         requestId: mall-demo-0001
-        quoteKey: '["jinhua","jinhua-1","express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
+        quoteKey: '["jinhua","jinhua-1","jinhua-1",1,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
         storeId: jinhua
         guideId: jinhua-1
         deliveryMethod: express
@@ -2379,7 +3354,7 @@ components:
         freight: 0
         payable: 1299
         rewardPoints: 20
-        quoteKey: '["jinhua","jinhua-1","express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
+        quoteKey: '["jinhua","jinhua-1","jinhua-1",1,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
         items: &mallOrderItems
           - productId: SC-26103
             code: SC-26103
@@ -2469,6 +3444,8 @@ components:
             'product:write',
             'order:read',
             'order:write',
+            'member:read',
+            'guide:read',
             'order:price',
             'refund:read',
             'product:erp',
@@ -2476,6 +3453,10 @@ components:
             'movement:read',
             'movement:create',
             'movement:cancel',
+            'member:write',
+            'member:points',
+            'member:program',
+            'guide:write',
             'product:import',
             'product:recycle',
             'order:cancel',
@@ -2500,6 +3481,14 @@ components:
               - { key: orders, title: 全部订单, path: /orders }
               - { key: refunds, title: 退款审核, path: /refunds }
           - { key: coupons, title: 优惠券管理, icon: coupons, path: /coupons }
+          - key: membership
+            title: 会员管理
+            icon: members
+            children:
+              - { key: members, title: 全部会员, path: /members }
+              - { key: points, title: 积分管理, path: /points }
+              - { key: points-products, title: 积分商品, path: /points-products }
+          - { key: guides, title: 导购管理, icon: guides, path: /guides }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     BranchProfile:
       value: &branchProfile
@@ -2517,12 +3506,15 @@ components:
             'product:write',
             'order:read',
             'order:write',
+            'member:read',
+            'guide:read',
             'order:price',
             'refund:read',
             'movement:read',
             'movement:create',
             'movement:receive',
             'movement:cancel',
+            'guide:write',
             'coupon:redeem',
           ]
         menus:
@@ -2540,6 +3532,12 @@ components:
               - { key: orders, title: 本店订单, path: /orders }
               - { key: refunds, title: 本店售后, path: /refunds }
           - { key: coupons, title: 优惠券核销, icon: coupons, path: /coupons }
+          - key: membership
+            title: 会员管理
+            icon: members
+            children:
+              - { key: members, title: 本店会员, path: /members }
+          - { key: guides, title: 本店导购, icon: guides, path: /guides }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     AdminSession:
       value:
@@ -2855,8 +3853,27 @@ components:
         - { id: shanghai, name: 上海静安店, region: 上海 }
     MallGuides:
       value:
-        - { id: jinhua-1, name: 陈溪, storeId: jinhua }
-        - { id: jinhua-2, name: 方晴, storeId: jinhua }
+        - id: jinhua-1
+          name: 陈溪
+          storeId: jinhua
+          nickname: 溪溪
+          level: 高级
+          role: 大堂经理
+          introduction: 擅长羊毛大衣和通勤叠穿。
+          version: 1
+          hasPreference: true
+          selected: true
+          selectedAt: '2026-12-12T22:00:00Z'
+        - id: jinhua-2
+          name: 方晴
+          storeId: jinhua
+          nickname: 小晴
+          level: 中级
+          role: 普通导购
+          introduction: 为你挑选舒适的日常搭配。
+          version: 1
+          hasPreference: true
+          selected: false
     MallProduct:
       value: &mallProduct
         id: SC-26103
@@ -3252,7 +4269,7 @@ components:
           - { id: T-0002, unavailable: 此券仅限门店核销 }
         payable: 1249
         rewardPoints: 20
-        quoteKey: &couponKey '["jinhua","jinhua-1","express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]],["T-0001",5000]]'
+        quoteKey: &couponKey '["jinhua","jinhua-1","jinhua-1",1,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]],["T-0001",5000]]'
         items: *mallOrderItems
     CouponCheckout:
       value:
@@ -3294,3 +4311,370 @@ components:
         logistics: null
         rewardPoints: 20
         items: *mallOrderItems
+    MallGuidesChanged:
+      value:
+        - id: jinhua-1
+          name: 陈溪
+          storeId: jinhua
+          nickname: 溪溪
+          level: 高级
+          role: 大堂经理
+          introduction: 擅长羊毛大衣和通勤叠穿。
+          version: 1
+          hasPreference: true
+          selected: false
+        - id: jinhua-2
+          name: 方晴
+          storeId: jinhua
+          nickname: 小晴
+          level: 中级
+          role: 普通导购
+          introduction: 为你挑选舒适的日常搭配。
+          version: 1
+          hasPreference: true
+          selected: true
+          selectedAt: '2026-12-13T04:00:00Z'
+    SingleMember:
+      value: &memberExample
+        id: demo-customer
+        version: 1
+        name: 顾客小禾
+        nickname: 小禾
+        phone: '13800061001'
+        gender: 保密
+        birthday: ''
+        email: ''
+        address: ''
+        storeId: jinhua
+        storeName: 浙江金华店
+        cardNumber: SC20261001
+        manualLevel: null
+        level: 1
+        levelName: 初见
+        source: online
+        createdAt: '2026-06-01T00:00:00Z'
+        enabled: true
+        points: 300
+
+    Members:
+      value: [*memberExample]
+    BranchMembers:
+      value:
+        - id: demo-customer
+          name: 顾**
+          phone: '138****1001'
+          storeId: jinhua
+          storeName: 浙江金华店
+          cardNumber: '****1001'
+          level: 1
+          levelName: 初见
+          source: online
+          createdAt: '2026-06-01T00:00:00Z'
+          enabled: true
+          points: 300
+    Program:
+      value: &memberProgram
+        version: 1
+        cardName: 素川会员卡
+        theme: ink
+        benefits: 签收订单后可获得商品对应积分
+        tiers: &memberTiers
+          - { level: 1, name: 初见, minPoints: 0, benefit: 会员专享券 }
+          - { level: 2, name: 知己, minPoints: 500, benefit: 生日好礼 }
+          - { level: 3, name: 挚友, minPoints: 1500, benefit: 新品优先试穿 }
+    UpdatedProgram:
+      value:
+        version: 2
+        cardName: 素川会员卡
+        theme: ink
+        benefits: 签收订单后可获得商品对应积分
+        tiers: *memberTiers
+    MemberPoints:
+      value:
+        - {
+            id: P1001,
+            at: '2026-06-01T00:00:00Z',
+            type: opening,
+            delta: 300,
+            balance: 300,
+            reason: 期初积分,
+            operator: 系统,
+          }
+    MemberCenter:
+      value:
+        member: *memberExample
+        program: *memberProgram
+        entries: &mallPoints
+          - {
+              id: P1001,
+              at: '2026-06-01T00:00:00Z',
+              type: opening,
+              delta: 300,
+              balance: 300,
+              reason: 期初积分,
+            }
+        exchangeOffers: &offerList
+          - { storeId: jinhua, productId: SC-26103, points: 1000 }
+    UpdatedCenter:
+      value:
+        member:
+          id: demo-customer
+          version: 2
+          name: 许宁
+          nickname: 小禾
+          phone: '13900000001'
+          gender: 女
+          birthday: '1994-01-15'
+          email: ''
+          address: 浙江省金华市
+          storeId: jinhua
+          storeName: 浙江金华店
+          cardNumber: SC20261001
+          manualLevel: null
+          level: 1
+          levelName: 初见
+          source: online
+          createdAt: '2026-06-01T00:00:00Z'
+          enabled: true
+          points: 300
+        program: *memberProgram
+        entries: *mallPoints
+        exchangeOffers: *offerList
+    CreatedMember:
+      value:
+        id: M1512
+        version: 1
+        name: 陶宁
+        nickname: 小陶
+        phone: '13900005512'
+        gender: 保密
+        birthday: ''
+        email: ''
+        address: ''
+        storeId: jinhua
+        storeName: 浙江金华店
+        cardNumber: SC00001512
+        manualLevel: null
+        level: 1
+        levelName: 初见
+        source: offline
+        createdAt: '2026-12-13T04:00:00Z'
+        enabled: true
+        points: 0
+    UpdatedMember:
+      value:
+        id: M1512
+        version: 2
+        name: 陶宁
+        nickname: 阿宁
+        phone: '13900005512'
+        gender: 保密
+        birthday: ''
+        email: ''
+        address: ''
+        storeId: jinhua
+        storeName: 浙江金华店
+        cardNumber: SC00001512
+        manualLevel: 2
+        level: 2
+        levelName: 知己
+        source: offline
+        createdAt: '2026-12-13T04:00:00Z'
+        enabled: true
+        points: 0
+    DisabledMember:
+      value:
+        id: M1512
+        version: 3
+        name: 陶宁
+        nickname: 阿宁
+        phone: '13900005512'
+        gender: 保密
+        birthday: ''
+        email: ''
+        address: ''
+        storeId: jinhua
+        storeName: 浙江金华店
+        cardNumber: SC00001512
+        manualLevel: 2
+        level: 2
+        levelName: 知己
+        source: offline
+        createdAt: '2026-12-13T04:00:00Z'
+        enabled: false
+        points: 0
+    AdjustedMember:
+      value:
+        id: demo-customer
+        version: 2
+        name: 顾客小禾
+        nickname: 小禾
+        phone: '13800061001'
+        gender: 保密
+        birthday: ''
+        email: ''
+        address: ''
+        storeId: jinhua
+        storeName: 浙江金华店
+        cardNumber: SC20261001
+        manualLevel: null
+        level: 1
+        levelName: 初见
+        source: online
+        createdAt: '2026-06-01T00:00:00Z'
+        enabled: true
+        points: 330
+    Guides:
+      value:
+        - id: jinhua-1
+          version: 1
+          storeId: jinhua
+          storeName: 浙江金华店
+          name: 陈溪
+          nickname: 溪溪
+          number: DG001
+          phone: '13900001001'
+          active: true
+          sex: 未填写
+          birthday: ''
+          level: 高级
+          role: 大堂经理
+          introduction: 擅长羊毛大衣和通勤叠穿。
+          createdAt: '2026-04-17T04:00:00Z'
+          customers: [{ customerId: demo-customer, name: 顾客小禾, selectedAt: '2026-12-12T22:00:00Z' }]
+          completedCount: 1
+          sales: 1299
+          commission: 64.95
+          recentOrders:
+            [
+              {
+                number: SC202612120002,
+                createdAt: '2026-12-12T03:00:00Z',
+                customer: 许宁,
+                status: completed,
+                paidAmount: 1299,
+                commission: 64.95,
+              },
+            ]
+    BranchGuides:
+      value:
+        - id: jinhua-1
+          version: 1
+          storeId: jinhua
+          storeName: 浙江金华店
+          name: 陈溪
+          nickname: 溪溪
+          number: DG001
+          phone: '13900001001'
+          active: true
+          sex: 未填写
+          birthday: ''
+          level: 高级
+          role: 大堂经理
+          introduction: 擅长羊毛大衣和通勤叠穿。
+          createdAt: '2026-04-17T04:00:00Z'
+          customers: [{ customerId: demo-customer, name: 顾**, selectedAt: '2026-12-12T22:00:00Z' }]
+          completedCount: 1
+          sales: 1299
+          commission: 64.95
+          recentOrders:
+            [
+              {
+                number: SC202612120002,
+                createdAt: '2026-12-12T03:00:00Z',
+                customer: 许**,
+                status: completed,
+                paidAmount: 1299,
+                commission: 64.95,
+              },
+            ]
+    CreatedGuide:
+      value:
+        id: JH87
+        version: 1
+        storeId: jinhua
+        storeName: 浙江金华店
+        name: 沈欣
+        nickname: 欣欣
+        number: JH-87
+        phone: '13900007716'
+        active: true
+        sex: 女
+        birthday: ''
+        level: 普通
+        role: 普通导购
+        introduction: 擅长通勤搭配
+        createdAt: '2026-12-13T04:00:00Z'
+        customers: []
+        completedCount: 0
+        sales: 0
+        commission: 0
+        recentOrders: []
+    UpdatedGuide:
+      value:
+        id: JH87
+        version: 2
+        storeId: jinhua
+        storeName: 浙江金华店
+        name: 沈欣
+        nickname: 欣欣
+        number: JH-87
+        phone: '13900007716'
+        active: true
+        sex: 女
+        birthday: ''
+        level: 中级
+        role: 普通导购
+        introduction: 擅长通勤搭配
+        createdAt: '2026-12-13T04:00:00Z'
+        customers: []
+        completedCount: 0
+        sales: 0
+        commission: 0
+        recentOrders: []
+    DisabledGuide:
+      value:
+        id: JH87
+        version: 3
+        storeId: jinhua
+        storeName: 浙江金华店
+        name: 沈欣
+        nickname: 欣欣
+        number: JH-87
+        phone: '13900007716'
+        active: false
+        sex: 女
+        birthday: ''
+        level: 中级
+        role: 普通导购
+        introduction: 擅长通勤搭配
+        createdAt: '2026-12-13T04:00:00Z'
+        customers: []
+        completedCount: 0
+        sales: 0
+        commission: 0
+        recentOrders: []
+    Addresses:
+      value:
+        - id: A1001
+          version: 1
+          receiver: 许宁
+          phone: '13900000001'
+          province: 浙江省
+          city: 金华市
+          district: 婺城区
+          detail: 示例路 12 号
+          isDefault: true
+    UpdatedAddresses:
+      value:
+        - id: A1001
+          version: 2
+          receiver: 许宁
+          phone: '13900000001'
+          province: 浙江省
+          city: 金华市
+          district: 婺城区
+          detail: 示例路 12 号 2 栋
+          isDefault: true
+    EmptyAddresses:
+      value: []

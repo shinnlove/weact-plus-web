@@ -1,3 +1,4 @@
+import { syncOrderPoints } from './members'
 import type { Order, Profile, Refund, RefundReview } from '@weact/api'
 import type { Ledger } from './fixtures'
 import { fail, withinRefundWindow } from './inventory'
@@ -96,6 +97,7 @@ function settle(
   if (refund.previousStatus === 'completed' && order.rewardPoints)
     details.push('冲回 ' + order.rewardPoints + ' 积分')
   if (order.commission) details.push('取消预计提成 ¥' + order.commission.toFixed(2))
+  syncOrderPoints(db, order)
   return record(order, at, operator, details.join(' · '))
 }
 

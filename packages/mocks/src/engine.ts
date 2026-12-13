@@ -1,3 +1,16 @@
+import {
+  members,
+  member,
+  createMember,
+  updateMember,
+  setMemberStatus,
+  memberPoints,
+  adjustPoints,
+  memberProgram,
+  updateMemberProgram,
+} from './members'
+import { guides, createGuide, updateGuide, setGuideActive } from './guides'
+import { applyExchangeRules, checkProductExchange } from './productRules'
 import { visibleRefunds, reviewRefund } from './refunds'
 import { coupons, createCoupon, stopCoupon, couponRecords, checkCoupon, redeemCoupon } from './coupons'
 import { sharedLedger } from './ledger'
@@ -97,6 +110,59 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
       const actor = current('product:erp')
       return erpProducts(snapshot(), actor, storeId)
     },
+    async members() {
+      const actor = current('member:read')
+      return members(snapshot(), actor)
+    },
+    async member(id) {
+      const actor = current('member:read')
+      return member(snapshot(), actor, id)
+    },
+    async createMember(data) {
+      return change('member:write', (db, actor) => createMember(db, actor, data))
+    },
+    async updateMember(id, data) {
+      return change('member:write', (db, actor) => updateMember(db, actor, id, data))
+    },
+    async setMemberStatus(id, data) {
+      return change('member:write', (db, actor) => setMemberStatus(db, actor, id, data))
+    },
+    async memberPoints(id) {
+      const actor = current('member:points')
+      return memberPoints(snapshot(), actor, id)
+    },
+    async adjustPoints(id, data) {
+      return change('member:points', (db, actor) => adjustPoints(db, actor, id, data))
+    },
+    async memberProgram() {
+      const actor = current('member:read')
+      return memberProgram(snapshot(), actor)
+    },
+    async updateMemberProgram(data) {
+      return change('member:program', (db, actor) => updateMemberProgram(db, actor, data))
+    },
+    async setExchangeRules(id, data) {
+      return change('member:points', (db, actor) => {
+        if (scope !== 'admin' || !actor.permissions.includes('product:write'))
+          fail(403, '当前账号不能设置积分商品')
+        const product = lookup(db, id)
+        applyExchangeRules(product, data)
+        return presentProduct(product, actor)
+      })
+    },
+    async guides() {
+      const actor = current('guide:read')
+      return guides(snapshot(), actor)
+    },
+    async createGuide(data) {
+      return change('guide:write', (db, actor) => createGuide(db, actor, data))
+    },
+    async updateGuide(id, data) {
+      return change('guide:write', (db, actor) => updateGuide(db, actor, id, data))
+    },
+    async setGuideActive(id, data) {
+      return change('guide:write', (db, actor) => setGuideActive(db, actor, id, data))
+    },
     async refunds() {
       const actor = current('refund:read')
       return visibleRefunds(snapshot(), actor)
@@ -156,13 +222,16 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     async createProduct(data) {
       return change('product:write', (db, actor) => {
         if (scope !== 'admin') fail(403, '只有云总店可以新增商品')
+        checkProductExchange(data, actor.permissions.includes('member:points'))
         return presentProduct(saveProduct(db, data), actor)
       })
     },
     async updateProduct(id, data) {
       return change('product:write', (db, actor) => {
         if (scope !== 'admin') fail(403, '只有云总店可以编辑商品资料')
-        return presentProduct(saveProduct(db, data, lookup(db, id)), actor)
+        const product = lookup(db, id)
+        checkProductExchange(data, actor.permissions.includes('member:points'), product)
+        return presentProduct(saveProduct(db, data, product), actor)
       })
     },
     async setActive(id, active) {

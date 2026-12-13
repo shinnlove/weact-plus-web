@@ -1,3 +1,17 @@
+import type {
+  Member,
+  MemberDraft,
+  MemberUpdate,
+  MemberStatus,
+  MemberProgram,
+  BranchMember,
+  PointsAdjustment,
+  PointsEntry,
+} from './members'
+import type { Guide, GuideDraft, GuideEdit, GuideStatus } from './guides'
+export type * from './members'
+export type * from './guides'
+export type * from './addresses'
 import type { Order, OrderAction } from './orders'
 export type * from './orders'
 import type {
@@ -113,6 +127,12 @@ export const productCategories: ProductCategory[] = [
   },
 ]
 
+export interface ExchangeSettings {
+  exchangeEnabled: boolean
+  exchangeRules: ExchangeRule[]
+}
+export type ExchangeUpdate = ExchangeSettings & { previous: ExchangeSettings }
+
 type Attributes = Partial<Pick<ImportRow, 'sex' | 'material' | 'weight' | 'originalPrice' | 'unit'>> & {
   kind?: ProductKind
   categoryId?: string
@@ -149,6 +169,7 @@ export type ProductInput = Pick<
     skus: (Pick<Sku, 'color' | 'size' | 'stock' | 'barcode' | 'sortOrder'> & { id?: string })[]
     /** 仅列出本次明确删除的旧规格。缺少行不代表请求删除。 */
     removedSkuIds?: string[]
+    previousExchange?: ExchangeSettings
   }
 export type MoveInput = {
   productId: string
@@ -179,6 +200,20 @@ export interface MerchantApi {
   me(): Promise<Profile>
   logout(): Promise<void>
   dashboard(): Promise<Dashboard>
+  members(): Promise<(Member | BranchMember)[]>
+  member(id: string): Promise<Member>
+  createMember(data: MemberDraft): Promise<Member>
+  updateMember(id: string, data: MemberUpdate): Promise<Member>
+  setMemberStatus(id: string, data: MemberStatus): Promise<Member>
+  memberPoints(id: string): Promise<PointsEntry[]>
+  adjustPoints(id: string, data: PointsAdjustment): Promise<Member>
+  memberProgram(): Promise<MemberProgram>
+  updateMemberProgram(data: MemberProgram): Promise<MemberProgram>
+  setExchangeRules(id: string, data: ExchangeUpdate): Promise<Product>
+  guides(): Promise<Guide[]>
+  createGuide(data: GuideDraft): Promise<Guide>
+  updateGuide(id: string, data: GuideEdit): Promise<Guide>
+  setGuideActive(id: string, data: GuideStatus): Promise<Guide>
   refunds(): Promise<Order[]>
   reviewRefund(id: string, data: RefundReview): Promise<Order>
   coupons(): Promise<CouponCampaign[]>

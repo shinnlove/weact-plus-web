@@ -34,6 +34,8 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
   const post = async (path: string, data?: unknown) => (await http.post(path, data)).data
   const item = (id: string) => '/products/' + encodeURIComponent(id)
   const order = (id: string) => '/orders/' + encodeURIComponent(id)
+  const member = (id: string) => '/members/' + encodeURIComponent(id)
+  const guide = (id: string) => '/guides/' + encodeURIComponent(id)
   const move = (id: string) => '/movements/' + encodeURIComponent(id)
   return {
     login: (username, password) => post('/login', { username, password }),
@@ -46,6 +48,20 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     importProducts: (rows) => post('/products/import', { rows }),
     receiveStock: (id, data) => post(item(id) + '/receipts', data),
     erpProducts: (storeId) => get('/erp/' + encodeURIComponent(storeId) + '/products'),
+    members: () => get('/members'),
+    member: (id) => get(member(id)),
+    createMember: (data) => post('/members', data),
+    updateMember: async (id, data) => (await http.put(member(id), data)).data,
+    setMemberStatus: async (id, data) => (await http.patch(member(id) + '/status', data)).data,
+    memberPoints: (id) => get(member(id) + '/points'),
+    adjustPoints: (id, data) => post(member(id) + '/points', data),
+    memberProgram: () => get('/member-program'),
+    updateMemberProgram: async (data) => (await http.put('/member-program', data)).data,
+    setExchangeRules: async (id, data) => (await http.put(item(id) + '/exchange-rules', data)).data,
+    guides: () => get('/guides'),
+    createGuide: (data) => post('/guides', data),
+    updateGuide: async (id, data) => (await http.put(guide(id), data)).data,
+    setGuideActive: async (id, data) => (await http.patch(guide(id) + '/status', data)).data,
     refunds: () => get('/refunds'),
     reviewRefund: (id, data) => post('/refunds/' + encodeURIComponent(id) + '/review', data),
     coupons: () => get('/coupons'),

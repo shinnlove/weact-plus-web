@@ -24,6 +24,9 @@ const profile = computed(() => session.store.profile!)
 const menus = computed(() => session.store.menus)
 const admin = session.scope === 'admin'
 const allLinks = computed(() => links(menus.value))
+const menuRows = computed(
+  () => allLinks.value.length + menus.value.filter((m) => m.children?.length).length,
+)
 const active = computed(() => allLinks.value.find((m) => m.path === route.path))
 const group = computed(() =>
   menus.value.find((m) => m.children?.some((child) => child.path === route.path)),
@@ -53,7 +56,7 @@ async function command(action: string) {
   }
   try {
     await ElMessageBox.confirm(
-      '将重置云总店与各分店的商品、库存、调拨、订单、退款、券活动及领用记录。商城购物车和收藏仍保留。确定继续吗？',
+      '将重置云总店与各分店的商品、库存、调拨、订单、退款、优惠券、会员、积分、导购与收货地址。商城购物车和收藏仍保留。确定继续吗？',
       '重置演示数据',
       { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
     )
@@ -69,7 +72,12 @@ async function command(action: string) {
 <template>
   <div class="layout" :class="{ expanded: open }">
     <div v-if="open" class="mask" @click="open = false" />
-    <aside v-if="open" class="rail">
+    <aside
+      v-if="open"
+      class="rail"
+      :class="{ compact: menuRows > 14 }"
+      :style="{ '--menu-rows': menuRows }"
+    >
       <div class="brand">
         <Logo />微动 <span>{{ title }}</span>
       </div>

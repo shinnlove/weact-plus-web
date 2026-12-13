@@ -14,7 +14,12 @@ import ProductContent from './ProductContent.vue'
 import ProductSkus from './ProductSkus.vue'
 import ProductRules from './ProductRules.vue'
 
-const props = defineProps<{ api: MerchantApi; product?: Product; products: Product[] }>()
+const props = defineProps<{
+  api: MerchantApi
+  canExchange: boolean
+  product?: Product
+  products: Product[]
+}>()
 const emit = defineEmits<{ close: []; saved: [product: Product] }>()
 const original = props.product
 const kind = ref<ProductKind>(original?.kind ?? 'apparel')
@@ -84,6 +89,28 @@ function read(): ProductInput {
     const skuData = skus.value.read()
     section = 2
     const policies = rules.value.read(price)
+    // 仅在实际编辑换购门槛时提交，避免普通商品编辑覆盖另一窗口的积分商品设置。
+    const previousExchange = original
+      ? {
+          exchangeEnabled: !!original.exchangeEnabled,
+          exchangeRules: ([1, 2, 3] as const).map(
+            (level) =>
+              original.exchangeRules?.find((r) => r.level === level) ?? {
+                level,
+                enabled: false,
+                points: 0,
+              },
+          ),
+        }
+      : undefined
+    const changed =
+      props.canExchange &&
+      (!previousExchange ||
+        JSON.stringify(previousExchange.exchangeRules) !== JSON.stringify(policies.exchangeRules))
+    if (!changed) {
+      delete policies.exchangeEnabled
+      delete policies.exchangeRules
+    }
     section = 3
     const blocks = content.value.map((block, i) => {
       if (!block.value.trim()) throw new Error('请填写或删除图文详情的第 ' + (i + 1) + ' 段')
@@ -108,6 +135,7 @@ function read(): ProductInput {
       content: blocks,
       ...skuData,
       ...policies,
+      ...(changed && previousExchange ? { previousExchange } : {}),
     }
   } catch (e) {
     if (section === 0 && attrs.value) attrs.value.open = true
@@ -226,7 +254,12 @@ async function save() {
           </el-form-item>
         </section>
         <ProductSkus ref="skus" class="section" :kind="kind" :product="original" :unit="draft.unit" />
-        <ProductRules ref="rules" class="section" :product="original" />
+        <ProductRules
+          :can-exchange="props.canExchange"
+          ref="rules"
+          class="section"
+          :product="original"
+        />
         <div class="section">
           <el-form-item label="商品摘要">
             <el-input

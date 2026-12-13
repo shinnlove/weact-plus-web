@@ -97,6 +97,8 @@ test('用券后按实付审核，协商退款按实际金额冲减工作台，�
 test('升级第三版保留签收、历史订单、库存与幂等记录，后续旧页面写入不覆盖新版', async () => {
   const { storage, snapshot, send } = await session()
   const db = snapshot()
+  delete db.members
+  delete db.guides
   delete db.coupons
   for (const row of db.orders) {
     delete row.refund
@@ -108,7 +110,7 @@ test('升级第三版保留签收、历史订单、库存与幂等记录，后�
   db.catalog[0].byStore.jinhua[1].stock = 27
   const legacy = JSON.stringify(db)
   storage.setItem('weact:demo:stock:v3', legacy)
-  storage.removeItem('weact:demo:stock:v4')
+  storage.removeItem('weact:demo:stock:v5')
   const v4 = snapshot()
   assert.ok(v4.orders.find((o) => o.status === 'completed')?.signedAt)
   assert.equal(v4.orders.find((o) => o.status === 'refund_pending')?.refund?.status, 'pending')

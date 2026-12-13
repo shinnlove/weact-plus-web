@@ -5,7 +5,14 @@ import Ajv, { type SchemaObject, type ValidateFunction } from 'ajv'
 import formats from 'ajv-formats'
 import { parse } from 'yaml'
 import type { AxiosAdapter } from 'axios'
-import { createClient, createMallClient, type ProductInput, type Scope } from '@weact/api'
+import {
+  createClient,
+  createMallClient,
+  type ProductInput,
+  type Scope,
+  type MerchantApi,
+  type MallApi,
+} from '@weact/api'
 import { dispatch, type MockScope } from '../packages/mocks/src'
 import { MemoryStorage } from './memory'
 
@@ -203,6 +210,7 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     deliveryMethod: 'express' as const,
     items: [{ productId: coat.id, skuId: medium.id, quantity: 1 }],
   }
+  const initialBalance = (await mall.memberCenter()).member.points
   const quote = await mall.quote(selection)
   const order = await mall.submit({
     ...selection,
@@ -230,6 +238,9 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   assert.equal(completed.status, 'completed')
   assert.equal(completed.rewardPoints, 20)
   assert.ok(completed.signedAt)
+  const credited = await mall.memberCenter()
+  assert.equal(credited.member.points, initialBalance + 20)
+  assert.equal(credited.entries.find((e) => e.orderNumber === completed.number)?.type, 'earn')
 
   // 收货后申请退款，分店可查询，总店验收后审核。
   const pending = await mall.applyRefund(order.id, { version: completed.version, reason: '尺码偏小' })
@@ -245,6 +256,9 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     received: true,
   })
   assert.equal(reviewed.refund?.restocked, true)
+  const reversed = await mall.memberCenter()
+  assert.equal(reversed.member.points, initialBalance)
+  assert.equal(reversed.entries.find((e) => e.orderNumber === completed.number)?.type, 'refund')
   assert.deepEqual((await mall.order(order.id)).refund, reviewed.refund)
 
   // 同一笔报价先锁券后关闭，释放的券再下单、支付、申请退款。
@@ -306,6 +320,9 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   assert.equal(claimed.refund?.amount, discount.payable)
   assert.equal(claimed.refund?.resolution, 'timeout')
   assert.equal(await ticketStatus(), 'used')
+  await verifyMembership(admin, branch, mall)
+  await verifyGuides(admin, branch, mall)
+  await verifyAddresses(mall)
   await branch.logout()
   await admin.reset()
   await admin.logout()
@@ -549,5 +566,303 @@ test('顾客领券、可领列表及已领券均拒绝品牌发券和核销统�
       checkBody(wallet, { campaigns: [campaign], tickets: [] }, '可领列表返回 ' + field),
     )
     assert.throws(() => checkBody(wallet, { campaigns: [], tickets: [leaked] }, '我的券返回 ' + field))
+  }
+})
+
+async function verifyMembership(admin: MerchantApi, branch: MerchantApi, mall: MallApi) {
+  const { schemas } = spec.components
+  const newMember = await admin.createMember(schemas.MemberDraft.example)
+  const edited = await admin.updateMember(newMember.id, {
+    ...schemas.MemberUpdate.example,
+    version: newMember.version,
+    cardNumber: newMember.cardNumber,
+  })
+  assert.equal(edited.level, 2)
+  const disabled = await admin.setMemberStatus(edited.id, { version: edited.version, enabled: false })
+  assert.equal(disabled.enabled, false)
+  const all = await admin.members()
+  const local = await branch.members()
+  assert.ok(all.some((row) => row.storeId !== 'jinhua'))
+  assert.ok(local.some((row) => row.id === newMember.id))
+  for (const row of local) {
+    assert.equal(row.storeId, 'jinhua')
+    assert.match(row.phone, /^1[3-9][0-9]\*{4}[0-9]{4}$/)
+    assert.ok(!('email' in row) && !('address' in row))
+  }
+  const program = await admin.memberProgram()
+  const revised = await admin.updateMemberProgram({ ...program, theme: 'gold' })
+  const { member, program: current } = await mall.memberCenter()
+  assert.deepEqual(current, revised)
+  const updated = await mall.updateProfile({ ...schemas.ProfileUpdate.example, version: member.version })
+  assert.deepEqual(await admin.member(member.id), updated.member)
+  const adjusted = await admin.adjustPoints(member.id, {
+    version: updated.member.version,
+    delta: 200,
+    reason: '内部补登记录',
+  })
+  assert.equal((await admin.memberPoints(member.id))[0].reason, '内部补登记录')
+  assert.equal(adjusted.level, 2)
+  const product = (await admin.products()).find((row) => row.id === 'SC-26103')
+  assert.ok(product)
+  const exchange = schemas.ExchangeUpdate.example
+  const rules = await admin.setExchangeRules(product.id, {
+    ...exchange,
+    previous: {
+      exchangeEnabled: product.exchangeEnabled ?? false,
+      exchangeRules: product.exchangeRules ?? exchange.previous.exchangeRules,
+    },
+  })
+  assert.deepEqual(rules.exchangeRules, exchange.exchangeRules)
+  const center = await mall.memberCenter()
+  assert.equal(center.member.points, member.points + 200)
+  assert.equal(center.entries[0].reason, '品牌调整')
+  assert.ok(!('operator' in center.entries[0]))
+  const offer = center.exchangeOffers.find((o) => o.storeId === 'jinhua' && o.productId === product.id)
+  assert.equal(offer?.points, 800)
+}
+
+async function verifyGuides(admin: MerchantApi, branch: MerchantApi, mall: MallApi) {
+  const { schemas } = spec.components
+  const list = await branch.guides()
+  assert.ok(list.length && list.every((g) => g.storeId === 'jinhua'))
+  for (const g of list) {
+    for (const row of g.customers) assert.match(row.name, /^.\*{2}$/u)
+    for (const row of g.recentOrders) assert.match(row.customer, /^.\*{2}$/u)
+  }
+  const created = await branch.createGuide(schemas.GuideDraft.example)
+  assert.ok((await admin.guides()).some((g) => g.id === created.id))
+  const guide = await admin.updateGuide(created.id, {
+    ...schemas.GuideEdit.example,
+    version: created.version,
+  })
+  const selected = (await mall.guides('jinhua')).find((g) => g.selected)
+  const choices = await mall.selectGuide('jinhua', {
+    guideId: guide.id,
+    previousGuideId: selected?.id ?? '',
+  })
+  assert.equal(choices.find((g) => g.selected)?.id, guide.id)
+  const disabled = await branch.setGuideActive(guide.id, { version: guide.version, active: false })
+  assert.equal(disabled.active, false)
+  const visible = await mall.guides('jinhua')
+  assert.ok(visible.length && visible.every((g) => g.id !== guide.id && !g.selected && g.hasPreference))
+}
+
+async function verifyAddresses(mall: MallApi) {
+  const { schemas } = spec.components
+  const initial = await mall.addresses()
+  const list = await mall.createAddress(schemas.DeliveryDraft.example)
+  const added = list.find((row) => !initial.some((item) => item.id === row.id))
+  assert.ok(added?.isDefault)
+  const updated = await mall.updateAddress(added.id, {
+    ...schemas.DeliveryUpdate.example,
+    version: added.version,
+  })
+  const saved = updated.find((row) => row.id === added.id)
+  assert.ok(saved && saved.version > added.version)
+  assert.ok((await mall.deleteAddress(saved.id, saved.version)).every((row) => row.id !== saved.id))
+}
+
+test('会员与导购接口限制分店范围，旧版本不得覆盖新记录', async () => {
+  const storage = new MemoryStorage()
+  const { schemas } = spec.components
+  async function login(scope: Scope, username: string) {
+    const result = await dispatch(
+      scope,
+      {
+        method: 'POST',
+        path: '/login',
+        body: JSON.stringify({ username, password: 'weact123' }),
+      },
+      storage,
+    )
+    assert.ok(result.data && 'token' in result.data)
+    return 'Bearer ' + result.data.token
+  }
+  const admin = await login('admin', 'suchuan.ops')
+  const branch = await login('subbranch', 'jinhua.chen')
+  const reader = await login('subbranch', 'jinhua.pro200')
+  const customer = 'Bearer wemall-demo'
+  async function request(
+    scope: MockScope,
+    auth: string,
+    method: string,
+    template: string,
+    status: number,
+    body?: unknown,
+    id = 'demo-customer',
+  ) {
+    const prefix = scope === 'wemall' ? '/api/wemall' : '/api/{scope}'
+    const op = paths[prefix + template][method]
+    checkBody(op.requestBody, body, op.operationId + ' 请求')
+    const packet = await dispatch(
+      scope,
+      {
+        method,
+        path: template.replace('{storeId}', 'jinhua').replace('{id}', id),
+        authorization: auth,
+        body: JSON.stringify(body),
+      },
+      storage,
+    )
+    assert.equal(packet.status, status, op.operationId)
+    assert.ok(op.responses[status])
+    checkBody(op.responses[status], packet.data, op.operationId + ' ' + status)
+    return packet.data
+  }
+  await request('wemall', admin, 'get', '/member-center', 401)
+  await request('subbranch', branch, 'get', '/members/{id}', 403)
+  await request(
+    'subbranch',
+    branch,
+    'post',
+    '/members/{id}/points',
+    403,
+    schemas.PointsAdjustment.example,
+  )
+  await request('subbranch', reader, 'post', '/guides', 403, schemas.GuideDraft.example)
+  const guides = await request('subbranch', reader, 'get', '/guides', 200)
+  assert.ok(Array.isArray(guides) && guides.length)
+  for (const guide of guides) {
+    assert.ok('phone' in guide && 'birthday' in guide)
+    assert.match(guide.phone, /\*{4}/)
+    assert.equal(guide.birthday, '')
+  }
+  await request('subbranch', branch, 'post', '/guides', 403, {
+    ...schemas.GuideDraft.example,
+    storeId: 'hangzhou',
+  })
+  await request(
+    'subbranch',
+    branch,
+    'patch',
+    '/guides/{id}/status',
+    404,
+    { active: false, version: 1 },
+    'hangzhou-1',
+  )
+  await request(
+    'subbranch',
+    branch,
+    'patch',
+    '/guides/{id}/status',
+    409,
+    { active: false, version: 2 },
+    'jinhua-1',
+  )
+  const adjustment = schemas.PointsAdjustment.example
+  await request('admin', admin, 'post', '/members/{id}/points', 200, adjustment)
+  await request('admin', admin, 'post', '/members/{id}/points', 409, adjustment)
+  await request('wemall', customer, 'put', '/profile', 409, schemas.ProfileUpdate.example)
+  await request('wemall', customer, 'post', '/stores/{storeId}/guides/select', 409, {
+    guideId: 'jinhua-2',
+    previousGuideId: 'unknown',
+  })
+  await request('wemall', customer, 'post', '/addresses/{id}/delete', 404, { version: 1 }, 'unknown')
+  const addresses = await request(
+    'wemall',
+    customer,
+    'post',
+    '/addresses',
+    200,
+    schemas.DeliveryDraft.example,
+  )
+  assert.ok(Array.isArray(addresses) && addresses.length && 'isDefault' in addresses[0])
+  const { id, version } = addresses[0]
+  await request(
+    'wemall',
+    customer,
+    'put',
+    '/addresses/{id}',
+    200,
+    { ...schemas.DeliveryUpdate.example, version },
+    id,
+  )
+  await request('wemall', customer, 'post', '/addresses/{id}/delete', 409, { version }, id)
+})
+
+test('会员资料、积分、换购与地址簿均拒绝额外字段和非法参数', () => {
+  const { schemas, examples } = spec.components
+  function invalid(path: string, method: string, original: object, patches: object[]) {
+    const op = paths['/api/' + path][method]
+    for (const patch of patches) {
+      assert.throws(() => checkBody(op.requestBody, { ...original, ...patch }, op.operationId))
+    }
+  }
+  invalid('{scope}/members', 'post', schemas.MemberDraft.example, [
+    { phone: '138****1001' },
+    { birthday: '2026-02-30' },
+    { email: 'x@@example.org' },
+    { manualLevel: 4 },
+    { points: 30 },
+    { enabled: false },
+  ])
+  invalid('{scope}/members/{id}/points', 'post', schemas.PointsAdjustment.example, [
+    { version: 0 },
+    { delta: 0 },
+    { delta: 1.5 },
+    { delta: -1000000 },
+    { reason: ' ' },
+    { operator: '伪造' },
+  ])
+  const program = examples.Program.value
+  invalid('{scope}/member-program', 'put', program, [
+    { version: 0 },
+    { tiers: program.tiers.slice(1) },
+    { tiers: [{ ...program.tiers[0], minPoints: 1 }, ...program.tiers.slice(1)] },
+  ])
+  const exchange = schemas.ExchangeUpdate.example
+  invalid('{scope}/products/{id}/exchange-rules', 'put', exchange, [
+    { previous: undefined },
+    { price: 1 },
+    { exchangeEnabled: false },
+    { exchangeRules: exchange.previous.exchangeRules },
+  ])
+  invalid('{scope}/guides', 'post', schemas.GuideDraft.example, [
+    { phone: '139****7716' },
+    { number: 'a b' },
+    { commission: 1 },
+    { active: true },
+  ])
+  invalid('wemall/profile', 'put', schemas.ProfileUpdate.example, [
+    { storeId: 'hangzhou' },
+    { enabled: true },
+    { manualLevel: 3 },
+    { version: 0 },
+  ])
+  invalid('wemall/stores/{storeId}/guides/select', 'post', schemas.GuideSelection.example, [
+    { customerId: 'M1002' },
+    { guideId: 'A'.repeat(81) },
+  ])
+  invalid('wemall/addresses', 'post', schemas.DeliveryDraft.example, [
+    { customerId: 'M1002' },
+    { phone: '123' },
+    { district: '' },
+    { detail: 'x'.repeat(121) },
+    { isDefault: 1 },
+  ])
+})
+
+test('商城导购资料和积分流水通过响应契约隔离内部信息', () => {
+  const { examples } = spec.components
+  const guides = paths['/api/wemall/stores/{storeId}/guides'].get.responses[200]
+  const guide = examples.MallGuides.value[0]
+  for (const key of [
+    'number',
+    'phone',
+    'birthday',
+    'sex',
+    'customers',
+    'commission',
+    'sales',
+    'recentOrders',
+  ]) {
+    assert.throws(() => checkBody(guides, [{ ...guide, [key]: examples.Guides.value[0][key] }], key))
+  }
+  const center = examples.MemberCenter.value
+  for (const changed of [{ operator: '系统' }, { reason: '内部记录' }, { memberId: 'M1002' }]) {
+    const payload = { ...center, entries: [{ ...center.entries[0], ...changed }] }
+    for (const op of [paths['/api/wemall/member-center'].get, paths['/api/wemall/profile'].put]) {
+      assert.throws(() => checkBody(op.responses[200], payload, op.operationId))
+    }
   }
 })

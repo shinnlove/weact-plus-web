@@ -37,6 +37,18 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
       return api.importProducts(data.rows)
     case 'POST /orders/accept':
       return api.acceptOrders(data.items)
+    case 'GET /members':
+      return api.members()
+    case 'POST /members':
+      return api.createMember(data)
+    case 'GET /member-program':
+      return api.memberProgram()
+    case 'PUT /member-program':
+      return api.updateMemberProgram(data)
+    case 'GET /guides':
+      return api.guides()
+    case 'POST /guides':
+      return api.createGuide(data)
     case 'GET /refunds':
       return api.refunds()
     case 'GET /coupons':
@@ -62,11 +74,29 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
   }
   const erp = path.match(/^\/erp\/([^/]+)\/products$/)
   if (method.toUpperCase() === 'GET' && erp) return api.erpProducts(decodeURIComponent(erp[1]))
-  const match = path.match(/^\/(products|movements|orders|coupons|refunds)\/([^/]+)(?:\/(\w+))?$/)
+  const match = path.match(
+    /^\/(products|movements|orders|coupons|refunds|members|guides)\/([^/]+)(?:\/([\w-]+))?$/,
+  )
   if (match) {
     const [, resource, rawId, op] = match
     const id = decodeURIComponent(rawId)
     switch ([method.toUpperCase(), resource, op].join('/')) {
+      case 'GET/members/':
+        return api.member(id)
+      case 'PUT/members/':
+        return api.updateMember(id, data)
+      case 'PATCH/members/status':
+        return api.setMemberStatus(id, data)
+      case 'GET/members/points':
+        return api.memberPoints(id)
+      case 'POST/members/points':
+        return api.adjustPoints(id, data)
+      case 'PUT/guides/':
+        return api.updateGuide(id, data)
+      case 'PATCH/guides/status':
+        return api.setGuideActive(id, data)
+      case 'PUT/products/exchange-rules':
+        return api.setExchangeRules(id, data)
       case 'POST/refunds/review':
         return api.reviewRefund(id, data)
       case 'POST/coupons/stop':

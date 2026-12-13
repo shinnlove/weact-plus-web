@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { MapPin, ChevronRight, Truck, Store, TicketPercent, UserRoundCheck } from '@lucide/vue'
 import { Loading as VanLoading, Popup as VanPopup } from 'vant'
-import type { MallQuote, MallSelection } from '@weact/api'
+import type { DeliveryAddress, MallQuote, MallSelection } from '@weact/api'
 import { api, demo, productPath, orderPath, useShop } from './shop'
-import { money, errorText } from './format'
+import { money, errorText, addressLine } from './format'
 import PageHeader from './PageHeader.vue'
 import OrderLines from './OrderLines.vue'
 import Notice from './Notice.vue'
 import CouponPicker from './CouponPicker.vue'
+import Addresses from './Addresses.vue'
 
 const shop = useShop()
 const router = useRouter()
@@ -38,6 +39,35 @@ const selection = computed<MallSelection>(() => ({
   ...(couponId.value ? { couponId: couponId.value } : {}),
   items: draft?.items.map(({ productId, skuId, quantity }) => ({ productId, skuId, quantity })) || [],
 }))
+const picking = ref(false)
+const addressHint = ref('')
+function useAddress(row: DeliveryAddress) {
+  receiver.value = row.receiver
+  phone.value = row.phone
+  address.value = addressLine(row)
+  picking.value = false
+  addressHint.value = ''
+  formError.value = ''
+}
+onMounted(async () => {
+  if (!valid || pickupOnly) return
+  try {
+    const row = (await api.addresses()).find((item) => item.isDefault)
+    // 默认地址返回较晚时，保留顾客已输入或明确选择的收件信息。
+    if (
+      row &&
+      !saving.value &&
+      !picking.value &&
+      !receiver.value &&
+      !phone.value &&
+      !address.value &&
+      delivery.value === 'express'
+    )
+      useAddress(row)
+  } catch {
+    addressHint.value = '默认地址加载失败，可手填或打开地址簿重试。'
+  }
+})
 function fillExample() {
   if (!demo) return
   receiver.value = '示例顾客'
@@ -54,8 +84,12 @@ async function price() {
   failure.value = ''
   formError.value = ''
   try {
-    const result = await api.quote(selection.value)
+    const [result, staff] = await Promise.all([api.quote(selection.value), api.guides(shop.storeId)])
     if (current !== revision) return
+    // 另一端改绑或停用后必须由顾客确认最新选择，不能把当前订单悄悄计给其他导购。
+    const active = staff.find((g) => g.storeId === shop.storeId && g.selected)
+    if (active?.id !== shop.guide?.id || active?.name !== shop.guide?.name)
+      throw new Error('本店导购已变动，请点击导购重新确认')
     if ((result.coupon?.id || '') !== couponId.value)
       throw new Error('优惠券信息已变化，请重新选券或取消用券')
     quote.value = result
@@ -65,7 +99,7 @@ async function price() {
     if (current === revision) pending.value = false
   }
 }
-watch(selection, price, { immediate: true, flush: 'sync' })
+watch([selection, () => shop.guides], price, { immediate: true })
 function choose(id = couponId.value) {
   choosing.value = false
   // 领券、跨端核销或有效期变化后，即使保留原券也重新取得报价。
@@ -79,6 +113,8 @@ async function submit() {
     saving.value ||
     pending.value ||
     choosing.value ||
+    picking.value ||
+    !!shop.sheet ||
     shop.draft?.requestId !== draft.requestId
   )
     return
@@ -157,6 +193,12 @@ async function submit() {
             @click="fillExample"
           >
             填入演示地址
+          </button>
+        </div>
+        <div v-if="delivery === 'express'" class="split">
+          <span class="muted">{{ addressHint || '可手填或选择已保存的地址' }}</span>
+          <button class="link" type="button" :disabled="saving" @click="picking = true">
+            <MapPin :size="15" />地址簿<ChevronRight :size="14" />
           </button>
         </div>
         <p v-if="pickupOnly" class="muted">该商品仅支持到店自提</p>
@@ -266,6 +308,9 @@ async function submit() {
         </div>
       </footer>
     </form>
+    <VanPopup v-model:show="picking" :close-on-click-overlay="false" class="sheet" position="bottom">
+      <Addresses v-if="picking" picker @close="picking = false" @choose="useAddress" />
+    </VanPopup>
     <VanPopup :show="choosing" class="sheet" position="bottom" @update:show="choose()">
       <CouponPicker v-if="choosing" :selection="selection" @close="choose()" @choose="choose" />
     </VanPopup>
