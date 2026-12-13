@@ -6,6 +6,7 @@ const pro100 = [...plus, 'order:read', 'order:write'] as const
 const pro200 = [
   ...pro100,
   'redemption:read',
+  'support:read',
   'review:read',
   'member:read',
   'guide:read',
@@ -21,6 +22,8 @@ const pro200 = [
 const ultra = [
   ...pro200,
   'redemption:write',
+  'support:reply',
+  'support:templates',
   'review:reply',
   'member:write',
   'member:points',
@@ -46,6 +49,9 @@ export type Subscription = {
 }
 
 const adminOnly = new Set<Permission>([
+  'support:read',
+  'support:reply',
+  'support:templates',
   'member:write',
   'member:points',
   'member:program',
@@ -61,6 +67,7 @@ const adminOnly = new Set<Permission>([
 ])
 const readOnly = new Set<Permission>([
   'redemption:read',
+  'support:read',
   'review:read',
   'guide:read',
   'member:read',
@@ -131,6 +138,10 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('member:points')
   }
   if (!permissions.has('guide:read')) permissions.delete('guide:write')
+  if (!permissions.has('support:read')) {
+    permissions.delete('support:reply')
+    permissions.delete('support:templates')
+  }
   if (!permissions.has('review:read')) permissions.delete('review:reply')
   if (!permissions.has('redemption:read')) permissions.delete('redemption:write')
   return permissions
@@ -212,6 +223,8 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
       icon: 'redemptions',
       path: '/redemptions',
     })
+  if (access.has('support:read'))
+    menus.push({ key: 'support', title: '在线客服', icon: 'support', path: '/support' })
   if (access.has('review:read'))
     menus.push({
       key: 'reviews',

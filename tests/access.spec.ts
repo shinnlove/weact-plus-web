@@ -61,6 +61,7 @@ test('Pro100 不可直达 ERP，Pro200 可查看 ERP，导入与回收站仍受�
   await blocked(page, 'members')
   await blocked(page, 'guides')
   await blocked(page, 'redemptions')
+  await blocked(page, 'support')
   await blocked(page, 'reviews')
   await logout(page)
   await enter(page, 'suchuan.pro200', 'Pro200')

@@ -33,6 +33,12 @@ pnpm preview
 
 不启动服务器也可以体验。执行 `pnpm build:demo`，用 Chrome 打开 `dist-demo/WeAct.html`，在顶部切换三个独立应用。切换时页面保持原状，刷新可读取其他角色的最新操作。刷新会放弃当前页面未保存的输入。请使用演示收件地址，勿输入真实个人信息。
 
+### v09 在线客服与快捷回复
+
+在商城「我的 → 在线客服」提交咨询，在总店「在线客服」打开对应会话，配置快捷回复并发送。回到顾客端查看答复，再次追问。
+
+[操作与迁移依据](docs/support.md)
+
 ### v08 常用快递公司
 
 在总店「订单管理 → 常用快递公司」调整承运商顺序。切到分店为已接单商品发货，核对常用选项和手工录入。修改公司名后历史运单保留原名称。
@@ -121,7 +127,7 @@ pnpm preview
 
 ### 接口边界
 
-- [OpenAPI 契约](contracts/openapi.yaml) 定义 56 个商户操作及 29 个顾客操作。两个后台使用 `/api/admin` 和 `/api/subbranch`，顾客使用 `/api/wemall`。正式模式由外部认证流程写入 `sessionStorage` 的 `weact:wemall:token` 后重新加载。购物车和收藏按登录会话与门店隔离，模拟支付仅在 Mock 模式启用。
+- [OpenAPI 契约](contracts/openapi.yaml) 定义 62 个商户操作及 32 个顾客操作。两个后台使用 `/api/admin` 和 `/api/subbranch`，顾客使用 `/api/wemall`。正式模式由外部认证流程写入 `sessionStorage` 的 `weact:wemall:token` 后重新加载。购物车和收藏按登录会话与门店隔离，模拟支付仅在 Mock 模式启用。
 - `packages/api` 提供 Axios 客户端与 TypeScript 类型。菜单树来自登录和 `/me` 的响应，前端仅启用本应用已注册且获准的路由。
 - `packages/mocks` 用 MSW 拦截同源 HTTP 请求，离线文件改用 Axios 适配器，两者走同一套业务校验。Prism 用于查看静态响应，可发送 `Prefer: example=subbranch` 选择支持分店示例的接口。商城报价和下单可用 `Prefer: example=coupon` 查看用券示例。
 - `apps/admin` 与 `apps/subbranch` 分别构建自己的商品、单据及订单页面。两端各自创建 Pinia 和 Vue Router，复用 `packages/ui` 的登录控件、布局、图表、样式变量和通用导航。Element Plus 按需加载。独立的 `apps/wemall` 使用 Vant、Pinia 和 Vue Router。海报和 18 款示例商品图为生成素材。

@@ -43,6 +43,12 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
       return api.acceptOrders(data.items)
     case 'GET /redemptions':
       return api.redemptions()
+    case 'GET /support':
+      return api.support()
+    case 'GET /support-replies':
+      return api.savedReplies()
+    case 'POST /support-replies':
+      return api.createReply(data)
     case 'GET /reviews':
       return api.reviews()
     case 'GET /members':
@@ -93,7 +99,7 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
   const erp = path.match(/^\/erp\/([^/]+)\/products$/)
   if (method.toUpperCase() === 'GET' && erp) return api.erpProducts(decodeURIComponent(erp[1]))
   const match = path.match(
-    /^\/(products|movements|orders|coupons|refunds|members|guides|redemptions|reviews)\/([^/]+)(?:\/([\w-]+))?$/,
+    /^\/(products|movements|orders|coupons|refunds|members|guides|redemptions|support|support-replies|reviews)\/([^/]+)(?:\/([\w-]+))?$/,
   )
   if (match) {
     const [, resource, rawId, op] = match
@@ -101,6 +107,14 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
     switch ([method.toUpperCase(), resource, op].join('/')) {
       case 'POST/redemptions/actions':
         return api.actOnRedemption(id, data)
+      case 'POST/support/actions':
+        return api.actOnSupport(id, data)
+      case 'PUT/support-replies/':
+        return api.updateReply(id, data)
+      case 'POST/support-replies/remove':
+        if (!data || Object.keys(data).length !== 1 || !Object.hasOwn(data, 'version'))
+          throw new Error('请确认快捷回复版本')
+        return api.removeReply(id, data.version)
       case 'POST/reviews/reply':
         return api.replyReview(id, data)
       case 'GET/members/':

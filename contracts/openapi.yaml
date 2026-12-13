@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.7.0
+  version: 1.8.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
@@ -679,6 +679,58 @@ paths:
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/support:
+    get:
+      operationId: mallSupport
+      summary: 我的咨询
+      description: 仅当前顾客在本品牌各门店发起的完整会话，消息按发送顺序返回。
+      responses:
+        '200':
+          description: 我的咨询
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportThreads' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: mallAskSupport
+      summary: 新建咨询
+      description: 由登录身份确定顾客，按选定的门店记录来源，统一由云总店客服处理。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportDraft' }
+      responses:
+        '200':
+          description: 新建咨询
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportThread' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /api/wemall/support/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/SupportId'
+    post:
+      operationId: mallFollowSupport
+      summary: 顾客追问
+      description: 仅本人可追问，已解决的会话可重新打开。旧版本返回 409，其他顾客的咨询返回 404。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportFollowup' }
+      responses:
+        '200':
+          description: 顾客追问
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportThread' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/wemall/orders/{id}/reviews:
@@ -1948,6 +2000,123 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/support:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: support
+      summary: 品牌咨询会话
+      description: 仅云总店 support:read，返回本品牌全部门店会话，顾客姓名脱敏。
+      responses:
+        '200':
+          description: 品牌咨询会话
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportThreads' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/support/{id}/actions:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/SupportId'
+    post:
+      operationId: actOnSupport
+      summary: 回复或标记解决
+      description: 仅云总店 support:reply。须先回复再标记解决，解决后等待顾客再次提问。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportAction' }
+      responses:
+        '200':
+          description: 回复或标记解决
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportThread' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/support-replies:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: savedReplies
+      summary: 快捷回复列表
+      description: 仅云总店 support:read。关键词供客服检索，不自动发送。
+      responses:
+        '200':
+          description: 快捷回复列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedReplies' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createReply
+      summary: 添加快捷回复
+      description: 仅云总店 support:templates。关键词不区分大小写，同品牌内唯一。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplyDraft' }
+      responses:
+        '200':
+          description: 添加快捷回复
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedReply' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/support-replies/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/SavedReplyId'
+    put:
+      operationId: updateReply
+      summary: 编辑快捷回复
+      description: 仅云总店 support:templates。更新不影响已发送的消息。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplyEdit' }
+      responses:
+        '200':
+          description: 编辑快捷回复
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedReply' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/support-replies/{id}/remove:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/SavedReplyId'
+    post:
+      operationId: removeReply
+      summary: 删除快捷回复
+      description: 仅云总店 support:templates。须提交当前版本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplyRemove' }
+      responses:
+        '204': { description: 已删除，历史消息不变 }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/reviews:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -2063,6 +2232,18 @@ components:
       required: true
       description: 兑换单号，与普通订单号独立
       schema: { type: string, pattern: '^RD[A-F0-9]{16}$', example: RD0123456789ABCDEF }
+    SupportId:
+      name: id
+      in: path
+      required: true
+      description: 咨询编号
+      schema: { type: string, minLength: 1, example: CS1001 }
+    SavedReplyId:
+      name: id
+      in: path
+      required: true
+      description: 快捷回复编号
+      schema: { type: string, minLength: 1, example: QR1001 }
     ReviewId:
       name: id
       in: path
@@ -3397,6 +3578,175 @@ components:
             - properties: { status: { enum: [pending, cancelled] } }
           not:
             anyOf: [{ required: [carrier] }, { required: [trackingNo] }]
+    SupportContent:
+      type: string
+      minLength: 1
+      maxLength: 500
+      pattern: '\S'
+    SupportTitle:
+      type: string
+      minLength: 1
+      maxLength: 50
+      pattern: '\S'
+    SupportCategory:
+      type: string
+      enum: [商品咨询, 订单物流, 售后服务, 会员权益, 其他]
+    SupportVersion:
+      type: integer
+      minimum: 1
+    SupportDraft:
+      type: object
+      additionalProperties: false
+      required: [storeId, category, urgent, title, content]
+      properties:
+        storeId: { type: string, minLength: 1 }
+        category: { $ref: '#/components/schemas/SupportCategory' }
+        urgent: { type: boolean }
+        title: { $ref: '#/components/schemas/SupportTitle' }
+        content: { $ref: '#/components/schemas/SupportContent' }
+      example:
+        {
+          storeId: jinhua,
+          category: 商品咨询,
+          urgent: false,
+          title: 大衣尺码,
+          content: 是否需要买大一码？,
+        }
+    SupportFollowup:
+      type: object
+      additionalProperties: false
+      required: [version, content]
+      properties:
+        version: { $ref: '#/components/schemas/SupportVersion' }
+        content: { $ref: '#/components/schemas/SupportContent' }
+      example: { version: 2, content: 里面还想搭厚毛衣呢？ }
+    SupportAction:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, type, content]
+          properties:
+            version: { $ref: '#/components/schemas/SupportVersion' }
+            type: { type: string, enum: [reply] }
+            content: { $ref: '#/components/schemas/SupportContent' }
+        - type: object
+          additionalProperties: false
+          required: [version, type]
+          properties:
+            version: { $ref: '#/components/schemas/SupportVersion' }
+            type: { type: string, enum: [resolve] }
+      example: { version: 1, type: reply, content: 按平时尺码选择即可。 }
+    SupportThread:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          version,
+          status,
+          storeId,
+          storeName,
+          customer,
+          category,
+          title,
+          urgent,
+          createdAt,
+          updatedAt,
+          messages,
+        ]
+      properties:
+        id: { type: string, minLength: 1 }
+        version: { $ref: '#/components/schemas/SupportVersion' }
+        status: { type: string, enum: [pending, replied, resolved] }
+        storeId: { type: string, minLength: 1 }
+        storeName: { type: string, minLength: 1 }
+        customer: { type: string, pattern: '^.\*\*$' }
+        category: { $ref: '#/components/schemas/SupportCategory' }
+        title: { $ref: '#/components/schemas/SupportTitle' }
+        urgent: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, content, at]
+            properties:
+              role: { type: string, enum: [customer, service, system] }
+              at: { type: string, format: date-time }
+              content: { $ref: '#/components/schemas/SupportContent' }
+      example: &supportThread
+        id: CS1001
+        version: 2
+        status: replied
+        storeId: jinhua
+        storeName: 浙江金华店
+        customer: '顾**'
+        category: 商品咨询
+        title: 大衣尺码
+        urgent: false
+        createdAt: '2026-12-11T02:15:00Z'
+        updatedAt: '2026-12-11T02:28:00Z'
+        messages:
+          - { role: customer, content: 是否需要买大一码？, at: '2026-12-11T02:15:00Z' }
+          - { role: service, content: 按平时尺码选择即可。, at: '2026-12-11T02:28:00Z' }
+    SupportThreads:
+      type: array
+      items: { $ref: '#/components/schemas/SupportThread' }
+      example: [*supportThread]
+    ReplyKeyword:
+      type: string
+      minLength: 1
+      maxLength: 24
+      pattern: '\S'
+    ReplyDraft:
+      type: object
+      additionalProperties: false
+      required: [keyword, content]
+      properties:
+        keyword: { $ref: '#/components/schemas/ReplyKeyword' }
+        content: { $ref: '#/components/schemas/SupportContent' }
+      example: { keyword: 尺码, content: 按平时尺码选择即可。 }
+    ReplyEdit:
+      type: object
+      additionalProperties: false
+      required: [version, keyword, content]
+      properties:
+        version: { $ref: '#/components/schemas/SupportVersion' }
+        keyword: { $ref: '#/components/schemas/ReplyKeyword' }
+        content: { $ref: '#/components/schemas/SupportContent' }
+      example: { version: 1, keyword: 尺码, content: 建议按平时尺码选择。 }
+    ReplyRemove:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { $ref: '#/components/schemas/SupportVersion' }
+      example: { version: 2 }
+    SavedReply:
+      type: object
+      additionalProperties: false
+      required: [id, version, keyword, content, updatedAt]
+      properties:
+        id: { type: string, minLength: 1 }
+        version: { $ref: '#/components/schemas/SupportVersion' }
+        keyword: { $ref: '#/components/schemas/ReplyKeyword' }
+        content: { $ref: '#/components/schemas/SupportContent' }
+        updatedAt: { type: string, format: date-time }
+      example:
+        &savedReply {
+          id: QR1001,
+          version: 2,
+          keyword: 尺码,
+          content: 建议按平时尺码选择。,
+          updatedAt: '2026-12-11T02:28:00Z',
+        }
+    SavedReplies:
+      type: array
+      items: { $ref: '#/components/schemas/SavedReply' }
+      example: [*savedReply]
     ReviewText:
       type: string
       minLength: 1
@@ -4307,6 +4657,7 @@ components:
             'order:read',
             'order:write',
             'redemption:read',
+            'support:read',
             'review:read',
             'member:read',
             'guide:read',
@@ -4318,6 +4669,8 @@ components:
             'movement:create',
             'movement:cancel',
             'redemption:write',
+            'support:reply',
+            'support:templates',
             'review:reply',
             'member:write',
             'member:points',
@@ -4360,6 +4713,7 @@ components:
               - { key: points-products, title: 积分商品, path: /points-products }
           - { key: guides, title: 导购管理, icon: guides, path: /guides }
           - { key: redemptions, title: 积分兑换单, icon: redemptions, path: /redemptions }
+          - { key: support, title: 在线客服, icon: support, path: /support }
           - { key: reviews, title: 评价管理, icon: reviews, path: /reviews }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     BranchProfile:

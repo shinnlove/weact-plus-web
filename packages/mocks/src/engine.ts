@@ -1,4 +1,5 @@
 import { redemptions, actOnRedemption } from './redemptions'
+import { support, actOnSupport, savedReplies, createReply, updateReply, removeReply } from './support'
 import { reviews, replyReview } from './reviews'
 import {
   members,
@@ -133,6 +134,26 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     },
     async actOnRedemption(id, data) {
       return change('redemption:write', (db, actor) => actOnRedemption(db, actor, id, data))
+    },
+    async support() {
+      current('support:read')
+      return support(snapshot())
+    },
+    async actOnSupport(id, data) {
+      return change('support:reply', (db) => actOnSupport(db, id, data))
+    },
+    async savedReplies() {
+      current('support:read')
+      return savedReplies(snapshot())
+    },
+    async createReply(data) {
+      return change('support:templates', (db) => createReply(db, data))
+    },
+    async updateReply(id, data) {
+      return change('support:templates', (db) => updateReply(db, id, data))
+    },
+    async removeReply(id, version) {
+      return change('support:templates', (db) => removeReply(db, id, version))
     },
     async reviews() {
       const actor = current('review:read')

@@ -1,4 +1,5 @@
 import type { RedemptionState } from './redemptions'
+import type { SupportState } from './support'
 import { seedReviews, type ReviewState } from './reviews'
 import type { DeliveryAddress } from '@weact/api'
 import { seedGuides, seedGuideOrders, type GuideState } from './guides'
@@ -117,6 +118,7 @@ export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceI
 export type Ledger = {
   categories?: import('./categories').CategoryRow[]
   redemptions?: RedemptionState
+  support?: SupportState
   reviews?: ReviewState
   guides?: GuideState
   members?: MemberState
