@@ -1,4 +1,5 @@
 import axios, { type AxiosAdapter } from 'axios'
+import type { CouponDiscount, CouponTicket, CouponWallet, RefundApplication } from './types'
 import type { Address, Order, OrderLine, Product, Sku, Store } from './types'
 
 export type MallGuide = { id: string; name: string; storeId: string }
@@ -30,6 +31,8 @@ export type MallProduct = Pick<
 }
 
 export interface MallSelection {
+  /** 持券编号，不接受客户端指定抵扣金额。 */
+  couponId?: string
   storeId: string
   guideId: string
   deliveryMethod: 'express' | 'pickup'
@@ -43,6 +46,8 @@ export type MallCheckout = MallSelection &
   }
 export type MallOrderLine = Omit<OrderLine, 'commission'> & { rewardPoints: number }
 export interface MallQuote {
+  coupon?: CouponDiscount
+  couponOptions?: { id: string; amount?: number; unavailable?: string }[]
   subtotal: number
   freight: number
   payable: number
@@ -71,6 +76,9 @@ export type MallOrder = Pick<
   | 'paidAmount'
   | 'paymentMethod'
   | 'logistics'
+  | 'signedAt'
+  | 'refund'
+  | 'coupon'
 > & {
   guideId: string
   guideName: string
@@ -85,8 +93,13 @@ export interface MallApi {
   product(storeId: string, id: string): Promise<MallProduct>
   quote(data: MallSelection): Promise<MallQuote>
   submit(data: MallCheckout): Promise<MallOrder>
+  wallet(storeId: string): Promise<CouponWallet>
+  claimCoupon(id: string, storeId: string): Promise<CouponTicket>
+  applyRefund(id: string, data: RefundApplication): Promise<MallOrder>
+  claimRefund(id: string, version: number): Promise<MallOrder>
   orders(): Promise<MallOrder[]>
   order(id: string): Promise<MallOrder>
+  cancelOrder(id: string, version: number): Promise<MallOrder>
   mockPay(id: string, version: number): Promise<MallOrder>
   receive(id: string, version: number): Promise<MallOrder>
 }
@@ -127,8 +140,13 @@ export function createMallClient(options: {
     product: (storeId, id) => get(store(storeId) + '/products/' + encodeURIComponent(id)),
     quote: (data) => post('/quote', data),
     submit: (data) => post('/orders', data),
+    wallet: (storeId) => get(store(storeId) + '/coupons'),
+    claimCoupon: (id, storeId) => post('/coupons/' + encodeURIComponent(id) + '/claim', { storeId }),
+    applyRefund: (id, data) => post(order(id) + '/refund', data),
+    claimRefund: (id, version) => post(order(id) + '/claim-refund', { version }),
     orders: () => get('/orders'),
     order: (id) => get(order(id)),
+    cancelOrder: (id, version) => post(order(id) + '/cancel', { version }),
     mockPay: async (id, version) => {
       if (options.mock !== true) throw new Error('仅演示环境允许模拟支付')
       return post(order(id) + '/mock-pay', { version })

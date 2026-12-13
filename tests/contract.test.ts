@@ -70,7 +70,9 @@ test('Prism 使用的请求示例与各状态码响应示例均符合 OpenAPI', 
   }
 })
 
-test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照', async () => {
+test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照', async (t) => {
+  // 固定示例活动的有效时间，后续推进到申领时刻，不修改账本中的申请记录。
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-13T04:00:00Z') })
   const storage = new MemoryStorage()
   const seen = new Set<string>()
   // 顾客与商户有同名路径。先区分调用入口，避免把 /wemall/orders 当成 /{scope}/orders。
@@ -109,7 +111,10 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
       adapter: adapter(scope),
     })
     token = (await api.login(username, 'weact123')).token
-    await api.me()
+    const profile = await api.me()
+    const demo = spec.components.examples[scope === 'admin' ? 'AdminProfile' : 'BranchProfile'].value
+    assert.deepEqual(profile.menus, demo.menus)
+    assert.deepEqual(profile.permissions, demo.permissions)
     await api.dashboard()
     return api
   }
@@ -224,6 +229,83 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   const completed = await mall.receive(order.id, shipped.version)
   assert.equal(completed.status, 'completed')
   assert.equal(completed.rewardPoints, 20)
+  assert.ok(completed.signedAt)
+
+  // 收货后申请退款，分店可查询，总店验收后审核。
+  const pending = await mall.applyRefund(order.id, { version: completed.version, reason: '尺码偏小' })
+  assert.equal(pending.refund?.previousStatus, 'completed')
+  for (const merchant of [branch, admin]) {
+    const found = (await merchant.refunds()).find((r) => r.id === order.id)
+    assert.deepEqual(found?.refund, pending.refund)
+  }
+  const reviewed = await admin.reviewRefund(order.id, {
+    version: pending.version,
+    decision: 'approve',
+    amount: completed.paidAmount,
+    received: true,
+  })
+  assert.equal(reviewed.refund?.restocked, true)
+  assert.deepEqual((await mall.order(order.id)).refund, reviewed.refund)
+
+  // 同一笔报价先锁券后关闭，释放的券再下单、支付、申请退款。
+  const campaign = await admin.createCoupon(spec.components.schemas.CouponDraft.example)
+  assert.ok((await admin.coupons()).some((c) => c.id === campaign.id))
+  const offer = (await mall.wallet(storeId)).campaigns.find((c) => c.id === campaign.id)
+  assert.ok(offer)
+  const ticket = await mall.claimCoupon(campaign.id, storeId)
+  assert.equal(offer.status, 'active')
+  assert.deepEqual(ticket.campaign, offer)
+  for (const field of ['limit', 'claimed', 'locked', 'used']) {
+    assert.ok(field in campaign)
+    assert.ok(!(field in offer))
+  }
+  assert.equal((await admin.stopCoupon(campaign.id)).status, 'stopped')
+  const discount = await mall.quote({ ...selection, couponId: ticket.id })
+  assert.equal(discount.coupon?.amount, 50)
+  assert.equal(discount.payable, 1249)
+  assert.equal(discount.couponOptions?.find((o) => o.id === ticket.id)?.amount, 50)
+  const submitDiscount = (requestId: string) =>
+    mall.submit({
+      ...spec.components.schemas.MallCheckout.example,
+      ...selection,
+      requestId,
+      couponId: ticket.id,
+      quoteKey: discount.quoteKey,
+    })
+  const locked = await submitDiscount('contract-002')
+  const ticketStatus = async () =>
+    (await mall.wallet(storeId)).tickets.find((t) => t.id === ticket.id)?.status
+  assert.equal(await ticketStatus(), 'locked')
+  assert.equal((await mall.cancelOrder(locked.id, locked.version)).status, 'cancelled')
+  assert.equal(await ticketStatus(), 'available')
+  const retry = await submitDiscount('contract-003')
+  const payment = await mall.mockPay(retry.id, retry.version)
+  assert.deepEqual((await admin.order(retry.id)).coupon, discount.coupon)
+  assert.equal(await ticketStatus(), 'used')
+
+  // 独立的到店券先验再核，两种核销渠道共享同一个明细契约。
+  const local = await mall.claimCoupon('store', storeId)
+  const { code, pin } = local
+  assert.ok(code && pin)
+  const check = { code, pin, productId: coat.id, quantity: 1 }
+  const preview = await branch.checkCoupon(check)
+  const record = await branch.redeemCoupon({
+    ...check,
+    expectedPayable: preview.payable,
+    remark: '到店',
+  })
+  assert.equal(record.id, local.id)
+  for (const merchant of [branch, admin]) {
+    const records = await merchant.couponRecords()
+    assert.ok(records.some((r) => r.id === local.id && r.channel === 'offline'))
+    assert.ok(records.some((r) => r.id === ticket.id && r.channel === 'online'))
+  }
+  const application = await mall.applyRefund(retry.id, { version: payment.version, reason: '买错商品' })
+  t.mock.timers.tick(72 * 60 * 60 * 1000)
+  const claimed = await mall.claimRefund(retry.id, application.version)
+  assert.equal(claimed.refund?.amount, discount.payable)
+  assert.equal(claimed.refund?.resolution, 'timeout')
+  assert.equal(await ticketStatus(), 'used')
   await branch.logout()
   await admin.reset()
   await admin.logout()
@@ -328,4 +410,144 @@ test('商品字段、顾客选购和订单响应的边界值不能绕过契约',
   assert.throws(() =>
     checkBody(customerView, { ...order, items: [{ ...order.items[0], commission: 1 }] }, '商品行佣金'),
   )
+})
+
+test('退款和核销的 HTTP 错误契约覆盖身份、门店、无效券与重复领券', async () => {
+  const storage = new MemoryStorage()
+  const login = await dispatch(
+    'subbranch',
+    {
+      method: 'POST',
+      path: '/login',
+      body: JSON.stringify({ username: 'jinhua.chen', password: 'weact123' }),
+    },
+    storage,
+  )
+  assert.ok(login.data && 'token' in login.data)
+  const branch = 'Bearer ' + login.data.token
+  const customer = 'Bearer wemall-demo'
+  const cases = [
+    { path: '/refunds', status: 401 },
+    {
+      path: '/refunds/{id}/review',
+      auth: branch,
+      body: { decision: 'approve', version: 1, amount: 1 },
+      status: 403,
+    },
+    { path: '/coupons', auth: branch, body: spec.components.schemas.CouponDraft.example, status: 403 },
+    {
+      path: '/coupons/check',
+      auth: branch,
+      body: spec.components.schemas.CouponCheck.example,
+      status: 404,
+    },
+    { path: '/orders/{id}/cancel', auth: customer, body: { version: 1 }, status: 404 },
+    {
+      path: '/orders/{id}/refund',
+      auth: customer,
+      body: { version: 1, reason: '申请退款' },
+      status: 404,
+    },
+    { path: '/orders/{id}/claim-refund', auth: customer, body: { version: 1 }, status: 404 },
+    { path: '/coupons/{id}/claim', auth: customer, body: { storeId: 'hangzhou' }, status: 403 },
+    { path: '/coupons/{id}/claim', auth: customer, body: { storeId: 'jinhua' }, status: 200 },
+    { path: '/coupons/{id}/claim', auth: customer, body: { storeId: 'jinhua' }, status: 409 },
+  ]
+  for (const { path, auth, body, status } of cases) {
+    const mall = auth === customer
+    const method = body ? 'post' : 'get'
+    const op = paths[(mall ? '/api/wemall' : '/api/{scope}') + path][method]
+    checkBody(op.requestBody, body, op.operationId)
+    const response = await dispatch(
+      mall ? 'wemall' : 'subbranch',
+      {
+        method,
+        path: path.replace('{id}', path.startsWith('/coupons/') ? 'new' : 'O-1001'),
+        authorization: auth,
+        body: JSON.stringify(body),
+      },
+      storage,
+    )
+    assert.equal(response.status, status, op.operationId)
+    assert.ok(op.responses[status])
+    checkBody(op.responses[status], response.data, op.operationId + ' ' + status)
+  }
+})
+
+test('退款、验券和结算契约拒绝非法字段与伪造金额', () => {
+  const admin = '/api/{scope}'
+  const mall = '/api/wemall'
+  const draft = spec.components.schemas.CouponDraft.example
+  const redeem = spec.components.schemas.CouponRedeem.example
+  const approve = { version: 1, decision: 'approve', amount: 1 }
+  const apply = { version: 1, reason: '尺码偏小' }
+  const invalid = (path: string, data: unknown) =>
+    assert.throws(() => checkBody(paths[path].post.requestBody, data, path))
+  for (const patch of [
+    { limit: 0 },
+    { status: 'active' },
+    { threshold: -1 },
+    { value: 1.234 },
+    { kind: 'discount', value: 10 },
+    { kind: 'discount', value: 8.55 },
+    { storeIds: ['jinhua', 'jinhua'] },
+    { productIds: ['A', 'A'] },
+    { endsAt: '2026-12-01' },
+  ])
+    invalid(admin + '/coupons', { ...draft, ...patch })
+  for (const patch of [
+    { code: 1234567890 },
+    { pin: '12345' },
+    { storeId: 'jinhua' },
+    { quantity: 0 },
+    { expectedPayable: 0 },
+    { remark: '券'.repeat(121) },
+  ])
+    invalid(admin + '/coupons/redeem', { ...redeem, ...patch })
+  for (const patch of [
+    { version: 0 },
+    { amount: 0 },
+    { amount: 1.001 },
+    { received: false },
+    { decision: 'reject' },
+    { reason: '附加字段' },
+  ])
+    invalid(admin + '/refunds/{id}/review', { ...approve, ...patch })
+  for (const patch of [
+    { reason: ' ' },
+    { reason: 'a'.repeat(201) },
+    { amount: 1 },
+    { appliedAt: '2026-01-01' },
+  ])
+    invalid(mall + '/orders/{id}/refund', { ...apply, ...patch })
+  invalid(mall + '/orders/{id}/claim-refund', { version: 1, amount: 1 })
+  invalid(mall + '/orders/{id}/cancel', { version: 1, storeId: 'jinhua' })
+  for (const patch of [{ couponId: '' }, { couponId: ['T-1', 'T-2'] }, { coupon: { amount: 1 } }]) {
+    invalid(mall + '/quote', { ...spec.components.schemas.MallSelection.example, ...patch })
+    invalid(mall + '/orders', { ...spec.components.schemas.MallCheckout.example, ...patch })
+  }
+  const ticket = spec.components.examples.Ticket.value
+  const claim = paths[mall + '/coupons/{id}/claim'].post
+  assert.throws(() => checkBody(claim.responses[200], { ...ticket, status: 'used' }, '已用券仍有凭证'))
+  const record = spec.components.examples.CouponUsed.value
+  const records = paths[admin + '/coupons/records'].get
+  assert.throws(() =>
+    checkBody(records.responses[200], [{ ...record, pin: ticket.pin }], '核销记录泄露密码'),
+  )
+})
+
+test('顾客领券、可领列表及已领券均拒绝品牌发券和核销统计', () => {
+  const wallet = paths['/api/wemall/stores/{storeId}/coupons'].get.responses[200]
+  const claim = paths['/api/wemall/coupons/{id}/claim'].post.responses[200]
+  const ticket = spec.components.examples.Ticket.value
+  const activity = spec.components.examples.Campaign.value
+  for (const field of ['limit', 'claimed', 'locked', 'used']) {
+    const campaign = { ...ticket.campaign, [field]: activity[field] }
+    const leaked = { ...ticket, campaign }
+    assert.throws(() => checkBody(claim, leaked, '领券返回 ' + field))
+    assert.throws(() =>
+      checkBody(wallet, { campaigns: [campaign], tickets: [] }, '可领列表返回 ' + field),
+    )
+    assert.throws(() => checkBody(wallet, { campaigns: [], tickets: [leaked] }, '我的券返回 ' + field))
+  }
 })

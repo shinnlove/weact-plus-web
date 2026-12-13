@@ -30,19 +30,27 @@ for (const scope of ['admin', 'subbranch'] as const) {
       ...paths('plus'),
       ...(admin ? ['/erp', '/allocate'] : ['/transfer']),
       '/orders',
+      '/refunds',
       '/movements',
     ])
     assert.deepEqual(paths(full), [
       ...paths('plus'),
       ...(admin ? ['/erp', '/import', '/recycle', '/allocate'] : ['/transfer']),
       '/orders',
+      '/refunds',
+      '/coupons',
       '/movements',
     ])
     assert.equal(as(full).permissions.includes('order:cancel'), admin)
+    assert.equal(as(full).permissions.includes('coupon:manage'), admin)
+    assert.equal(as(full).permissions.includes('coupon:redeem'), !admin)
+    assert.equal(as(full).permissions.includes('refund:review'), admin)
+    assert.ok(!as('pro200').permissions.includes('refund:review'))
     assert.equal(as(full).permissions.includes('movement:receive'), !admin)
     const group = as(full).menus.find((m) => m.title === '订单管理')
     assert.deepEqual(group?.children, [
       { key: 'orders', title: admin ? '全部订单' : '本店订单', path: '/orders' },
+      { key: 'refunds', title: admin ? '退款审核' : '本店售后', path: '/refunds' },
     ])
   })
 
@@ -147,6 +155,8 @@ test('逐个身份对照登录、刷新、工作台待办和对应菜单的实�
       const requests = {
         '/movements': () => api.movements(),
         '/orders': () => api.orders(),
+        '/refunds': () => api.refunds(),
+        '/coupons': () => api.couponRecords(),
         '/erp': () => api.erpProducts('cloud'),
         '/recycle': () => api.recycledProducts(),
       }

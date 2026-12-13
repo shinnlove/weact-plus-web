@@ -5,6 +5,7 @@ import {
   MapPin,
   UserRoundCheck,
   Wallet,
+  TicketPercent,
   Package,
   Truck,
   PackageCheck,
@@ -42,6 +43,9 @@ const statuses = [
       </div>
     </section>
     <section class="panel settings">
+      <RouterLink class="row" to="/coupons?tab=mine">
+        <TicketPercent :size="19" /><span class="stretch">我的优惠券</span><ChevronRight :size="16" />
+      </RouterLink>
       <RouterLink class="row" to="/category?favorite=1"
         ><Heart :size="19" /><span class="stretch">我的收藏</span>{{ shop.likes.length
         }}<ChevronRight :size="16"

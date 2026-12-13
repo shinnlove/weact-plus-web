@@ -68,6 +68,15 @@ export function dashboard(db: Ledger, actor: Profile): Dashboard {
   const waiting = orders.filter((o) => o.status === 'paid').length
   todos.unshift({ label: '待发货订单', count: waiting, path: '/orders?status=paid' })
   todos.pop()
+  if (actor.permissions.includes('refund:read')) {
+    const count = orders.filter((o) => o.status === 'refund_pending').length
+    todos.unshift({
+      label: admin ? '待审核退款' : '本店待处理售后',
+      count,
+      path: '/refunds?status=pending',
+    })
+    todos.pop()
+  }
   const now = Date.now()
   const dates = Array.from({ length: 7 }, (_, i) => localDay(now - (6 - i) * 86400000))
   const counts = dates.map(() => 0),
@@ -78,8 +87,12 @@ export function dashboard(db: Ledger, actor: Profile): Dashboard {
     if (index < 0) continue
     counts[index]++
     // 退款审核未完成时保留实付金额，实际退款完成后从原下单日的统计中扣除。
-    if (order.status === 'refunded' || !order.paidAmount) continue
+    if (!order.paidAmount) continue
     amounts[index] += Math.round(order.paidAmount * 100)
+    if (order.status === 'refunded') {
+      amounts[index] -= Math.round((order.refund?.amount ?? order.paidAmount) * 100)
+      continue
+    }
     for (const item of order.items)
       sold.set(item.productId, (sold.get(item.productId) ?? 0) + item.quantity)
   }

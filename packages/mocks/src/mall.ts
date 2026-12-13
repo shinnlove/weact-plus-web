@@ -11,6 +11,9 @@ import type {
   Sku,
 } from '@weact/api'
 import { branches, type Ledger, type StockedProduct } from './fixtures'
+import { closeUnpaid } from './orders'
+import { applyRefund, claimRefund } from './refunds'
+import { wallet, claimCoupon, discountCoupon, lockCoupon, useCoupon } from './coupons'
 import { fail } from './inventory'
 
 // 只在 Mock 分发器中识别此演示身份，商户会话和请求体中的顾客编号均不能用于访问。
@@ -152,6 +155,9 @@ function presentOrder(order: Order): MallOrder {
       ? { carrier: logistics.carrier, trackingNo: logistics.trackingNo, shippedAt: logistics.shippedAt }
       : null,
     items: order.items.map(presentLine),
+    ...(order.signedAt && { signedAt: order.signedAt }),
+    ...(order.refund && { refund: structuredClone(order.refund) }),
+    ...(order.coupon && { coupon: structuredClone(order.coupon) }),
   }
 }
 
@@ -177,7 +183,7 @@ function text(value: unknown, label: string, max: number, allowEmpty = false) {
   return value.trim()
 }
 
-const commonKeys = ['storeId', 'guideId', 'deliveryMethod', 'items']
+const commonKeys = ['storeId', 'guideId', 'deliveryMethod', 'items', 'couponId']
 function selection(input: Record<string, unknown>): MallSelection {
   const { items, deliveryMethod } = input
   if (deliveryMethod !== 'express' && deliveryMethod !== 'pickup') fail(400, '请选择配送方式')
@@ -186,6 +192,7 @@ function selection(input: Record<string, unknown>): MallSelection {
   const seen = new Set<string>()
   return {
     storeId: text(input.storeId, '门店', 80),
+    ...(input.couponId !== undefined && { couponId: text(input.couponId, '优惠券', 80) }),
     guideId: text(input.guideId, '导购', 80, true),
     deliveryMethod,
     items: Array.from(items, (raw) => {
@@ -283,6 +290,10 @@ function calculate(db: Ledger, selection: MallSelection) {
   })
   if (modes.size > 1) fail(400, '仅限自提商品请单独下单')
   if (modes.has('pickup') && deliveryMethod !== 'pickup') fail(400, '该商品仅支持到店自提')
+  const coupon = selection.couponId
+    ? discountCoupon(db, customerId, storeId, selection.couponId, items)
+    : undefined
+  const discountCents = Math.round((coupon?.amount ?? 0) * 100)
   // 只对顾客可见的成交条件做快照。该值仅用于发现报价变化，不作为定价、验权或扣款依据。
   const quoteKey = JSON.stringify([
     storeId,
@@ -290,16 +301,36 @@ function calculate(db: Ledger, selection: MallSelection) {
     deliveryMethod,
     freight,
     items.map((i) => [i.productId, i.skuId, i.quantity, i.unitPrice, i.rewardPoints]),
+    ...(coupon ? [[coupon.id, discountCents]] : []),
   ])
   const quote: MallQuote = {
     items: items.map(presentLine),
     subtotal: subtotalCents / 100,
     freight,
-    payable: (subtotalCents + freight * 100) / 100,
+    payable: (subtotalCents + freight * 100 - discountCents) / 100,
+    ...(coupon && { coupon }),
     rewardPoints,
     quoteKey,
   }
   return { store, guideName, items, reservations, quote, commission: totalCommission / 100 }
+}
+
+// 试算一次带回可选券及不适用原因，避免结算页按券逐次发请求。提交时只复核所选券。
+function quoteOrder(db: Ledger, selected: MallSelection) {
+  const { quote, items } = calculate(db, selected)
+  const { storeId } = selected
+  const available = wallet(db, customerId, storeId).tickets.filter((t) => t.status === 'available')
+  if (available.length) {
+    quote.couponOptions = available.map(({ id }) => {
+      try {
+        return { id, amount: discountCoupon(db, customerId, storeId, id, items).amount }
+      } catch (error) {
+        if (!(error instanceof Error) || !('status' in error)) throw error
+        return { id, unavailable: error.message }
+      }
+    })
+  }
+  return quote
 }
 
 function submit(db: Ledger, data: MallCheckout): MallOrder {
@@ -338,6 +369,7 @@ function submit(db: Ledger, data: MallCheckout): MallOrder {
     subtotal: quote.subtotal,
     freight: quote.freight,
     payable: quote.payable,
+    ...(quote.coupon && { coupon: quote.coupon }),
     adjustment: 0,
     status: 'unpaid',
     accepted: false,
@@ -350,6 +382,7 @@ function submit(db: Ledger, data: MallCheckout): MallOrder {
     actions: [],
     history: [{ at: createdAt, operator: '顾客', message: '微商城提交订单' }],
   }
+  lockCoupon(db, order)
   for (const { sku, quantity } of reservations) sku.stock -= quantity
   db.orders.unshift(order)
   db.mallSubmissions ??= []
@@ -357,14 +390,22 @@ function submit(db: Ledger, data: MallCheckout): MallOrder {
   return presentOrder(order)
 }
 
-function advance(order: Order, op: string, raw: unknown) {
+function advance(db: Ledger, order: Order, op: string, raw: unknown) {
   const { version } = fields(raw, ['version'])
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version <= 0)
     fail(400, '订单版本号无效')
   if (version !== order.version) fail(409, '订单信息已更新，请重新核对订单')
   const at = new Date().toISOString()
-  if (op === 'mock-pay') {
+  if (op === 'cancel') {
+    closeUnpaid(db, order, '顾客取消未付款订单')
+    order.history.push({
+      at,
+      operator: '顾客',
+      message: order.coupon ? '关闭未付款订单，释放库存和优惠券' : '关闭未付款订单，释放库存',
+    })
+  } else if (op === 'mock-pay') {
     if (order.status !== 'unpaid') fail(409, '仅待付款订单可以支付')
+    useCoupon(db, order)
     order.paidAmount = order.payable
     order.paymentMethod = '模拟支付'
     order.status = 'paid'
@@ -372,6 +413,7 @@ function advance(order: Order, op: string, raw: unknown) {
   } else {
     if (order.status !== 'shipped') fail(409, '仅已发货或已交付的订单可以签收')
     order.status = 'completed'
+    order.signedAt = at
     order.history.push({
       at,
       operator: '顾客',
@@ -395,9 +437,10 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
   if (method === 'GET') {
     if (path === '/stores') return structuredClone(branches)
     if (path === '/orders') return db.orders.filter((o) => o.customerId === customerId).map(presentOrder)
-    const route = path.match(/^\/stores\/([^/]+)\/(guides|products)(?:\/([^/]+))?$/)
+    const route = path.match(/^\/stores\/([^/]+)\/(guides|products|coupons)(?:\/([^/]+))?$/)
     if (route) {
       const storeId = branch(decode(route[1])).id
+      if (route[2] === 'coupons' && !route[3]) return wallet(db, customerId, storeId)
       if (route[2] === 'guides' && !route[3]) return guides(storeId)
       if (route[2] === 'products') {
         if (route[3]) return presentProduct(findProduct(db, storeId, decode(route[3])), storeId)
@@ -408,10 +451,20 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (detail) return presentOrder(ownOrder(db, decode(detail[1])))
   }
   if (method === 'POST') {
-    if (path === '/quote') return calculate(db, selection(fields(data, commonKeys))).quote
+    const claim = path.match(/^\/coupons\/([^/]+)\/claim$/)
+    if (claim) {
+      const { storeId } = fields(data, ['storeId'])
+      return claimCoupon(db, customerId, decode(claim[1]), branch(text(storeId, '门店', 80)).id)
+    }
+    if (path === '/quote') return quoteOrder(db, selection(fields(data, commonKeys)))
     if (path === '/orders') return submit(db, checkout(data))
-    const action = path.match(/^\/orders\/([^/]+)\/(mock-pay|receive)$/)
-    if (action) return advance(ownOrder(db, decode(action[1])), action[2], data)
+    const action = path.match(/^\/orders\/([^/]+)\/(mock-pay|receive|cancel|refund|claim-refund)$/)
+    if (action) {
+      const order = ownOrder(db, decode(action[1]))
+      if (action[2] === 'refund') return presentOrder(applyRefund(order, data))
+      if (action[2] === 'claim-refund') return presentOrder(claimRefund(db, order, data))
+      return advance(db, order, action[2], data)
+    }
   }
   return fail(404, '未找到该商城接口')
 }

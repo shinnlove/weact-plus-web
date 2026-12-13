@@ -4,12 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { Check, ChevronRight, RefreshCw, Store, Truck, Package } from '@lucide/vue'
 import { showConfirmDialog, showToast } from 'vant'
 import type { MallOrder } from '@weact/api'
-import { api, demo, orderPath } from './shop'
+import { api, demo, orderPath, useShop } from './shop'
 import { errorText, money, time } from './format'
 import PageHeader from './PageHeader.vue'
 import OrderLines from './OrderLines.vue'
 import Notice from './Notice.vue'
+import RefundPanel from './RefundPanel.vue'
 
+const shop = useShop()
 const route = useRoute()
 const router = useRouter()
 const id = typeof route.params.id === 'string' ? route.params.id : ''
@@ -54,26 +56,44 @@ async function load() {
   }
 }
 onMounted(load)
-async function act(pay: boolean) {
+async function act(action: 'pay' | 'receive' | 'cancel') {
+  const pay = action === 'pay'
+  const cancel = action === 'cancel'
   const item = order.value
   if (!item || saving.value || loading.value || (pay && !demo)) return
   saving.value = true
   try {
     try {
       await showConfirmDialog(
-        pay
+        cancel
           ? {
-              title: '模拟支付',
-              message: '确认模拟支付 ' + money(item.payable) + '？演示环境不会实际扣款。',
-              confirmButtonText: '确认支付',
+              title: '取消订单',
+              message:
+                '确认关闭这笔待付款订单？将释放预留库存' +
+                (item.coupon ? '和锁定的优惠券' : '') +
+                '。此操作无法撤销。',
+              confirmButtonText: '确认取消订单',
+              cancelButtonText: '保留订单',
             }
-          : {
-              title: '确认收货',
-              message: '请确认已收到全部商品，签收后订单将完成。',
-              confirmButtonText: '确认签收',
-            },
+          : pay
+            ? {
+                title: '模拟支付',
+                message: '确认模拟支付 ' + money(item.payable) + '？演示环境不会实际扣款。',
+                confirmButtonText: '确认支付',
+              }
+            : {
+                title: '确认收货',
+                message: '请确认已收到全部商品，签收后订单将完成。',
+                confirmButtonText: '确认签收',
+              },
       )
     } catch {
+      return
+    }
+    if (cancel) {
+      order.value = await api.cancelOrder(id, item.version)
+      void shop.refresh().catch(() => showToast('库存暂未刷新'))
+      showToast('订单已取消')
       return
     }
     order.value = pay ? await api.mockPay(id, item.version) : await api.receive(id, item.version)
@@ -120,11 +140,12 @@ async function act(pay: boolean) {
           <span class="row"><Store :size="17" />{{ o.storeName }}</span
           ><span class="accent">{{ title(o) }}</span>
         </div>
-        <p class="muted">{{ o.number }}</p>
+        <p class="muted">
+          {{ o.number }}<span v-if="o.refund?.status === 'rejected'"> · 退款申请未通过</span>
+        </p>
         <OrderLines :items="o.items" />
         <div class="split card-bottom">
-          <span class="muted">{{ time(o.createdAt) }}</span
-          ><b class="row"
+          <span class="muted">{{ time(o.createdAt) }}</span><b class="row"
             >{{ o.status === 'unpaid' ? '应付' : '实付' }}
             {{ money(o.status === 'unpaid' ? o.payable : o.paidAmount) }}<ChevronRight :size="15"
           /></b>
@@ -135,7 +156,15 @@ async function act(pay: boolean) {
       <section class="summary">
         <div class="row">
           <component :is="order.status === 'completed' ? Check : Package" :size="24" />
-          <h2 class="display">{{ title(order) }}</h2>
+          <h2 class="display stretch">{{ title(order) }}</h2>
+          <button
+            v-if="order.status === 'unpaid'"
+            class="button outline small"
+            :disabled="saving"
+            @click="act('cancel')"
+          >
+            取消订单
+          </button>
         </div>
         <p v-if="order.status === 'paid'">
           {{ order.accepted ? '门店已接单' : '等待门店接单' }} ·
@@ -145,6 +174,13 @@ async function act(pay: boolean) {
           {{ demo ? '此订单可模拟支付，不会实际扣款。' : '请通过商户提供的支付渠道完成付款。' }}
         </p>
       </section>
+      <RefundPanel
+        :order="order"
+        :busy="saving"
+        @saving="saving = $event"
+        @saved="order = $event"
+        @refresh="load"
+      />
       <section class="panel stack">
         <div class="row" v-if="order.logistics">
           <Truck :size="18" />{{ order.logistics.carrier }}　{{ order.logistics.trackingNo }}
@@ -157,8 +193,9 @@ async function act(pay: boolean) {
       </section>
       <section class="panel stack">
         <div class="split">
-          <strong>{{ order.storeName }}</strong
-          ><span v-if="order.guideName" class="muted">导购　{{ order.guideName }}</span>
+          <strong>{{ order.storeName }}</strong><span v-if="order.guideName" class="muted"
+            >导购　{{ order.guideName }}</span
+          >
         </div>
         <OrderLines :items="order.items" />
         <div class="split muted">
@@ -166,6 +203,10 @@ async function act(pay: boolean) {
         </div>
         <div class="split muted">
           运费<span>{{ money(order.freight) }}</span>
+        </div>
+        <div v-if="order.coupon" class="split accent">
+          <span>优惠券 · {{ order.coupon.name }}</span
+          ><span class="price">−{{ money(order.coupon.amount) }}</span>
         </div>
         <div v-if="order.adjustment" class="split muted">
           价格调整<span>{{ money(order.adjustment) }}</span>
@@ -205,7 +246,7 @@ async function act(pay: boolean) {
           v-if="demo && order.status === 'unpaid'"
           :disabled="saving"
           class="button stretch"
-          @click="act(true)"
+          @click="act('pay')"
         >
           模拟支付
         </button>
@@ -213,7 +254,7 @@ async function act(pay: boolean) {
           v-else-if="order.status === 'shipped'"
           :disabled="saving"
           class="button stretch"
-          @click="act(false)"
+          @click="act('receive')"
         >
           确认收货
         </button>

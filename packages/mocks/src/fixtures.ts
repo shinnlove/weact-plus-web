@@ -1,4 +1,5 @@
 import { productCategories, type Order } from '@weact/api'
+import { seedCoupons, type CouponState } from './coupons'
 import { seedOrders } from './orders'
 import type { Account, Movement, Product, Profile, Scope, Sku, Store } from '@weact/api'
 import { productImage, demoPhoto } from './images'
@@ -105,6 +106,7 @@ export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
 }
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
 export type Ledger = {
+  coupons?: CouponState
   mallSubmissions?: { customerId: string; requestId: string; payload: string; orderId: string }[]
   orders: Order[]
   catalog: StockedProduct[]
@@ -275,7 +277,7 @@ export function seedLedger(): Ledger {
   add(0, 'jinhua', 'hangzhou', 1, 'received')
   add(1, cloud, 'jinhua', 2, 'received')
   add(4, cloud, 'hangzhou', 3, 'cancelled')
-  return withSales({ catalog, documents, sequence: 7, orders: seedOrders() })
+  return withSales({ catalog, documents, sequence: 7, orders: seedOrders(), coupons: seedCoupons() })
 }
 
 // 同一 SKU 在云总库、线上和各分店的销量分别计算。退款审核中保留，退款成功后扣除。

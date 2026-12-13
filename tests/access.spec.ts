@@ -54,6 +54,8 @@ test('Pro100 不可直达 ERP，Pro200 可查看 ERP，导入与回收站仍受�
   await expect(page.getByRole('menuitem', { name: /ERP 商品台账|云库分拨/ })).toHaveCount(0)
   await blocked(page, 'erp')
   await blocked(page, 'allocate')
+  await blocked(page, 'refunds')
+  await blocked(page, 'coupons')
   await logout(page)
   await enter(page, 'suchuan.pro200', 'Pro200')
   await expect(page.getByRole('menuitem', { name: 'ERP 商品台账', exact: true })).toBeVisible()

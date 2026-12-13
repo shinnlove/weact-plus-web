@@ -1,4 +1,4 @@
-import type { MoveInput, Movement, Product, ProductInput, Profile, Sku } from '@weact/api'
+import type { MoveInput, Movement, Order, Product, ProductInput, Profile, Sku } from '@weact/api'
 import { branches, cloud, documentId, storeName } from './fixtures'
 import type { DocumentRow, Ledger, StockedProduct } from './fixtures'
 import { fail, field, integer, productFields } from './productRules'
@@ -41,12 +41,19 @@ function emptyRow(sku: Sku): Sku {
   return { ...identity, stock: 0, transit: 0, sold: 0 }
 }
 
-// 取消待付款订单时须按最初的门店和 SKU 回补，已发货订单也保留售后关联。
+/** 包括签收满七天的时刻。申请资格和仓位保留共用同一时间边界。 */
+export function withinRefundWindow(order: Order, now = Date.now()) {
+  const elapsed = now - Date.parse(order.signedAt ?? '')
+  return elapsed >= 0 && elapsed <= 7 * 24 * 60 * 60 * 1000
+}
+
+// 取消待付款订单时须按最初的门店和 SKU 回补，已签收订单在售后期内也要保留仓位。
 export function hasOpenOrder(db: Ledger, productId: string, storeId?: string) {
   return db.orders.some(
     (order) =>
       (!storeId || order.storeId === storeId) &&
-      ['unpaid', 'paid', 'shipped', 'refund_pending'].includes(order.status) &&
+      (['unpaid', 'paid', 'shipped', 'refund_pending'].includes(order.status) ||
+        (order.status === 'completed' && withinRefundWindow(order))) &&
       order.items.some((item) => item.productId === productId),
   )
 }
