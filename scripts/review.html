@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>微动 · 三端联动演示</title>
+    <style>
+      :root {
+        font:
+          14px/1.5 system-ui,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        color: #182f35;
+        background: #e8edeb;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        background: #112e33;
+        color: #d3e1df;
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        justify-content: space-between;
+        padding: 10px 20px;
+      }
+      .brand {
+        font-size: 17px;
+        letter-spacing: 0.08em;
+        color: white;
+        font-weight: 650;
+      }
+      .brand small {
+        font-weight: 400;
+        font-size: 12px;
+        letter-spacing: 0.02em;
+        margin-left: 12px;
+        color: #adc3c3;
+      }
+      button {
+        cursor: pointer;
+        background: none;
+        border: 0;
+        color: inherit;
+        font: inherit;
+        padding: 8px 12px;
+        border-radius: 6px;
+      }
+      button:hover {
+        background: #ffffff15;
+      }
+      button[aria-pressed='true'] {
+        background: #e0f3ec;
+        color: #133e39;
+        font-weight: 600;
+      }
+      nav {
+        background: #ffffff0d;
+        display: flex;
+        gap: 3px;
+        padding: 3px;
+        border-radius: 8px;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        justify-content: center;
+      }
+      iframe {
+        border: 0;
+        background: white;
+        width: 100%;
+        height: 100%;
+      }
+      main.phone iframe {
+        max-width: 420px;
+        box-shadow: 0 0 48px #455b5a29;
+      }
+      dialog {
+        color: #18373b;
+        line-height: 1.8;
+        width: min(510px, 94vw);
+        border-radius: 16px;
+        border: 0;
+        padding: 24px;
+      }
+      dialog::backdrop {
+        background: #001d2570;
+      }
+      dialog h2 {
+        margin: 0;
+        font-size: 20px;
+      }
+      dialog button {
+        background: #174b49;
+        color: white;
+        width: 100%;
+      }
+      dialog button:hover {
+        background: #0f3332;
+      }
+      dialog ol {
+        padding-left: 1.45em;
+      }
+      li {
+        margin-bottom: 10px;
+      }
+      [hidden] {
+        display: none;
+      }
+      @media (max-width: 850px) {
+        .brand,
+        #resize {
+          display: none;
+        }
+        header {
+          justify-content: center;
+          padding: 5px;
+          gap: 4px;
+          font-size: 13px;
+        }
+        button {
+          padding: 7px 8px;
+        }
+      }
+      @media (max-width: 400px) {
+        header {
+          font-size: 12px;
+        }
+        button {
+          padding: 6px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">微动<small>三端联动 · Mock</small></div>
+      <nav aria-label="切换演示应用">
+        <button data-app="wemall">WeMall 商城</button>
+        <button data-app="admin">云总店</button>
+        <button data-app="subbranch">分店</button>
+      </nav>
+      <div>
+        <button id="resize">宽屏</button
+        ><button id="refresh" title="重新加载当前应用，放弃未保存的修改">刷新</button
+        ><button id="help">体验指南</button>
+      </div>
+    </header>
+    <main class="phone"></main>
+    <dialog>
+      <h2>在同一笔订单里体验三个角色</h2>
+      <ol>
+        <li>
+          <b>顾客</b>　在金华店选择双面羊毛大衣的 M 码，点“填入演示地址”，提交并模拟支付。记下 WM
+          开头的订单号。
+        </li>
+        <li>
+          <b>分店</b>　按默认账号登录浙江金华店，在本店订单中接单，填写快递公司与运单号发货，例如
+          SF12345678。
+        </li>
+        <li><b>顾客</b>　回到商城的我的订单，刷新后核对物流并确认收货。</li>
+        <li>
+          <b>云总店</b
+          >　按默认账号登录，查看订单中的导购、提成与返分。商品列表可编辑图集、配送和积分规则。
+        </li>
+      </ol>
+      <p>
+        各端保留自己的页面，切换后可点上方刷新获取最新数据。请使用虚构资料。演示只写入当前浏览器，不会实际扣款。
+      </p>
+      <form method="dialog"><button>继续体验</button></form>
+    </dialog>
+    <script id="pages" type="application/json">
+      __WEACT_PAGES__
+    </script>
+    <script>
+      const pages = JSON.parse(document.querySelector('#pages').textContent)
+      const main = document.querySelector('main')
+      const apps = [...document.querySelectorAll('[data-app]')]
+      const resize = document.querySelector('#resize')
+      let active,
+        narrow = true
+      function layout() {
+        resize.hidden = active !== 'wemall'
+        resize.textContent = narrow ? '宽屏' : '手机宽度'
+        main.classList.toggle('phone', active === 'wemall' && narrow)
+      }
+      function openApp(button, refresh = false) {
+        active = button.dataset.app
+        apps.forEach((item) => item.setAttribute('aria-pressed', String(item === button)))
+        layout()
+        for (const frame of main.children) frame.hidden = frame.id !== active
+        let current = document.getElementById(active)
+        if (!current || refresh) {
+          current?.remove()
+          const frame = document.createElement('iframe')
+          frame.title = button.textContent
+          frame.id = active
+          frame.srcdoc = pages[active]
+          main.appendChild(frame)
+        }
+      }
+      apps.forEach((button) => (button.onclick = () => openApp(button)))
+      document.querySelector('#help').onclick = () => document.querySelector('dialog').showModal()
+      document.querySelector('#refresh').onclick = () =>
+        openApp(
+          apps.find((button) => button.dataset.app === active),
+          true,
+        )
+      resize.onclick = () => {
+        narrow = !narrow
+        layout()
+      }
+      openApp(apps[0])
+    </script>
+  </body>
+</html>

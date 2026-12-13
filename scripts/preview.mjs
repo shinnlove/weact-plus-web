@@ -1,4 +1,4 @@
-// Same origin allows two independent bundles to share just the mock inventory.
+// Same origin allows three independent applications to share the demo ledger.
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
@@ -7,15 +7,18 @@ const mime = {
   '.css': 'text/css',
   '.js': 'text/javascript',
   '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
 }
 const port = Number(process.env.PORT || 4173)
 createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname
-  if (['/', '/admin', '/subbranch'].includes(path)) {
+  if (['/', '/admin', '/subbranch', '/wemall'].includes(path)) {
     res.writeHead(302, { Location: path === '/' ? '/admin/' : path + '/' }).end()
     return
   }
-  const match = path.match(/^\/(admin|subbranch)\/(index\.html|mockServiceWorker\.js|assets\/[\w.-]+)?$/)
+  const match = path.match(
+    /^\/(admin|subbranch|wemall)\/(index\.html|mockServiceWorker\.js|assets\/[\w.-]+)?$/,
+  )
   if (match) {
     const [, app, file = 'index.html'] = match
     try {
@@ -33,5 +36,6 @@ createServer(async (req, res) => {
   }
   res.writeHead(404).end('Missing preview file. Run pnpm build first.')
 }).listen(port, '127.0.0.1', () => {
-  for (const app of ['admin', 'subbranch']) console.log('http://127.0.0.1:' + port + '/' + app + '/')
+  for (const app of ['admin', 'subbranch', 'wemall'])
+    console.log('http://127.0.0.1:' + port + '/' + app + '/')
 })

@@ -17,7 +17,9 @@
     "prism": "pnpm dlx @stoplight/prism-cli@5.16.0 mock contracts/openapi.yaml",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "dev:wemall": "pnpm --filter @weact/wemall dev",
+    "test:demo": "node scripts/test-demo.mjs"
   },
   "dependencies": {
     "@lucide/vue": "1.91.0",
