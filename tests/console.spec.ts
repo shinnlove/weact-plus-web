@@ -13,17 +13,19 @@ async function receive(page: Page, id: string) {
   const row = page.getByRole('row').filter({ hasText: id })
   await row.getByRole('button', { name: '确认收货' }).click()
   await page.locator('.el-message-box').getByRole('button', { name: '确认收货' }).click()
+  await expect(page.getByRole('dialog', { name: '确认收货' })).toBeHidden()
   await expect(row.getByText('已收货')).toBeVisible()
   await expect(row.getByRole('button', { name: '确认收货' })).toHaveCount(0)
 }
 
 async function stock(page: Page, qty: number, transit: number) {
   await page.goto('/subbranch/#/products?productId=SC-26103')
-  const row = page.getByRole('dialog').getByRole('row').filter({ hasText: 'SC-26103-OT-M' })
+  const inventory = page.getByRole('dialog', { name: '本店库存' })
+  const row = inventory.getByRole('row').filter({ hasText: 'SC-26103-OT-M' })
   await expect(row.getByRole('cell').nth(3)).toHaveText(String(qty))
   await expect(row.getByRole('cell').nth(4)).toHaveText(String(transit))
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(inventory).toBeHidden()
 }
 
 test('同源三方联动：总店分拨、金华收货、同区域调拨、银泰收货', async ({ page, context }) => {
