@@ -1,5 +1,7 @@
 // 名称、实际入口、试用提示、本轮新增版本。需要交易上下文的详情从选品或订单列表进入。
-export const version = 'v14'
+export const version = 'v15'
+// 仅模拟扫码后打开的门店链接。保留编码后的加号，桌号由顾客确认。
+const cafeTable = '/?e_id=demo-cafe&sid=cafe-jinhua&tid=A%2B2'
 export const apps = { admin: '云总店', subbranch: '分店', wemall: 'WeMall', cateindustry: '餐饮 H5' }
 export const groups = [
   [
@@ -105,6 +107,13 @@ export const groups = [
     [
       [
         'cateindustry',
+        cafeTable,
+        '扫码与餐车',
+        '模拟扫码进入山岚咖啡金华店，确认 A+2 桌，点菜、注明制作要求、加餐或提交本轮餐单',
+        'v15',
+      ],
+      [
+        'cateindustry',
         '/',
         '山岚咖啡菜单',
         '在 CateIndustry 浏览金华店的分类与菜品，点开拿铁咖啡查看详情',
@@ -121,6 +130,19 @@ export const groups = [
   ],
 ]
 export const journeys = [
+  [
+    '扫码入座与加餐',
+    '在同一张餐桌上分两次选菜，核对餐车后清空。',
+    [
+      ['cateindustry', cafeTable, '点击「确认使用 A+2 桌」，再点拿铁咖啡旁的加号。'],
+      ['cateindustry', '/', '打开「我的餐车」核对桌号，点击「加餐」回到菜单，加一份美式咖啡。'],
+      [
+        'cateindustry',
+        '/',
+        '打开「我的餐车」核对两种咖啡。点击「清空餐车」并确认，将清空你在本店的全部未提交菜品。',
+      ],
+    ],
+  ],
   [
     '咖啡店沽清与恢复',
     '在分店切换供应状态，查看顾客菜单如何变化。',

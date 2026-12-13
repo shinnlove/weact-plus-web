@@ -41,6 +41,7 @@ export async function startWorker(scope: MockScope) {
               path: url.pathname.startsWith(prefix + '/')
                 ? url.pathname.slice(prefix.length)
                 : url.pathname + url.search,
+              idempotencyKey: request.headers.get('Idempotency-Key') || '',
               csrf: request.headers.get('X-CSRF-Token') || '',
               contentType: request.headers.get('Content-Type') || '',
               authorization: request.headers.get('authorization'),

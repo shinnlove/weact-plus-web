@@ -56,6 +56,44 @@ try {
   await expect(button(cafe, '拿铁咖啡')).toBeVisible()
   await button(page, '完成演练').click()
 
+  // 扫码链接一次性传入 srcdoc。进入链接后先确认，A+2 不能被解码成 A 2。
+  const confirmTable = button(cafe, '确认使用 A+2 桌')
+  await open('cateindustry', '/?e_id=demo-cafe&sid=cafe-jinhua&tid=A%2B2')
+  await expect(confirmTable).toBeVisible()
+  await button(cafe, '跳过').click()
+  await expect(confirmTable).toHaveCount(0)
+  await page.locator('#refresh').click()
+  await expect(button(cafe, '拿铁咖啡')).toBeVisible()
+  await expect(confirmTable).toHaveCount(0)
+  await home()
+
+  await button(page, '按场景体验').click()
+  await page.locator('.journey').filter({ hasText: '扫码入座与加餐' }).click()
+  await confirmTable.click()
+  await expect(confirmTable).toHaveCount(0)
+  await button(cafe, '增加拿铁咖啡').click()
+  await expect(button(cafe, '减少拿铁咖啡')).toBeVisible()
+  await button(page, '下一步').click()
+  await expect(button(cafe, '减少拿铁咖啡')).toBeVisible()
+  await expect(confirmTable).toHaveCount(0)
+  await button(cafe, '我的餐车').click()
+  const cart = cafe.getByRole('dialog', { name: '我的餐车' })
+  await expect(cart.getByLabel('已扫码桌号')).toHaveValue('A+2')
+  await expect(cart).toContainText('拿铁咖啡')
+  await button(cart, '加餐').click()
+  await button(cafe, '增加美式咖啡').click()
+  await expect(button(cafe, '减少美式咖啡')).toBeVisible()
+  await button(page, '下一步').click()
+  await expect(button(cafe, '减少美式咖啡')).toBeVisible()
+  await button(cafe, '我的餐车').click()
+  await expect(cart).toContainText('拿铁咖啡')
+  await expect(cart).toContainText('美式咖啡')
+  await button(cart, '清空餐车').click()
+  await button(cafe, '确认清空').click()
+  await expect(cart).toContainText('餐车里还没有菜品')
+  await button(cart, '继续点菜').click()
+  await button(page, '完成演练').click()
+
   // 仅具备 Plus 权限的账号即使从目录选择分类管理也不能越过服务端菜单。
   const restricted = await setup(390)
   await restricted.locator('.feature[data-path="/categories"]').click()
@@ -138,7 +176,7 @@ try {
   await expect(cards).toHaveCount(rows.length)
   expect(errors).toEqual([])
   console.log(
-    '离线功能总览已验证餐饮菜单、沽清与恢复、筛选、权限、分类、快递、咨询、回复、礼品兑换与发放。',
+    '离线功能总览已验证扫码确认、餐车加餐与清空、餐饮菜单、沽清与恢复、筛选、权限、分类、快递、咨询、回复、礼品兑换与发放。',
   )
 } finally {
   await browser.close()

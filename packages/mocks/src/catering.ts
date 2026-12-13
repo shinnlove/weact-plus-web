@@ -63,6 +63,12 @@ function initial(): CateringState {
   }
 }
 
+// 顾客消费按所属企业、实际分店定位，不依赖后台账号的维护授权。
+export function cateringStore(db: Ledger, tenantId: string, branchId: string) {
+  if (tenantId !== enterprise || branchId !== branch) return null
+  return db.catering ?? initial()
+}
+
 function sorted(menu: BranchMenu) {
   return [...menu.categories].sort((a, b) => a.sort - b.sort || a.categoryId.localeCompare(b.categoryId))
 }
