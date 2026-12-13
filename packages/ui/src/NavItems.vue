@@ -1,0 +1,24 @@
+<script setup lang="ts">
+import type { Menu } from '@weact/api'
+import { LayoutDashboard, Package, ClipboardList, Layers } from '@lucide/vue'
+defineProps<{ items: Menu[]; child?: boolean }>()
+const icons: Record<string, typeof Package> = {
+  dashboard: LayoutDashboard,
+  products: Package,
+  movements: ClipboardList,
+}
+</script>
+<template>
+  <template v-for="m of items" :key="m.key">
+    <el-sub-menu v-if="m.children?.length" :index="m.key">
+      <template #title
+        ><component :is="icons[m.icon || ''] || Layers" :size="19" />{{ m.title }}</template
+      >
+      <NavItems :items="m.children" child />
+    </el-sub-menu>
+    <el-menu-item v-else-if="m.path" :index="m.path">
+      <component v-if="!child" :is="icons[m.icon || ''] || Layers" :size="19" />
+      <i v-else class="nav-bullet" />{{ m.title }}
+    </el-menu-item>
+  </template>
+</template>

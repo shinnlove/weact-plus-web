@@ -1,0 +1,92 @@
+import { AxiosError, type AxiosAdapter } from 'axios'
+import type { MerchantApi, Scope } from '@weact/api'
+import { createMockApi } from './engine'
+export { accounts } from './engine'
+
+interface MockRequest {
+  method: string
+  path: string
+  authorization?: string | null
+  body?: string
+}
+
+async function route(api: MerchantApi, { method, path, body }: MockRequest) {
+  const data = body ? JSON.parse(body) : {}
+  switch (method.toUpperCase() + ' ' + path) {
+    case 'POST /login':
+      return api.login(data.username, data.password)
+    case 'GET /me':
+      return api.me()
+    case 'POST /logout':
+      return api.logout()
+    case 'GET /dashboard':
+      return api.dashboard()
+    case 'GET /stores':
+      return api.stores()
+    case 'GET /products':
+      return api.products()
+    case 'POST /products':
+      return api.createProduct(data)
+    case 'GET /movements':
+      return api.movements()
+    case 'POST /movements':
+      return api.move(data)
+    case 'POST /reset':
+      return api.reset()
+  }
+  const match = path.match(/^\/(products|movements)\/([^/]+)(?:\/(\w+))?$/)
+  if (match) {
+    const [, resource, rawId, op] = match
+    const id = decodeURIComponent(rawId)
+    switch ([method.toUpperCase(), resource, op].join('/')) {
+      case 'PUT/products/':
+        return api.updateProduct(id, data)
+      case 'PATCH/products/active':
+        return api.setActive(id, data.active)
+      case 'PUT/products/authorization':
+        return api.authorize(id, data.storeIds)
+      case 'POST/movements/receive':
+        return api.receive(id)
+      case 'POST/movements/cancel':
+        return api.cancel(id)
+    }
+  }
+  throw Object.assign(new Error('未找到该接口'), { status: 404 })
+}
+
+export async function dispatch(scope: Scope, req: MockRequest, storage: Storage) {
+  try {
+    const token = req.authorization?.match(/^Bearer (.+)$/)?.[1] || ''
+    const api = createMockApi(scope, () => token, storage)
+    const run = () => route(api, req)
+    // Serialize writers from different tabs on the joint preview origin.
+    const data =
+      typeof navigator !== 'undefined' && navigator.locks
+        ? await navigator.locks.request('weact:mock-transaction', run)
+        : await run()
+    return { status: data == null ? 204 : 200, data }
+  } catch (error) {
+    const fault = error as Error & { status?: number }
+    return { status: fault.status || 400, data: { message: fault.message } }
+  }
+}
+
+/** file:// cannot use Service Workers. Use the very same routes in the portable demo. */
+export function offlineAdapter(scope: Scope): AxiosAdapter {
+  return async (config) => {
+    const packet = await dispatch(
+      scope,
+      {
+        method: config.method || 'GET',
+        path: config.url || '/',
+        authorization: config.headers.Authorization?.toString(),
+        body: config.data,
+      },
+      localStorage,
+    )
+    const response = { ...packet, config, headers: {}, statusText: String(packet.status) }
+    if (packet.status >= 400)
+      throw new AxiosError<unknown>('Mock HTTP error', undefined, config, undefined, response)
+    return response
+  }
+}

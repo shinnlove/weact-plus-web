@@ -1,0 +1,16 @@
+{
+  "name": "@weact/subbranch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config ../../vite.config.ts",
+    "build": "vite build --config ../../vite.config.ts",
+    "build:demo": "vite build --config ../../vite.config.ts --mode demo",
+    "build:api": "vite build --config ../../vite.config.ts --mode api"
+  },
+  "dependencies": {
+    "@weact/ui": "workspace:*",
+    "@weact/api": "workspace:*",
+    "@weact/mocks": "workspace:*"
+  }
+}

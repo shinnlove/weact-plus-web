@@ -1,0 +1,730 @@
+openapi: 3.0.3
+info:
+  title: 微动 · 云总店与分店后台
+  version: 1.0.0
+  description: |
+    admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
+    成功直接返回 JSON 数据，退出和重置返回空响应。库存单位为件，金额单位为元。
+    Prism 静态示例默认展示总店。有分店示例的接口可发送请求头
+    `Prefer: example=subbranch`。静态示例不保存写入，连续操作请使用项目内的有状态 Mock。
+security:
+  - bearerAuth: []
+paths:
+  /api/{scope}/login:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    post:
+      operationId: login
+      summary: 登录指定后台
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginInput' }
+      responses:
+        '200':
+          description: 会话令牌与用户资料
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminSession' }
+                subbranch: { $ref: '#/components/examples/BranchSession' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/me:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: me
+      summary: 获取用户、可见菜单和操作权限
+      responses:
+        '200':
+          description: 当前用户资料
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminProfile' }
+                subbranch: { $ref: '#/components/examples/BranchProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/logout:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    post:
+      operationId: logout
+      summary: 注销当前会话
+      responses:
+        '204': { description: 已退出 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/dashboard:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: dashboard
+      summary: 查询经营指标、销售趋势、待办与畅销商品
+      responses:
+        '200':
+          description: 当前后台的工作台数据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/products:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: products
+      summary: 查询当前可见商品和各规格库存
+      responses:
+        '200':
+          description: 总店展示云库库存，分店展示本店库存
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Product' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminProducts' }
+                subbranch: { $ref: '#/components/examples/BranchProducts' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createProduct
+      summary: 新增商品及规格
+      requestBody: { $ref: '#/components/requestBodies/ProductInput' }
+      responses:
+        '200': { $ref: '#/components/responses/Product' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/ProductId'
+    put:
+      operationId: updateProduct
+      summary: 更新商品资料及规格
+      requestBody: { $ref: '#/components/requestBodies/ProductInput' }
+      responses:
+        '200': { $ref: '#/components/responses/Product' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/products/{id}/active:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/ProductId'
+    patch:
+      operationId: setActive
+      summary: 设置总店或本店商品上下架状态
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              example: { active: true }
+              properties:
+                active: { type: boolean, example: true }
+      responses:
+        '200': { $ref: '#/components/responses/Product' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/products/{id}/authorization:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/ProductId'
+    put:
+      operationId: authorize
+      summary: 以提交的门店列表替换商品授权范围
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [storeIds]
+              example: { storeIds: [jinhua, hangzhou] }
+              properties:
+                storeIds: { $ref: '#/components/schemas/StoreIds' }
+      responses:
+        '200': { $ref: '#/components/responses/Product' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/stores:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: stores
+      summary: 列出当前账号可见的门店
+      responses:
+        '200':
+          description: 门店列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Store' }
+              example:
+                - { id: jinhua, name: 浙江金华店, region: 浙江 }
+                - { id: hangzhou, name: 杭州银泰店, region: 浙江 }
+                - { id: shanghai, name: 上海静安店, region: 上海 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/movements:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: movements
+      summary: 查询分拨和调拨记录
+      responses:
+        '200':
+          description: 当前账号可见的单据及各单据的可用操作
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Movement' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminMovements' }
+                subbranch: { $ref: '#/components/examples/BranchMovements' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: move
+      summary: 按商品规格从云库分拨或在分店间调拨
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MoveInput' }
+      responses:
+        '200':
+          description: 已创建待收货单据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Movement' }
+              examples:
+                pending: { $ref: '#/components/examples/Pending' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/movements/{id}/receive:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/MovementId'
+    post:
+      operationId: receive
+      summary: 收货方确认入库
+      responses:
+        '200':
+          description: 已收货单据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Movement' }
+              examples:
+                received: { $ref: '#/components/examples/Received' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/movements/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/MovementId'
+    post:
+      operationId: cancel
+      summary: 发货方撤销待收货单据
+      responses:
+        '200':
+          description: 已撤销单据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Movement' }
+              examples:
+                cancelled: { $ref: '#/components/examples/Cancelled' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/reset:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    post:
+      operationId: reset
+      summary: 恢复演示数据（仅限 Mock）
+      description: 仅供本地联调使用，正式服务不提供此接口。
+      responses:
+        '204': { description: 已重置 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    Scope:
+      name: scope
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Scope' }
+    ProductId:
+      name: id
+      in: path
+      required: true
+      description: 商品标识
+      schema: { type: string, example: SC-26103 }
+    MovementId:
+      name: id
+      in: path
+      required: true
+      description: 分拨或调拨单号
+      schema: { type: string, example: FB-261213-008 }
+  requestBodies:
+    ProductInput:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ProductInput' }
+  responses:
+    Product:
+      description: 保存后的商品
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Product' }
+    Invalid:
+      description: 请求参数不合法
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 请检查提交的参数 }
+    Unauthorized:
+      description: 登录失败或会话已过期
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 请重新登录 }
+    Forbidden:
+      description: 当前账号无权访问此资源或执行该操作
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 当前账号无操作权限 }
+    Missing:
+      description: 未找到指定资源
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 记录不存在 }
+    Conflict:
+      description: 数据冲突，需核实最新状态
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 数据已发生变化，请刷新后重试 }
+  schemas:
+    Scope:
+      type: string
+      enum: [admin, subbranch]
+      example: admin
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+    LoginInput:
+      type: object
+      required: [username, password]
+      example: { username: suchuan.ops, password: weact123 }
+      properties:
+        username: { type: string, example: suchuan.ops }
+        password: { type: string, format: password, example: weact123 }
+    Session:
+      type: object
+      required: [token, profile]
+      properties:
+        token: { type: string }
+        profile: { $ref: '#/components/schemas/Profile' }
+    Profile:
+      type: object
+      required: [scope, username, name, role, brand, storeId, storeName, plan, menus, permissions]
+      properties:
+        scope: { $ref: '#/components/schemas/Scope' }
+        username: { type: string }
+        name: { type: string }
+        role: { type: string }
+        brand: { type: string }
+        storeId: { type: string }
+        storeName: { type: string }
+        plan: { type: string }
+        menus:
+          type: array
+          items: { $ref: '#/components/schemas/Menu' }
+        permissions:
+          type: array
+          items: { type: string }
+    Menu:
+      type: object
+      required: [key, title]
+      properties:
+        key: { type: string }
+        title: { type: string }
+        icon: { type: string }
+        path: { type: string }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/Menu' }
+    Store:
+      type: object
+      required: [id, name, region]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        region: { type: string }
+    StoreIds:
+      type: array
+      items: { type: string }
+      example: [jinhua, hangzhou]
+    SkuInput:
+      type: object
+      required: [color, size, stock]
+      properties:
+        color: { type: string }
+        size: { type: string }
+        stock: { type: integer, minimum: 0, description: 可用库存 }
+    Sku:
+      allOf:
+        - $ref: '#/components/schemas/SkuInput'
+        - type: object
+          required: [id, transit]
+          properties:
+            id: { type: string }
+            transit: { type: integer, minimum: 0, description: 在途库存 }
+    ProductFields:
+      type: object
+      required: [code, name, category, price, active, image, description]
+      properties:
+        code: { type: string, description: 货号 }
+        name: { type: string }
+        category: { type: string }
+        price: { type: number, description: 售价（元） }
+        active: { type: boolean }
+        image: { type: string }
+        description: { type: string }
+    ProductInput:
+      allOf:
+        - $ref: '#/components/schemas/ProductFields'
+        - type: object
+          required: [skus]
+          properties:
+            skus:
+              type: array
+              items: { $ref: '#/components/schemas/SkuInput' }
+      example:
+        code: SC-26103
+        name: 双面羊毛大衣
+        category: 大衣
+        price: 1299
+        active: true
+        image: ''
+        description: 燕麦棕双面羊毛大衣
+        skus:
+          - { color: 燕麦棕, size: M, stock: 96 }
+    Product:
+      allOf:
+        - $ref: '#/components/schemas/ProductFields'
+        - type: object
+          required: [id, skus]
+          properties:
+            id: { type: string }
+            skus:
+              type: array
+              items: { $ref: '#/components/schemas/Sku' }
+            authorizedStoreIds: { $ref: '#/components/schemas/StoreIds' }
+      example: &cloudProduct
+        id: SC-26103
+        code: SC-26103
+        name: 双面羊毛大衣
+        category: 大衣
+        price: 1299
+        active: true
+        image: ''
+        description: 燕麦棕双面羊毛大衣
+        skus:
+          - { id: SC-26103-OT-M, color: 燕麦棕, size: M, stock: 96, transit: 0 }
+        authorizedStoreIds: [jinhua, hangzhou]
+    MoveLine:
+      type: object
+      required: [skuId, quantity]
+      properties:
+        skuId: { type: string }
+        quantity: { type: integer, minimum: 1 }
+    MoveInput:
+      type: object
+      required: [productId, targetId, lines, note]
+      properties:
+        productId: { type: string }
+        targetId: { type: string, description: 收货门店标识 }
+        lines:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/MoveLine' }
+        note: { type: string }
+      example:
+        productId: SC-26103
+        targetId: jinhua
+        lines: [{ skuId: SC-26103-OT-M, quantity: 6 }]
+        note: 门店补货
+    Movement:
+      allOf:
+        - $ref: '#/components/schemas/MoveInput'
+        - type: object
+          required:
+            [
+              id,
+              sourceName,
+              targetName,
+              productName,
+              productCode,
+              createdAt,
+              status,
+              canReceive,
+              canCancel,
+            ]
+          properties:
+            id: { type: string }
+            sourceName: { type: string }
+            targetName: { type: string }
+            productName: { type: string }
+            productCode: { type: string }
+            createdAt: { type: string }
+            status: { type: string, enum: [pending, received, cancelled] }
+            canReceive: { type: boolean, description: 当前账号可确认收货 }
+            canCancel: { type: boolean, description: 当前账号可撤销 }
+            lines:
+              type: array
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/MoveLine'
+                  - type: object
+                    required: [color, size]
+                    properties:
+                      color: { type: string }
+                      size: { type: string }
+    Dashboard:
+      type: object
+      required: [metrics, sales, todos, bestsellers]
+      properties:
+        metrics:
+          type: array
+          items:
+            type: object
+            required: [label, value, comparison, trend]
+            properties:
+              label: { type: string }
+              value: { type: string }
+              comparison: { type: string }
+              trend: { type: array, items: { type: number } }
+        sales:
+          type: array
+          items:
+            type: object
+            required: [date, value]
+            properties:
+              date: { type: string }
+              value: { type: number }
+        todos:
+          type: array
+          items:
+            type: object
+            required: [label, count, path]
+            properties:
+              label: { type: string }
+              count: { type: integer }
+              path: { type: string }
+        bestsellers:
+          type: array
+          items:
+            type: object
+            required: [id, name, code, image, count]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              code: { type: string }
+              image: { type: string }
+              count: { type: integer }
+      example:
+        metrics:
+          - { label: 今日销售额, value: '¥12,990', comparison: 较昨日增长 10%, trend: [8, 10, 9, 13] }
+        sales:
+          - { date: '12/12', value: 11809 }
+          - { date: '12/13', value: 12990 }
+        todos:
+          - { label: 在途单据, count: 1, path: /movements }
+        bestsellers:
+          - { id: SC-26103, name: 双面羊毛大衣, code: SC-26103, image: '', count: 10 }
+  examples:
+    AdminProfile:
+      value: &adminProfile
+        scope: admin
+        username: suchuan.ops
+        name: 林月
+        role: 品牌运营
+        brand: 素川服饰
+        storeId: cloud
+        storeName: 素川服饰云总库
+        plan: Ultra
+        permissions:
+          [
+            'product:read',
+            'product:write',
+            'product:authorize',
+            'movement:read',
+            'movement:create',
+            'movement:cancel',
+          ]
+        menus:
+          - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }
+          - key: catalog
+            title: 商品管理
+            icon: products
+            children:
+              - { key: products, title: 商品列表, path: /products }
+              - { key: allocate, title: 云库分拨, path: /allocate }
+          - { key: movements, title: 单据记录, icon: movements, path: /movements }
+    BranchProfile:
+      value: &branchProfile
+        scope: subbranch
+        username: jinhua.chen
+        name: 陈溪
+        role: 店长
+        brand: 素川服饰
+        storeId: jinhua
+        storeName: 浙江金华店
+        plan: Ultra
+        permissions:
+          [
+            'product:read',
+            'product:write',
+            'movement:read',
+            'movement:create',
+            'movement:cancel',
+            'movement:receive',
+          ]
+        menus:
+          - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }
+          - key: catalog
+            title: 商品管理
+            icon: products
+            children:
+              - { key: products, title: 本店商品, path: /products }
+              - { key: transfer, title: 区域调拨, path: /transfer }
+          - { key: movements, title: 单据记录, icon: movements, path: /movements }
+    AdminSession:
+      value:
+        token: demo-admin
+        profile: *adminProfile
+    BranchSession:
+      value:
+        token: demo-subbranch
+        profile: *branchProfile
+    AdminProducts:
+      value:
+        - *cloudProduct
+    BranchProducts:
+      value:
+        - id: SC-26103
+          code: SC-26103
+          name: 双面羊毛大衣
+          category: 大衣
+          price: 1299
+          active: true
+          image: ''
+          description: 燕麦棕双面羊毛大衣
+          skus:
+            - { id: SC-26103-OT-M, color: 燕麦棕, size: M, stock: 8, transit: 6 }
+    Pending:
+      value: &pending
+        id: FB-261213-008
+        productId: SC-26103
+        productCode: SC-26103
+        productName: 双面羊毛大衣
+        sourceName: 素川服饰云总库
+        targetId: jinhua
+        targetName: 浙江金华店
+        createdAt: '2026-12-13T04:00:00Z'
+        status: pending
+        canReceive: false
+        canCancel: true
+        note: 门店补货
+        lines: &movementLines
+          - { skuId: SC-26103-OT-M, quantity: 6, color: 燕麦棕, size: M }
+    AdminMovements:
+      value:
+        - *pending
+    BranchMovements:
+      value:
+        - id: FB-261213-008
+          productId: SC-26103
+          productCode: SC-26103
+          productName: 双面羊毛大衣
+          sourceName: 素川服饰云总库
+          targetId: jinhua
+          targetName: 浙江金华店
+          createdAt: '2026-12-13T04:00:00Z'
+          status: pending
+          canReceive: true
+          canCancel: false
+          note: 门店补货
+          lines: *movementLines
+    Received:
+      value:
+        id: FB-261213-008
+        productId: SC-26103
+        productCode: SC-26103
+        productName: 双面羊毛大衣
+        sourceName: 素川服饰云总库
+        targetId: jinhua
+        targetName: 浙江金华店
+        createdAt: '2026-12-13T04:00:00Z'
+        status: received
+        canReceive: false
+        canCancel: false
+        note: 门店补货
+        lines: *movementLines
+    Cancelled:
+      value:
+        id: FB-261213-008
+        productId: SC-26103
+        productCode: SC-26103
+        productName: 双面羊毛大衣
+        sourceName: 素川服饰云总库
+        targetId: jinhua
+        targetName: 浙江金华店
+        createdAt: '2026-12-13T04:00:00Z'
+        status: cancelled
+        canReceive: false
+        canCancel: false
+        note: 门店补货
+        lines: *movementLines
