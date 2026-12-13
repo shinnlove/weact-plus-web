@@ -1,6 +1,9 @@
-import type { Account, Dashboard, MerchantApi, Product, Profile, Scope } from '@weact/api'
+import { dashboard } from './dashboard'
+import type { Account, MerchantApi, Profile, Scope } from '@weact/api'
 import { demoPassword, loginChoices, profileFor, seedLedger, users } from './fixtures'
 import type { Ledger } from './fixtures'
+import { actOnOrder, orderDetail, visibleOrders } from './orders'
+import { batchProducts, importProducts, recycledProducts, erpProducts, receiveStock } from './catalog'
 import {
   authorize,
   destinations,
@@ -19,74 +22,8 @@ export const accounts: Record<Scope, Account[]> = {
   subbranch: loginChoices('subbranch'),
 }
 
-const ledgerKey = 'weact:demo:stock:v1'
-const countStock = (product: Product) => product.skus.reduce((n, item) => n + item.stock, 0)
-
-function dashboard(db: Ledger, actor: Profile): Dashboard {
-  const admin = actor.scope === 'admin'
-  const products = visibleProducts(db, actor)
-  const stock = products.reduce((n, product) => n + countStock(product), 0)
-  const low = products.filter((product) => countStock(product) <= 10).length
-  const pending = visibleMovements(db, actor).filter(
-    (row) => row.status === 'pending' && (admin || row.targetId === actor.storeId),
-  )
-  const totals = admin
-    ? [71200, 90860, 81500, 104600, 128980, 108670, 126890]
-    : [14500, 17100, 11800, 18800, 20200, 15700, 18620]
-  const today = Date.now() + 8 * 3600000
-  const sales = totals.map((value, i) => ({
-    date: new Date(today - (6 - i) * 86400000).toISOString().slice(0, 10),
-    value,
-  }))
-  const pendingLabel = admin ? '待收货分拨单' : '本店待收货'
-  const todos = [
-    { label: '低库存商品', count: low, path: '/products?low=1' },
-    {
-      label: '已下架商品',
-      count: products.filter((p) => !p.active).length,
-      path: '/products?status=inactive',
-    },
-    { label: admin ? '全部商品' : '本店商品', count: products.length, path: '/products' },
-  ]
-  if (actor.permissions.includes('movement:read')) {
-    todos.unshift({ label: pendingLabel, count: pending.length, path: '/movements?status=pending' })
-  }
-  const counts = admin ? [56, 41, 37] : [9, 6, 4]
-  return {
-    sales,
-    todos,
-    metrics: [
-      {
-        label: admin ? '今日销售额（元）' : '今日实收（元）',
-        value: admin ? '126,890.00' : '18,620.00',
-        comparison: admin ? '+12.8%' : '+8.2%',
-        trend: totals,
-      },
-      {
-        label: '今日订单（笔）',
-        value: admin ? '268' : '38',
-        comparison: admin ? '+7.4%' : '+5.6%',
-        trend: [2, 3, 6, 5, 7, 8],
-      },
-      {
-        label: admin ? '云总库可用库存（件）' : '本店可用库存（件）',
-        value: stock.toLocaleString('zh-CN'),
-        comparison: admin ? '-2.1%' : '-1.2%',
-        trend: [4, 6, 2, 3, 1, 0],
-      },
-      {
-        label: pendingLabel + '（笔）',
-        value: String(pending.length),
-        comparison: '+1 笔',
-        trend: [2, 5, 4, 6, 2, 8],
-      },
-    ],
-    bestsellers: products
-      .filter((p) => p.active && p.id.startsWith('SC-'))
-      .slice(0, 3)
-      .map(({ id, name, code, image }, i) => ({ id, name, code, image, count: counts[i] })),
-  }
-}
+// 隔离旧版写入，防止旧标签页保存时覆盖新字段。首次读取仅复制一次旧版商品与分拨记录。
+const ledgerKey = 'weact:demo:stock:v2'
 
 export function createMockApi(scope: Scope, token: () => string, storage: Storage): MerchantApi {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
@@ -113,6 +50,24 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     const stored = storage.getItem(ledgerKey)
     if (stored) return JSON.parse(stored)
     const db = seedLedger()
+    const previous = storage.getItem('weact:demo:stock:v1')
+    if (previous) {
+      const { catalog, documents, sequence } = JSON.parse(previous) as Ledger
+      Object.assign(db, { catalog, documents, sequence })
+      for (const product of catalog) {
+        product.byStore.online ??= product.byStore.cloud.map((s) => ({ ...s, stock: 0, transit: 0 }))
+        product.tags ??= []
+        product.warningThreshold ??= product.id.startsWith('SC-') ? 3 : 0
+      }
+      // 旧版可能已撤销分店授权，不为没有仓位的商品生成悬空订单。
+      db.orders = db.orders.filter((o) =>
+        o.items.every((item) =>
+          catalog
+            .find((p) => p.id === item.productId)
+            ?.byStore[o.storeId]?.some((s) => s.id === item.skuId),
+        ),
+      )
+    }
     persist(db)
     return db
   }
@@ -150,6 +105,54 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     async products() {
       const actor = current('product:read')
       return visibleProducts(snapshot(), actor)
+    },
+    async recycledProducts() {
+      const actor = current('product:recycle')
+      return recycledProducts(snapshot(), actor)
+    },
+    async batchProducts(data) {
+      const permission = ['restore', 'recycle'].includes(data?.type)
+        ? 'product:recycle'
+        : 'product:write'
+      return change(permission, (db, actor) => {
+        if (scope !== 'admin') fail(403, '只有云总店可批量维护品牌商品')
+        return batchProducts(db, actor, data)
+      })
+    },
+    async importProducts(rows) {
+      return change('product:import', (db) => importProducts(db, rows))
+    },
+    async receiveStock(id, data) {
+      return change('product:erp', (db, actor) => receiveStock(db, actor, id, data))
+    },
+    async erpProducts(storeId) {
+      const actor = current('product:erp')
+      return erpProducts(snapshot(), actor, storeId)
+    },
+    async orders() {
+      const actor = current('order:read')
+      return visibleOrders(snapshot(), actor)
+    },
+    async order(id) {
+      const actor = current('order:read')
+      return orderDetail(snapshot(), actor, id)
+    },
+    async actOnOrder(id, data) {
+      return change('order:write', (db, actor) => actOnOrder(db, actor, id, data))
+    },
+    async acceptOrders(items) {
+      return change('order:write', (db, actor) => {
+        if (
+          !Array.isArray(items) ||
+          !items.length ||
+          items.length > 10 ||
+          items.some((i) => typeof i?.id !== 'string' || !i.id.trim()) ||
+          new Set(items.map((i) => i.id)).size !== items.length
+        )
+          fail(400, '请选择 1 至 10 笔不同的订单')
+        // 任一订单越权、版本过期或已处理，整次接单不落库。
+        return items.map(({ id, version }) => actOnOrder(db, actor, id, { type: 'accept', version }))
+      })
     },
     async stores() {
       return destinations(current('product:read')).map((store) => ({ ...store }))
@@ -196,7 +199,7 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
       return change('movement:cancel', (db, actor) => finalize(db, actor, id, 'cancelled'))
     },
     async reset() {
-      current('movement:create')
+      if (current('movement:create').plan !== 'Ultra') fail(403, '仅 Ultra 演示账号可重置数据')
       persist(seedLedger())
     },
   }

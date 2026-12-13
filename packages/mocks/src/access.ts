@@ -1,0 +1,113 @@
+import type { Menu, Scope } from '@weact/api'
+
+// 演示分档，详见 docs/menu-mapping.md。真实环境使用服务端返回的有效菜单和权限。
+const plus = ['product:read', 'product:write'] as const
+const pro100 = [...plus, 'order:read', 'order:write'] as const
+const pro200 = [
+  ...pro100,
+  'order:price',
+  'product:erp',
+  'product:authorize',
+  'movement:read',
+  'movement:create',
+  'movement:receive',
+  'movement:cancel',
+] as const
+const ultra = [...pro200, 'product:import', 'product:recycle', 'order:cancel'] as const
+const plans = { Plus: plus, Pro100: pro100, Pro200: pro200, Ultra: ultra }
+
+type Permission = (typeof ultra)[number]
+export type Subscription = {
+  plan: keyof typeof plans | '已过期'
+  role: string
+  grants?: Permission[]
+  revocations?: Permission[]
+}
+
+const adminOnly = new Set<Permission>([
+  'product:authorize',
+  'product:erp',
+  'product:import',
+  'product:recycle',
+  'order:cancel',
+])
+const readOnly = new Set<Permission>(['product:read', 'order:read', 'movement:read', 'product:erp'])
+
+function effectivePermissions(scope: Scope, subscription: Subscription) {
+  const { plan, role, grants, revocations } = subscription
+  if (plan === '已过期') return new Set<Permission>()
+
+  // 人工收回优先。即使人工增补，也不能跨越后台的职责范围和账号角色。
+  const permissions = new Set<Permission>(plans[plan])
+  for (const key of grants ?? []) permissions.add(key)
+  for (const key of revocations ?? []) permissions.delete(key)
+  if (scope === 'admin') permissions.delete('movement:receive')
+  else for (const key of adminOnly) permissions.delete(key)
+  if (role === '只读') {
+    for (const key of permissions) {
+      if (!readOnly.has(key)) permissions.delete(key)
+    }
+  }
+
+  // 关闭一个入口时，同时收回依赖它的动作。单独撤回改价不影响接单和发货。
+  if (!permissions.has('order:read')) permissions.delete('order:write')
+  if (!permissions.has('order:write')) {
+    permissions.delete('order:price')
+    permissions.delete('order:cancel')
+  }
+  if (!permissions.has('movement:read')) {
+    permissions.delete('movement:create')
+    permissions.delete('movement:receive')
+    permissions.delete('movement:cancel')
+  }
+  if (!permissions.has('product:read')) {
+    permissions.delete('product:write')
+    permissions.delete('product:erp')
+    permissions.delete('product:authorize')
+    permissions.delete('movement:create')
+  }
+  if (!permissions.has('product:write')) {
+    permissions.delete('product:import')
+    permissions.delete('product:recycle')
+  }
+  return permissions
+}
+
+/** 商户管理后台导航。只对实际开放的页面生成父级，按钮能力单独返回。 */
+export function resolveAccess(scope: Scope, subscription: Subscription) {
+  const admin = scope === 'admin'
+  const access = effectivePermissions(scope, subscription)
+  const menus: Menu[] = []
+  const catalog: Menu[] = []
+  if (access.has('product:read')) {
+    menus.push({ key: 'dashboard', title: '工作台', icon: 'dashboard', path: '/dashboard' })
+    catalog.push({ key: 'products', title: admin ? '商品列表' : '本店商品', path: '/products' })
+  }
+  if (access.has('product:erp')) catalog.push({ key: 'erp', title: 'ERP 商品台账', path: '/erp' })
+  if (access.has('product:import')) catalog.push({ key: 'import', title: '批量导入', path: '/import' })
+  if (access.has('product:recycle')) {
+    catalog.push({ key: 'recycle', title: '商品回收站', path: '/recycle' })
+  }
+  if (access.has('movement:create')) {
+    catalog.push(
+      admin
+        ? { key: 'allocate', title: '云库分拨', path: '/allocate' }
+        : { key: 'transfer', title: '区域调拨', path: '/transfer' },
+    )
+  }
+  if (catalog.length) {
+    menus.push({ key: 'catalog', title: '商品管理', icon: 'products', children: catalog })
+  }
+  if (access.has('order:read')) {
+    menus.push({
+      key: 'orderGroup',
+      title: '订单管理',
+      icon: 'orders',
+      children: [{ key: 'orders', title: admin ? '全部订单' : '本店订单', path: '/orders' }],
+    })
+  }
+  if (access.has('movement:read')) {
+    menus.push({ key: 'movements', title: '单据记录', icon: 'movements', path: '/movements' })
+  }
+  return { menus, permissions: [...access] }
+}

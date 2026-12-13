@@ -1,5 +1,8 @@
-import type { Account, Menu, Movement, Product, Profile, Scope, Sku, Store } from '@weact/api'
+import type { Order } from '@weact/api'
+import { seedOrders } from './orders'
+import type { Account, Movement, Product, Profile, Scope, Sku, Store } from '@weact/api'
 import { productImage } from './images'
+import { resolveAccess, type Subscription } from './access'
 
 export const cloud = 'cloud'
 export const branches: Store[] = [
@@ -12,11 +15,36 @@ export function storeName(id: string) {
   return id === cloud ? '素川服饰云总库' : branches.find((store) => store.id === id)!.name
 }
 
-type DemoUser = Pick<Profile, 'username' | 'name' | 'role' | 'storeId' | 'plan'>
+type DemoUser = Pick<Profile, 'username' | 'name' | 'storeId'> &
+  Subscription & {
+    adjustmentLabel?: string
+  }
+
 export const users: Record<Scope, DemoUser[]> = {
   admin: [
     { username: 'suchuan.ops', name: '林月', role: '品牌运营', storeId: cloud, plan: 'Ultra' },
     { username: 'suchuan.read', name: '方晴', role: '只读', storeId: cloud, plan: 'Plus' },
+    { username: 'suchuan.plus', name: '宋禾', role: '品牌运营', storeId: cloud, plan: 'Plus' },
+    { username: 'suchuan.pro100', name: '赵宁', role: '品牌运营', storeId: cloud, plan: 'Pro100' },
+    { username: 'suchuan.pro200', name: '叶澜', role: '品牌运营', storeId: cloud, plan: 'Pro200' },
+    {
+      username: 'suchuan.extra',
+      name: '夏静',
+      role: '品牌运营',
+      storeId: cloud,
+      plan: 'Plus',
+      grants: ['order:read'],
+      adjustmentLabel: '增补订单查看',
+    },
+    {
+      username: 'suchuan.limited',
+      name: '何昕',
+      role: '品牌运营',
+      storeId: cloud,
+      plan: 'Pro200',
+      revocations: ['order:read'],
+      adjustmentLabel: '收回订单管理',
+    },
     { username: 'suchuan.expired', name: '余晨', role: '品牌运营', storeId: cloud, plan: '已过期' },
   ],
   subbranch: [
@@ -24,6 +52,18 @@ export const users: Record<Scope, DemoUser[]> = {
     { username: 'hangzhou.lin', name: '林潇', role: '店长', storeId: 'hangzhou', plan: 'Ultra' },
     { username: 'shanghai.wu', name: '吴桐', role: '店长', storeId: 'shanghai', plan: 'Ultra' },
     { username: 'jinhua.read', name: '李冬', role: '只读', storeId: 'jinhua', plan: 'Plus' },
+    { username: 'jinhua.plus', name: '刘安', role: '店长', storeId: 'jinhua', plan: 'Plus' },
+    { username: 'jinhua.pro100', name: '齐霖', role: '店长', storeId: 'jinhua', plan: 'Pro100' },
+    { username: 'jinhua.pro200', name: '陆嘉', role: '店长', storeId: 'jinhua', plan: 'Pro200' },
+    {
+      username: 'jinhua.limited',
+      name: '柳音',
+      role: '店长',
+      storeId: 'jinhua',
+      plan: 'Pro200',
+      revocations: ['order:price'],
+      adjustmentLabel: '收回订单改价',
+    },
     { username: 'jinhua.expired', name: '沈静', role: '店长', storeId: 'jinhua', plan: '已过期' },
   ],
 }
@@ -31,41 +71,31 @@ export const users: Record<Scope, DemoUser[]> = {
 export const demoPassword = 'weact123'
 
 export function loginChoices(scope: Scope): Account[] {
-  return users[scope].map(({ username, name, storeId, role, plan }) => ({
+  return users[scope].map(({ username, name, storeId, role, plan, adjustmentLabel }) => ({
     username,
     password: demoPassword,
     plan,
     label: [
       scope === 'admin' ? '云总店' : storeName(storeId),
       name,
-      plan === '已过期' ? plan : role,
+      adjustmentLabel ? '手工' + adjustmentLabel : role,
     ].join(' · '),
   }))
 }
 
 export function profileFor(scope: Scope, user: DemoUser): Profile {
-  const admin = scope === 'admin'
-  const children: Menu[] = [
-    { key: 'products', title: admin ? '商品列表' : '本店商品', path: '/products' },
-  ]
-  const permissions = ['product:read']
-  const menus: Menu[] = [
-    { key: 'dashboard', title: '工作台', icon: 'dashboard', path: '/dashboard' },
-    { key: 'catalog', title: '商品管理', icon: 'products', children },
-  ]
-  if (user.role !== '只读') {
-    permissions.push('product:write')
-    if (admin) permissions.push('product:authorize')
-    permissions.push('movement:read', 'movement:create', 'movement:cancel')
-    if (!admin) permissions.push('movement:receive')
-    children.push(
-      admin
-        ? { key: 'allocate', title: '云库分拨', path: '/allocate' }
-        : { key: 'transfer', title: '区域调拨', path: '/transfer' },
-    )
-    menus.push({ key: 'movements', title: '单据记录', icon: 'movements', path: '/movements' })
+  const { username, name, role, storeId, plan } = user
+  return {
+    username,
+    name,
+    role,
+    storeId,
+    plan,
+    scope,
+    brand: '素川服饰',
+    storeName: storeName(storeId),
+    ...resolveAccess(scope, user),
   }
-  return { ...user, scope, brand: '素川服饰', storeName: storeName(user.storeId), permissions, menus }
 }
 
 // 仓库或门店有该商品的库存行即表示已授权，库存为零也保留货架记录。
@@ -74,7 +104,12 @@ export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
   branchActive: Record<string, boolean>
 }
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
-export type Ledger = { catalog: StockedProduct[]; documents: DocumentRow[]; sequence: number }
+export type Ledger = {
+  orders: Order[]
+  catalog: StockedProduct[]
+  documents: DocumentRow[]
+  sequence: number
+}
 
 type Seed = [
   code: string,
@@ -122,18 +157,24 @@ function seedProduct([number, name, category, price, picture, color, ...counts]:
       return { id: code + '-OT-' + size, size, color, stock, transit: 0 }
     })
   })
+  // 两份独立的期初数。此后分拨只扣云库，线上入库也不增加云库。
+  byStore.online = byStore[cloud].map((s) => ({ ...s, stock: Math.floor(s.stock / 4) }))
   return {
     id: code,
     code,
     name,
     category,
     price,
+    tags: number === '26103' ? ['feature', 'new'] : number === '26086' ? ['preferential'] : [],
+    warningThreshold: 3,
+    sex: '通用',
+    unit: '件',
     image: productImage(picture),
     byStore,
     description: '素川秋冬系列 · ' + color + '。建议参照水洗标护理，按平时穿着尺码选择。',
     branchActive: Object.fromEntries(
       Object.keys(byStore)
-        .filter((id) => id !== cloud)
+        .filter((id) => id !== cloud && id !== 'online')
         .map((id) => [id, active]),
     ),
     active,
@@ -186,5 +227,5 @@ export function seedLedger(): Ledger {
   add(0, 'jinhua', 'hangzhou', 1, 'received')
   add(1, cloud, 'jinhua', 2, 'received')
   add(4, cloud, 'hangzhou', 3, 'cancelled')
-  return { catalog, documents, sequence: 7 }
+  return { catalog, documents, sequence: 7, orders: seedOrders() }
 }
