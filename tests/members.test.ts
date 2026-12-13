@@ -13,7 +13,7 @@ import { profileFor, seedLedger, users } from '../packages/mocks/src/fixtures'
 import { dispatch } from '../packages/mocks/src'
 import { actOnOrder } from '../packages/mocks/src/orders'
 import { sharedLedger } from '../packages/mocks/src/ledger'
-import { handleMall } from '../packages/mocks/src/mall'
+import { handleMall } from './domain'
 import { applyRefund, claimRefund, reviewRefund } from '../packages/mocks/src/refunds'
 import {
   adjustPoints,
@@ -271,7 +271,7 @@ function shipment() {
   const created = post('/orders', {
     ...selection,
     requestId: 'member-order-01',
-    quoteKey: quote.quoteKey,
+    payment: quote.payable,
     receiver: personal.name,
     phone: personal.phone,
     address: personal.address,

@@ -11,7 +11,7 @@ import {
   type MallSelection,
 } from '@weact/api'
 import { profileFor, seedLedger, users, type Ledger } from '../packages/mocks/src/fixtures'
-import { handleMall } from '../packages/mocks/src/mall'
+import { handleMall } from './domain'
 import { actOnOrder, orderDetail } from '../packages/mocks/src/orders'
 
 const admin = profileFor('admin', users.admin[0])
@@ -34,7 +34,7 @@ function checkout(db: Ledger, selected = selection): MallCheckout {
   return {
     ...selected,
     requestId: 'request-001',
-    quoteKey: quote(db, selected).quoteKey,
+    payment: quote(db, selected).payable,
     phone: '13900000000',
     receiver: '顾客甲',
     address: '浙江省金华市示例路 1 号',
@@ -164,7 +164,7 @@ test('校验门店、导购、规格、仅自提混单及恶意字段，拒绝�
   ]) {
     error(() => call(db, '/orders', { ...data, ...injected }), 400)
   }
-  error(() => submit(db, { ...data, quoteKey: 'stale' }), 409)
+  error(() => submit(db, { ...data, payment: 0 }), 409)
   error(() => submit(db, { ...data, items: [coat, { ...jeans, quantity: 99 }] }), 409)
   assert.deepEqual(db, before)
 })

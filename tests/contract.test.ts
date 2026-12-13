@@ -77,6 +77,45 @@ test('Prism 使用的请求示例与各状态码响应示例均符合 OpenAPI', 
   }
 })
 
+async function buy(
+  mall: MallApi,
+  s: { storeId: string; items: { productId: string; skuId: string; quantity: number }[] },
+  requestId: string,
+  useCouponId?: string,
+) {
+  const address =
+    (await mall.addresses())[0] ??
+    (
+      await mall.createAddress({
+        receiver: '许宁',
+        phone: '13900000001',
+        province: '浙江省',
+        city: '金华市',
+        district: '婺城区',
+        detail: '示例路1号',
+        isDefault: true,
+      })
+    )[0]
+  const [item] = s.items
+  const added = await mall.trade.add(s.storeId, item.productId, item.skuId, item.quantity)
+  const body = {
+    items: [{ cartid: added.cart_id, amount: added.amount }],
+    deliveryType: 0 as const,
+    customerAddressId: address.id,
+    useCouponId,
+  }
+  const price = await mall.trade.quote(s.storeId, body)
+  const receipt = await mall.trade.confirm(s.storeId, {
+    ...body,
+    requestId,
+    payment: price.pay_indeed,
+    payType: 2,
+    specialMark: '工作日送货',
+  })
+  const order = await mall.order(receipt.order_id)
+  assert.equal(order.payable, price.pay_indeed)
+  return order
+}
 test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照', async (t) => {
   // 固定示例活动的有效时间，后续推进到申领时刻，不修改账本中的申请记录。
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-13T04:00:00Z') })
@@ -87,6 +126,22 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     return async (config) => {
       const url = config.baseURL! + config.url!
       const method = config.method!
+      if (!url.startsWith('/api/')) {
+        const packet = await dispatch(
+          scope,
+          {
+            method,
+            path: config.url!,
+            authorization: config.headers.Authorization?.toString(),
+            csrf: config.headers.get('X-CSRF-Token')?.toString(),
+            contentType: config.headers.get('Content-Type')?.toString(),
+            body: config.data,
+          },
+          storage,
+        )
+        assert.equal(packet.status, 200)
+        return { ...packet, config, headers: {}, statusText: 'OK' }
+      }
       const path = Object.keys(paths).find(
         (template) =>
           template.startsWith('/api/wemall/') === (scope === 'wemall') &&
@@ -241,17 +296,8 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     items: [{ productId: coat.id, skuId: medium.id, quantity: 1 }],
   }
   const initialBalance = (await mall.memberCenter()).member.points
-  const quote = await mall.quote(selection)
-  const order = await mall.submit({
-    ...selection,
-    requestId: 'contract-001',
-    quoteKey: quote.quoteKey,
-    receiver: '许宁',
-    phone: '13900000001',
-    address: '浙江省金华市婺城区示例路1号',
-    buyerNote: '工作日送货',
-  })
-  assert.equal(order.payable, quote.payable)
+  const order = await buy(mall, selection, 'contract-001')
+  assert.equal(order.payable, 1299)
   assert.equal((await mall.orders())[0].id, order.id)
   const paid = await mall.mockPay(order.id, order.version)
   const accepted = await branch.actOnOrder(order.id, { type: 'accept', version: paid.version })
@@ -308,19 +354,11 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     assert.ok(!(field in offer))
   }
   assert.equal((await admin.stopCoupon(campaign.id)).status, 'stopped')
-  const discount = await mall.quote({ ...selection, couponId: ticket.id })
+  const submitDiscount = (requestId: string) => buy(mall, selection, requestId, ticket.id)
+  const locked = await submitDiscount('contract-002')
+  const discount = locked
   assert.equal(discount.coupon?.amount, 50)
   assert.equal(discount.payable, 1249)
-  assert.equal(discount.couponOptions?.find((o) => o.id === ticket.id)?.amount, 50)
-  const submitDiscount = (requestId: string) =>
-    mall.submit({
-      ...spec.components.schemas.MallCheckout.example,
-      ...selection,
-      requestId,
-      couponId: ticket.id,
-      quoteKey: discount.quoteKey,
-    })
-  const locked = await submitDiscount('contract-002')
   const ticketStatus = async () =>
     (await mall.wallet(storeId)).tickets.find((t) => t.id === ticket.id)?.status
   assert.equal(await ticketStatus(), 'locked')
@@ -382,8 +420,13 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
       .map((op) => op.operationId)
       .filter(Boolean),
   )
-  const mallIds = Object.keys(mall).map((key) => 'mall' + key[0].toUpperCase() + key.slice(1))
-  assert.deepEqual(operations.sort(), [...Object.keys(admin), ...mallIds].sort())
+  const mallIds = Object.keys(mall)
+    .filter((k) => k !== 'trade')
+    .map((key) => 'mall' + key[0].toUpperCase() + key.slice(1))
+  assert.deepEqual(
+    operations.sort(),
+    [...Object.keys(admin).filter((k) => k !== 'postage'), ...mallIds].sort(),
+  )
   assert.deepEqual([...seen].sort(), operations)
 })
 
@@ -435,18 +478,14 @@ test('对照订单写接口的错误契约，拒绝未登录、只读、越店�
   await request('jinhua.chen', 'O-1001', { ...action, version: 2 }, 409)
 })
 
-test('商城契约拒绝错误身份、额外报价字段、越权订单和过期报价', async () => {
+test('商城契约拒绝错误身份和越权订单', async () => {
   const storage = new MemoryStorage()
-  const selection = spec.components.schemas.MallSelection.example
-  const checkout = spec.components.schemas.MallCheckout.example
   const cases = [
     { path: '/stores', method: 'get', status: 401, token: 'admin-demo' },
-    { path: '/quote', method: 'post', status: 400, body: { ...selection, payable: 1 } },
     { path: '/orders/{id}', method: 'get', status: 404 },
-    { path: '/orders', method: 'post', status: 409, body: { ...checkout, quoteKey: 'outdated' } },
   ]
   for (const sample of cases) {
-    const { path, method, status, body } = sample
+    const { path, method, status } = sample
     const operation = paths['/api/wemall' + path][method]
     const packet = await dispatch(
       'wemall',
@@ -454,7 +493,6 @@ test('商城契约拒绝错误身份、额外报价字段、越权订单和过�
         method,
         path: path.replace('{id}', 'O-1001'),
         authorization: 'Bearer ' + (sample.token ?? 'wemall-demo'),
-        body: JSON.stringify(body),
       },
       storage,
     )
@@ -478,17 +516,6 @@ test('商品字段、顾客选购和订单响应的边界值不能绕过契约',
     { rewardPoints: -1 },
   ])
     assert.throws(() => checkBody(create, { ...product, ...change }, '非法商品'))
-  const submit = paths['/api/wemall/orders'].post.requestBody
-  const checkout = spec.components.schemas.MallCheckout.example
-  checkBody(submit, { ...checkout, guideId: '', deliveryMethod: 'pickup', address: '' }, '自提')
-  for (const change of [
-    { address: '' },
-    { requestId: 'short' },
-    { items: [] },
-    { payable: 0.01 },
-    { items: [{ ...checkout.items[0], quantity: 100 }] },
-  ])
-    assert.throws(() => checkBody(submit, { ...checkout, ...change }, '非法下单请求'))
   const customerView = paths['/api/wemall/orders/{id}'].get.responses['200']
   const order = spec.components.examples.MallUnpaid.value
   assert.throws(() => checkBody(customerView, { ...order, commission: 1 }, '商家字段'))
@@ -607,10 +634,6 @@ test('退款、验券和结算契约拒绝非法字段与伪造金额', () => {
     invalid(mall + '/orders/{id}/refund', { ...apply, ...patch })
   invalid(mall + '/orders/{id}/claim-refund', { version: 1, amount: 1 })
   invalid(mall + '/orders/{id}/cancel', { version: 1, storeId: 'jinhua' })
-  for (const patch of [{ couponId: '' }, { couponId: ['T-1', 'T-2'] }, { coupon: { amount: 1 } }]) {
-    invalid(mall + '/quote', { ...spec.components.schemas.MallSelection.example, ...patch })
-    invalid(mall + '/orders', { ...spec.components.schemas.MallCheckout.example, ...patch })
-  }
   const ticket = spec.components.examples.Ticket.value
   const claim = paths[mall + '/coupons/{id}/claim'].post
   assert.throws(() => checkBody(claim.responses[200], { ...ticket, status: 'used' }, '已用券仍有凭证'))
@@ -1107,8 +1130,11 @@ async function verifyOnlineStore(admin: MerchantApi, branch: MerchantApi, mall: 
   ])
   assert.deepEqual(await mall.guides('online'), [])
   assert.ok((await mall.wallet('online')).campaigns.every((c) => c.channel !== 'offline'))
-  const quote = await mall.quote(examples.OnlineSelection.value)
-  const order = await mall.submit({ ...examples.OnlineCheckout.value, quoteKey: quote.quoteKey })
+  const order = await buy(
+    mall,
+    { storeId: 'online', items: [{ productId: 'SC-26103', skuId: 'SC-26103-OT-M', quantity: 1 }] },
+    'online-003',
+  )
   assert.ok(!order.guideId)
   assert.ok(!(await branch.orders()).some((row) => row.id === order.id))
   const paid = await mall.mockPay(order.id, order.version)
@@ -1162,16 +1188,6 @@ test('线上云总店拒绝导购和自提，分店与只读账号不可处理�
     'jinhua-1',
     'online',
   )
-  for (const patch of [{ guideId: 'jinhua-1' }, { deliveryMethod: 'pickup' }]) {
-    await request('wemall', customer, 'post', '/quote', 'invalidBody', {
-      ...examples.OnlineSelection.value,
-      ...patch,
-    })
-    await request('wemall', customer, 'post', '/orders', 'invalidBody', {
-      ...examples.OnlineCheckout.value,
-      ...patch,
-    })
-  }
   await request('wemall', customer, 'post', '/coupons/{id}/claim', 403, { storeId: 'online' }, 'store')
   const draft = { ...schemas.RedemptionDraft.example, storeId: 'online' }
   await request('wemall', customer, 'post', '/redemptions', 'invalidBody', {

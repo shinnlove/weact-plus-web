@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CouponTicket, MallOrder, MallQuote } from '@weact/api'
 import { createMockApi } from '../packages/mocks/src/engine'
-import { dispatch } from '../packages/mocks/src'
+import { domainDispatch as dispatch } from './domain'
 import { ledgerKey, sharedLedger } from '../packages/mocks/src/ledger'
 import { MemoryStorage } from './memory'
 
@@ -32,7 +32,7 @@ async function session() {
     post('/orders', {
       ...selected,
       requestId,
-      quoteKey: quote.quoteKey,
+      payment: quote.payable,
       receiver: '演示顾客',
       phone: '13900000000',
       address: '演示路 1 号',

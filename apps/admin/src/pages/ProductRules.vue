@@ -88,7 +88,9 @@ defineExpose({ read })
       </el-form-item>
     </div>
     <p v-if="pickUp">仅限自提的商品不收取邮费。</p>
-    <p v-else-if="postage === 'template'">演示商城含模板邮费商品时，快递每单收取 8 元，到店自提免邮。</p>
+    <p v-else-if="postage === 'template'">
+      按收件省份和模板商品总重量计算快递费用，运费以结算试算为准。到店自提免邮。
+    </p>
     <h3>导购与会员</h3>
     <div class="row">
       <strong>导购提成</strong>

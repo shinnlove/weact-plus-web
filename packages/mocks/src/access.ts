@@ -191,6 +191,9 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
         ...(access.has('refund:read')
           ? [{ key: 'refunds', title: admin ? '退款审核' : '本店售后', path: '/refunds' }]
           : []),
+        ...(admin && access.has('order:write')
+          ? [{ key: 'postage', title: '邮费模板', path: '/postage' }]
+          : []),
         ...(access.has('carrier:manage')
           ? [{ key: 'carriers', title: '常用快递公司', path: '/carriers' }]
           : []),

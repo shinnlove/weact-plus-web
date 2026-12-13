@@ -3,7 +3,7 @@ import test from 'node:test'
 import { MemoryStorage } from './memory'
 import { seedLedger } from '../packages/mocks/src/fixtures'
 import { sharedLedger } from '../packages/mocks/src/ledger'
-import { dispatch } from '../packages/mocks/src'
+import { domainDispatch as dispatch } from './domain'
 import type { MallOrder, MallQuote } from '@weact/api'
 
 test('v2 同源升级保留历史订单、授权、门店库存，不从旧页面重复复制或套用新品政策', () => {
@@ -81,7 +81,7 @@ test('支付仅增加成交门店销量，不重复扣货。写盘失败不会�
   const quote = (await post('/quote', req)).data as MallQuote
   const data = {
     ...req,
-    quoteKey: quote.quoteKey,
+    payment: quote.payable,
     requestId: 'test-order-0001',
     receiver: '演示',
     phone: '13900000000',

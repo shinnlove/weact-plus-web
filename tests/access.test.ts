@@ -22,7 +22,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
 
   test(scope + ' 套餐逐档开放已实现的页面和按钮', () => {
     assert.deepEqual(paths('plus'), ['/dashboard', '/products'])
-    assert.deepEqual(paths('pro100'), [...paths('plus'), '/orders'])
+    assert.deepEqual(paths('pro100'), [...paths('plus'), '/orders', ...(admin ? ['/postage'] : [])])
     assert.ok(as('pro100').permissions.includes('order:write'))
     assert.ok(!as('pro100').permissions.includes('order:price'))
     assert.ok(as('pro200').permissions.includes('order:price'))
@@ -31,6 +31,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
       ...(admin ? ['/erp', '/allocate'] : ['/transfer']),
       '/orders',
       '/refunds',
+      ...(admin ? ['/postage'] : []),
       '/members',
       ...(admin ? ['/gifts'] : []),
       '/guides',
@@ -44,6 +45,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
       ...(admin ? ['/categories', '/erp', '/import', '/recycle', '/allocate'] : ['/transfer']),
       '/orders',
       '/refunds',
+      ...(admin ? ['/postage'] : []),
       ...(admin ? ['/carriers'] : []),
       '/coupons',
       '/members',
@@ -67,6 +69,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
     assert.deepEqual(group?.children, [
       { key: 'orders', title: admin ? '全部订单' : '本店订单', path: '/orders' },
       { key: 'refunds', title: admin ? '退款审核' : '本店售后', path: '/refunds' },
+      ...(admin ? [{ key: 'postage', title: '邮费模板', path: '/postage' }] : []),
       ...(admin ? [{ key: 'carriers', title: '常用快递公司', path: '/carriers' }] : []),
     ])
   })

@@ -46,10 +46,12 @@ async function selectItem(page: Page, id: string, action: '加入购物车' | '�
 }
 
 async function submit(page: Page, delivery: 'pickup' | 'express') {
-  await page.getByPlaceholder('收货人姓名').fill('张小雨')
-  await page.getByPlaceholder('手机号码').fill('13800009999')
-  if (delivery === 'express') await page.getByPlaceholder('详细收货地址').fill('浙江省金华市示例路 8 号')
-  const submitted = response<MallOrder>(page, 'POST', 'wemall/orders')
+  await button(page, '填入演示地址').click()
+  const submitted = page
+    .waitForResponse(
+      (r) => r.request().method() === 'GET' && /\/api\/wemall\/orders\/WM\d+$/.test(r.url()),
+    )
+    .then((r) => r.json() as Promise<MallOrder>)
   await button(page, '提交订单').click()
   const order = await submitted
   expect(order).toMatchObject({ status: 'unpaid', storeId: 'jinhua', deliveryMethod: delivery })

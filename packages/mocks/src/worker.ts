@@ -6,20 +6,35 @@ export async function startWorker(scope: MockScope) {
   ])
   const prefix = '/api/' + scope
   const worker = setupWorker(
-    http.all(location.origin + prefix + '/*', async ({ request }) => {
-      const reply = await dispatch(
-        scope,
-        {
-          method: request.method,
-          path: new URL(request.url).pathname.slice(prefix.length),
-          authorization: request.headers.get('authorization'),
-          body: await request.text(),
-        },
-        localStorage,
-      )
-      if (reply.status === 204) return new HttpResponse(null, { status: 204 })
-      return HttpResponse.json(reply.data ?? null, { status: reply.status })
-    }),
+    ...[
+      prefix + '/*',
+      '/auth/status',
+      ...(scope === 'wemall'
+        ? ['/WeMall/*', '/Home/*']
+        : scope === 'admin'
+          ? ['/Admin/OrderManageRequest/*']
+          : []),
+    ].map((pattern) =>
+      http.all(location.origin + pattern, async ({ request }) => {
+        const url = new URL(request.url)
+        const reply = await dispatch(
+          scope,
+          {
+            method: request.method,
+            path: url.pathname.startsWith(prefix + '/')
+              ? url.pathname.slice(prefix.length)
+              : url.pathname + url.search,
+            csrf: request.headers.get('X-CSRF-Token') || '',
+            contentType: request.headers.get('Content-Type') || '',
+            authorization: request.headers.get('authorization'),
+            body: await request.text(),
+          },
+          localStorage,
+        )
+        if (reply.status === 204) return new HttpResponse(null, { status: 204 })
+        return HttpResponse.json(reply.data ?? null, { status: reply.status })
+      }),
+    ),
   )
   await worker.start({
     serviceWorker: { url: new URL('./mockServiceWorker.js', document.baseURI).href },

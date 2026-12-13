@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { MapPin, ChevronRight, Truck, Store, TicketPercent, UserRoundCheck } from '@lucide/vue'
 import { Loading as VanLoading, Popup as VanPopup } from 'vant'
 import type { DeliveryAddress, MallQuote, MallSelection } from '@weact/api'
+import { quoteBody, discount } from './pricing'
 import { api, demo, productPath, orderPath, useShop } from './shop'
 import { money, errorText, addressLine } from './format'
 import PageHeader from './PageHeader.vue'
@@ -21,13 +22,13 @@ const delivery = ref<MallSelection['deliveryMethod']>(pickupOnly ? 'pickup' : 'e
 const receiver = ref('')
 const phone = ref('')
 const address = ref('')
+type Address = Omit<DeliveryAddress, 'version'>
+const saved = ref<Address>()
 const note = ref('')
 const quote = ref<MallQuote>()
 const couponId = ref('')
 const choosing = ref(false)
-const usable = computed(
-  () => quote.value?.couponOptions?.filter((o) => o.amount && !o.unavailable).length || 0,
-)
+
 const pending = ref(false)
 const saving = ref(false)
 const failure = ref('')
@@ -37,11 +38,15 @@ const selection = computed<MallSelection>(() => ({
   guideId: shop.guideId,
   deliveryMethod: delivery.value,
   ...(couponId.value ? { couponId: couponId.value } : {}),
-  items: draft?.items.map(({ productId, skuId, quantity }) => ({ productId, skuId, quantity })) || [],
+  items: draft?.items || [],
+  customerAddressId: saved.value?.id,
+  receivePersonName: receiver.value.trim(),
+  receiveMobile: phone.value.trim(),
 }))
 const picking = ref(false)
 const addressHint = ref('')
-function useAddress(row: DeliveryAddress) {
+function useAddress(row: Address) {
+  saved.value = row
   receiver.value = row.receiver
   phone.value = row.phone
   address.value = addressLine(row)
@@ -52,7 +57,7 @@ function useAddress(row: DeliveryAddress) {
 onMounted(async () => {
   if (!valid || pickupOnly) return
   try {
-    const row = (await api.addresses()).find((item) => item.isDefault)
+    const row = (await api.trade.delivery()).find((item) => item.isDefault)
     // 默认地址返回较晚时，保留顾客已输入或明确选择的收件信息。
     if (
       row &&
@@ -65,37 +70,121 @@ onMounted(async () => {
     )
       useAddress(row)
   } catch {
-    addressHint.value = '默认地址加载失败，可手填或打开地址簿重试。'
+    addressHint.value = '默认地址加载失败，请打开地址簿重试。'
   }
 })
-function fillExample() {
-  if (!demo) return
-  receiver.value = '示例顾客'
-  phone.value = '13900000000'
-  address.value = '浙江省金华市示例区样本路 1 号演示楼 101 室'
-  formError.value = ''
+const ready = computed(() =>
+  delivery.value === 'express'
+    ? !!saved.value
+    : !!receiver.value.trim() && /^[+0-9 ()-]{6,18}$/.test(phone.value.trim()),
+)
+watch(delivery, (d) => {
+  if (d === 'express') {
+    if (saved.value) useAddress(saved.value)
+    else {
+      receiver.value = ''
+      phone.value = ''
+    }
+  }
+})
+const filling = ref(false)
+async function fillExample() {
+  if (!demo || filling.value) return
+  const example = {
+    receiver: '示例顾客',
+    phone: '13900000000',
+    province: '浙江省',
+    city: '金华市',
+    district: '示例区',
+    detail: '样本路 1 号演示楼 101 室',
+    isDefault: false,
+  }
+  if (delivery.value === 'pickup') {
+    receiver.value = example.receiver
+    phone.value = example.phone
+    return
+  }
+  filling.value = true
+  try {
+    const find = (rows: Address[]) =>
+      rows.find(
+        (a) =>
+          a.detail === example.detail &&
+          a.phone === example.phone &&
+          a.province === example.province &&
+          a.receiver === example.receiver,
+      )
+    const row = find(await api.trade.delivery()) ?? find(await api.createAddress(example))
+    if (row && !saving.value && delivery.value === 'express') useAddress(row)
+  } catch (e) {
+    formError.value = errorText(e)
+  } finally {
+    filling.value = false
+  }
 }
 let revision = 0
 async function price() {
   if (!valid || saving.value) return
   const current = ++revision
   quote.value = undefined
+  if (!ready.value) {
+    pending.value = false
+    failure.value = ''
+    return
+  }
   pending.value = true
   failure.value = ''
   formError.value = ''
   try {
-    const [result, staff] = await Promise.all([
-      api.quote(selection.value),
-      shop.online ? [] : api.guides(shop.storeId),
+    const [fees, staff, wallet] = await Promise.all([
+      api.trade.quote(shop.storeId, quoteBody(selection.value)),
+      shop.online || !demo ? [] : api.guides(shop.storeId),
+      couponId.value && demo ? api.wallet(shop.storeId) : undefined,
     ])
     if (current !== revision) return
     // 另一端改绑或停用后必须由顾客确认最新选择，不能把当前订单悄悄计给其他导购。
     const active = staff.find((g) => g.storeId === shop.storeId && g.selected)
-    if (active?.id !== shop.guide?.id || active?.name !== shop.guide?.name)
+    if (demo && (active?.id !== shop.guide?.id || active?.name !== shop.guide?.name))
       throw new Error('本店导购已变动，请点击导购重新确认')
-    if ((result.coupon?.id || '') !== couponId.value)
-      throw new Error('优惠券信息已变化，请重新选券或取消用券')
-    quote.value = result
+    const ticket = wallet?.tickets.find((t) => t.id === couponId.value)
+    const items = selection.value.items.map(({ productId, skuId, quantity }) => {
+      const product = shop.catalog.get(productId)
+      const sku = product?.skus.find((s) => s.id === skuId)
+      if (!sku || !product) throw new Error('商品已变化，请返回购物车刷新')
+      return {
+        productId,
+        skuId,
+        quantity,
+        name: product.name,
+        code: product.code,
+        image: product.image,
+        color: sku.color,
+        size: sku.size,
+        unitPrice: product.price,
+        rewardPoints: product.rewardPoints * quantity,
+      }
+    })
+    if (
+      items.reduce((n, item) => n + Math.round(item.unitPrice * 100) * item.quantity, 0) !==
+      Math.round(fees.total_price * 100)
+    )
+      throw new Error('商品价格已变化，请返回购物车刷新后重新选择')
+    quote.value = {
+      items,
+      subtotal: fees.total_price,
+      freight: fees.express_fee,
+      payable: fees.pay_indeed,
+      rewardPoints: items.reduce((n, i) => n + i.rewardPoints, 0),
+      ...(couponId.value
+        ? {
+            coupon: {
+              id: couponId.value,
+              name: ticket?.campaign.name ?? '优惠券',
+              amount: discount(fees),
+            },
+          }
+        : {}),
+    }
   } catch (e) {
     if (current === revision) failure.value = errorText(e)
   } finally {
@@ -125,8 +214,8 @@ async function submit() {
     formError.value = '请填写收货人姓名'
     return
   }
-  if (!/^1[3-9]\d{9}$/.test(phone.value.trim())) {
-    formError.value = '请填写 11 位手机号码'
+  if (!/^[+0-9 ()-]{6,18}$/.test(phone.value.trim())) {
+    formError.value = '请核对自提联系方式'
     return
   }
   if (delivery.value === 'express' && !address.value.trim()) {
@@ -136,17 +225,30 @@ async function submit() {
   saving.value = true
   formError.value = ''
   try {
-    const order = await api.submit({
-      ...selection.value,
+    if (!shop.online && demo) {
+      const active = (await api.guides(shop.storeId)).find((g) => g.selected)
+      if (active?.id !== shop.guide?.id || active?.name !== shop.guide?.name)
+        throw Object.assign(new Error('本店专属导购已变更，请重新选择'), { status: 409 })
+    }
+    if (delivery.value === 'express') {
+      const current = (await api.trade.delivery()).find((r) => r.id === saved.value?.id)
+      if (
+        !current ||
+        current.receiver !== receiver.value ||
+        current.phone !== phone.value ||
+        addressLine(current) !== address.value
+      )
+        throw Object.assign(new Error('收货地址已变更，请重新选择'), { status: 409 })
+    }
+    const order = await api.trade.confirm(shop.storeId, {
+      ...quoteBody(selection.value),
       requestId: draft.requestId,
-      quoteKey: quote.value.quoteKey,
-      receiver: receiver.value.trim(),
-      phone: phone.value.trim(),
-      address: delivery.value === 'pickup' ? '' : address.value.trim(),
-      buyerNote: note.value.trim(),
+      payment: quote.value.payable,
+      payType: 2,
+      specialMark: note.value.trim(),
     })
     shop.finish(draft)
-    await router.replace(orderPath(order.id))
+    await router.replace(orderPath(order.order_id))
   } catch (e) {
     if ((e as { status?: number }).status === 409) {
       quote.value = undefined
@@ -200,7 +302,7 @@ async function submit() {
           </button>
         </div>
         <div v-if="delivery === 'express'" class="split">
-          <span class="muted">{{ addressHint || '可手填或选择已保存的地址' }}</span>
+          <span class="muted">{{ addressHint || '从地址簿选择或新增收货地址' }}</span>
           <button class="link" type="button" :disabled="saving" @click="picking = true">
             <MapPin :size="15" />地址簿<ChevronRight :size="14" />
           </button>
@@ -212,23 +314,26 @@ async function submit() {
         <label
           >收货人<input
             :disabled="saving"
+            :readonly="delivery === 'express'"
             v-model="receiver"
             autocomplete="name"
             placeholder="收货人姓名"
-            maxlength="40"
+            maxlength="50"
         /></label>
         <label
           >联系电话<input
             :disabled="saving"
+            :readonly="delivery === 'express'"
             v-model="phone"
             autocomplete="tel"
             type="tel"
             placeholder="手机号码"
-            maxlength="11"
+            maxlength="18"
         /></label>
         <label v-if="delivery === 'express'"
           >收货地址<textarea
             :disabled="saving"
+            readonly
             v-model="address"
             autocomplete="street-address"
             placeholder="详细收货地址"
@@ -252,14 +357,17 @@ async function submit() {
             }}<ChevronRight :size="15" />
           </button>
         </div>
+        <p class="muted" v-if="!ready">
+          {{ delivery === 'express' ? '请选择收货地址后试算运费' : '请填写自提人和手机号后试算' }}
+        </p>
         <OrderLines v-if="quote" :items="quote.items" />
         <VanLoading v-else-if="pending" size="18">正在计算金额</VanLoading>
         <label
           >买家留言<input
             :disabled="saving"
             v-model="note"
-            placeholder="选填，最多 200 字"
-            maxlength="200"
+            placeholder="选填，最多 255 字"
+            maxlength="255"
         /></label>
       </section>
       <section class="panel coupons">
@@ -267,7 +375,7 @@ async function submit() {
           type="button"
           class="split"
           aria-label="选择优惠券"
-          :disabled="saving || pending"
+          :disabled="saving || pending || !ready"
           @click="choosing = true"
         >
           <span class="row"><TicketPercent :size="17" />优惠券</span>
@@ -277,7 +385,7 @@ async function submit() {
               <strong>−{{ money(quote.coupon.amount) }}</strong>
             </template>
             <template v-else-if="failure && couponId">重新选券</template>
-            <template v-else>{{ usable ? usable + ' 张可用' : '领券 / 选券' }}</template>
+            <template v-else>领券 / 选券</template>
             <ChevronRight :size="15" />
           </span>
         </button>
@@ -307,7 +415,7 @@ async function submit() {
           <div>
             应付　<strong class="price">{{ quote ? money(quote.payable) : '—' }}</strong>
           </div>
-          <button class="button" :disabled="!quote || pending || saving" type="submit">
+          <button class="button" :disabled="!quote || pending || filling || saving" type="submit">
             {{ saving ? '提交中…' : '提交订单' }}
           </button>
         </div>

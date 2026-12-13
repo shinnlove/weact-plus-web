@@ -214,6 +214,7 @@ export type Dashboard = {
   bestsellers: { id: string; name: string; code: string; image: string; count: number }[]
 }
 export interface MerchantApi {
+  postage: ReturnType<typeof import('./trade').postageClient>
   login(username: string, password: string): Promise<Session>
   me(): Promise<Profile>
   logout(): Promise<void>

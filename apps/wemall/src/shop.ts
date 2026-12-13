@@ -55,11 +55,11 @@ function savedList<T>(key: string, valid: (entry: T) => boolean): T[] {
 function validItem(line: Item) {
   return (
     !!line &&
+    !!line.cartid &&
     typeof line.productId === 'string' &&
     typeof line.skuId === 'string' &&
-    Number.isInteger(line.quantity) &&
-    line.quantity > 0 &&
-    line.quantity <= 99
+    Number.isSafeInteger(line.quantity) &&
+    line.quantity > 0
   )
 }
 function restoreDraft(): CheckoutDraft | undefined {
@@ -111,27 +111,44 @@ export const useShop = defineStore('wemall', () => {
     cart.value.map((line) => {
       const product = catalog.value.get(line.productId)
       const sku = product?.skus.find((s) => s.id === line.skuId)
-      const limit = Math.min(sku?.stock || 0, 99)
+      const limit = sku?.stock || 0
       return { line, product, sku, limit, valid: line.quantity <= limit }
     }),
   )
 
   let refreshId = 0
+  async function readCart(id: string): Promise<CartLine[]> {
+    return (await api.trade.cart(id)).map((row) => ({
+      cartid: row.cart_id,
+      productId: row.product_id,
+      skuId: row.sku_id,
+      quantity: row.amount,
+      name: row.product_name,
+      color: row.product_color,
+      size: row.product_size,
+    }))
+  }
   async function refresh() {
     const id = storeId.value
     const revision = ++refreshId
-    const result = await api.products(id)
-    if (id === storeId.value && revision === refreshId)
+    const [result, rows] = await Promise.all([api.products(id), readCart(id)])
+    if (id === storeId.value && revision === refreshId) {
+      cart.value = rows
       products.value = result.filter((p) => p.storeId === id)
+    }
   }
   async function loadStore(id: string) {
-    const [items, sales] = await Promise.all([api.products(id), id === 'online' ? [] : api.guides(id)])
+    const [items, rows, sales] = await Promise.all([
+      api.products(id),
+      readCart(id),
+      id === 'online' ? [] : api.guides(id),
+    ])
     const assigned = sales.filter((g) => g.storeId === id)
     refreshId++
     products.value = items.filter((p) => p.storeId === id)
     guides.value = assigned
     likes.value = savedList<string>(local('favorites', id), (v) => typeof v === 'string')
-    cart.value = savedList<CartLine>(local('cart', id), validItem)
+    cart.value = rows
     storeId.value = id
     localStorage.setItem(prefix + 'store', id)
   }
@@ -178,34 +195,31 @@ export const useShop = defineStore('wemall', () => {
     saveList(local('favorites', storeId.value), likes.value)
     showToast(liked ? '已取消收藏' : '已加入我的收藏')
   }
-  function saveCart() {
-    saveList(local('cart', storeId.value), cart.value)
-  }
-  function add(product: MallProduct, skuId: string, quantity: number) {
+  async function add(product: MallProduct, skuId: string, quantity: number) {
+    const store = storeId.value
     const sku = product.skus.find((s) => s.id === skuId)
-    if (!sku || product.storeId !== storeId.value) return false
-    const line = cart.value.find((r) => r.productId === product.id && r.skuId === skuId)
-    const total = (line?.quantity || 0) + quantity
-    if (total > Math.min(sku.stock, 99)) {
-      showToast('含购物车已有数量，最多可购 ' + Math.min(sku.stock, 99) + ' 件')
-      return false
+    if (!sku || product.storeId !== store) return
+    const result = await api.trade.add(store, product.id, skuId, quantity)
+    if (storeId.value !== store) return
+    const line = {
+      cartid: result.cart_id,
+      quantity: result.amount,
+      productId: product.id,
+      skuId,
+      name: result.product_name,
+      color: sku.color,
+      size: sku.size,
     }
-    if (line) line.quantity = total
-    else
-      cart.value.unshift({
-        productId: product.id,
-        skuId,
-        quantity,
-        name: product.name,
-        color: sku.color,
-        size: sku.size,
-      })
-    saveCart()
-    return true
+    cart.value = [line, ...cart.value.filter((r) => r.cartid !== line.cartid)]
+    return line
   }
-  function remove(line: Item) {
-    cart.value = cart.value.filter((r) => r.skuId !== line.skuId || r.productId !== line.productId)
-    saveCart()
+  async function remove(line: Item) {
+    await api.trade.remove(storeId.value, line.cartid!)
+    cart.value = cart.value.filter((r) => r.cartid !== line.cartid)
+  }
+  async function update(line: Item, amount: number) {
+    await api.trade.update(storeId.value, line.cartid!, amount)
+    line.quantity = amount
   }
   function checkout(items: Item[], fromCart: boolean) {
     const requestId =
@@ -215,25 +229,22 @@ export const useShop = defineStore('wemall', () => {
       ).join('')
     draft.value = {
       storeId: storeId.value,
-      items: items.map(({ productId, skuId, quantity }) => ({ productId, skuId, quantity })),
+      items: items.map(({ cartid, productId, skuId, quantity }) => ({
+        cartid,
+        productId,
+        skuId,
+        quantity,
+      })),
       requestId,
       fromCart,
     }
     sessionStorage.setItem(prefix + 'checkout', JSON.stringify(draft.value))
   }
   function finish(submitted: CheckoutDraft) {
-    if (submitted.fromCart && submitted.storeId === storeId.value) {
-      for (const item of submitted.items) {
-        const line = cart.value.find((r) => r.productId === item.productId && r.skuId === item.skuId)
-        if (line) line.quantity -= item.quantity
-      }
-      cart.value = cart.value.filter((line) => line.quantity > 0)
-      saveCart()
-    }
-    if (draft.value?.requestId === submitted.requestId) {
-      draft.value = undefined
-      sessionStorage.removeItem(prefix + 'checkout')
-    }
+    if (submitted.storeId === storeId.value)
+      cart.value = cart.value.filter((r) => !submitted.items.some((i) => i.cartid === r.cartid))
+    draft.value = undefined
+    sessionStorage.removeItem(prefix + 'checkout')
     void refresh().catch(() => showToast('库存暂未刷新，请稍后重试'))
   }
   return {
@@ -263,7 +274,7 @@ export const useShop = defineStore('wemall', () => {
     toggleLike,
     add,
     remove,
-    saveCart,
+    update,
     checkout,
     finish,
   }

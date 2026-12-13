@@ -7,7 +7,7 @@ import { seedLedger, withSales, type Ledger } from './fixtures'
 import { fail } from './inventory'
 
 // 与旧页面并存时只向新版本写入，避免旧页面保存后覆盖领券、核销或售后记录。
-const version = 10
+const version = 11
 const keyFor = (n: number) => 'weact:demo:stock:v' + n
 export const ledgerKey = keyFor(version)
 

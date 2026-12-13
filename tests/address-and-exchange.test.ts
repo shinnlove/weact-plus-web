@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { DeliveryAddress, ExchangeSettings, MallOrder, MallQuote } from '@weact/api'
-import { dispatch } from '../packages/mocks/src'
+import { domainDispatch as dispatch } from './domain'
 import { sharedLedger } from '../packages/mocks/src/ledger'
 import { createMockApi } from '../packages/mocks/src/engine'
 import { MemoryStorage } from './memory'
@@ -80,12 +80,12 @@ test('收货地址修改与删除不改变已下单的收货快照', async () =>
     deliveryMethod: 'express',
     items: [{ skuId: 'SC-26103-OT-M', productId: 'SC-26103', quantity: 1 }],
   }
-  const { quoteKey } = (await send('POST', '/quote', selection)).data as MallQuote
+  const { payable } = (await send('POST', '/quote', selection)).data as MallQuote
   const address = '上海市静安区示例路 1 号'
   const { id } = (
     await send('POST', '/orders', {
       ...selection,
-      quoteKey,
+      payment: payable,
       requestId: 'delivery-case-1',
       receiver: row.receiver,
       phone: row.phone,

@@ -21,7 +21,7 @@ const all = computed(
   () =>
     !!chosen.value.length &&
     eligible()
-      .slice(0, 50)
+      .slice(0, 100)
       .every((r) => checked.value.includes(r.line.skuId)),
 )
 const total = computed(
@@ -44,7 +44,7 @@ function toggleAll() {
   checked.value = all.value
     ? []
     : eligible()
-        .slice(0, 50)
+        .slice(0, 100)
         .map((r) => r.line.skuId)
 }
 function toggle(row: Row) {
@@ -53,7 +53,7 @@ function toggle(row: Row) {
   if (checked.value.includes(id)) checked.value = checked.value.filter((item) => item !== id)
   else if (mode.value && row.product?.delivery !== mode.value)
     showToast('仅限自提商品请单独下单，请先取消其他勾选')
-  else if (chosen.value.length >= 50) showToast('一笔订单最多可选 50 个规格')
+  else if (chosen.value.length >= 100) showToast('一笔订单最多可选 100 个规格')
   else checked.value.push(id)
 }
 async function refresh() {
@@ -77,17 +77,25 @@ async function remove(row: Row) {
       message: '确定从购物车移除「' + row.line.name + '」？',
       confirmButtonText: '移除',
     })
-    shop.remove(row.line)
+    await shop.remove(row.line)
     checked.value = checked.value.filter((id) => id !== row.line.skuId)
-  } catch {
-    /* cancelled */
+  } catch (e) {
+    if (e instanceof Error) showToast(errorText(e))
   }
 }
-function change(row: Row, value: string | number) {
+const updating = ref(false)
+async function change(row: Row, value: string | number) {
   const n = Number(value)
   if (!Number.isInteger(n) || n < 1 || n > row.limit) return
-  row.line.quantity = n
-  shop.saveCart()
+  if (updating.value) return
+  updating.value = true
+  try {
+    await shop.update(row.line, n)
+  } catch (e) {
+    showToast(errorText(e))
+  } finally {
+    updating.value = false
+  }
 }
 function checkout() {
   if (!chosen.value.length || busy.value) return
@@ -154,6 +162,7 @@ function checkout() {
               :model-value="row.line.quantity"
               integer
               :max="row.limit"
+              :disabled="updating"
               button-size="26"
               input-width="31"
               @change="change(row, $event)"
@@ -176,7 +185,9 @@ function checkout() {
           <span>合计　</span><b class="price">{{ money(total) }}</b>
           <p class="muted">不含运费</p>
         </div>
-        <button class="button" :disabled="!pieces" @click="checkout">去结算 ({{ pieces }})</button>
+        <button class="button" :disabled="!pieces || updating" @click="checkout">
+          去结算 ({{ pieces }})
+        </button>
       </footer>
     </template>
   </main>

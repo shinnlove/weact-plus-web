@@ -1,3 +1,4 @@
+import { tradeClient } from './trade'
 import type { GiftClaim, GiftReceipt, GiftWallet } from './gifts'
 import axios, { type AxiosAdapter } from 'axios'
 import type { CouponDiscount, CouponTicket, CouponWallet, RefundApplication } from './types'
@@ -49,17 +50,21 @@ export type MallProduct = Pick<
 }
 
 export interface MallSelection {
+  customerAddressId?: string
+  receivePersonName?: string
+  receiveMobile?: string
   /** 持券编号，不接受客户端指定抵扣金额。 */
   couponId?: string
   storeId: string
   guideId: string
   deliveryMethod: 'express' | 'pickup'
-  items: { productId: string; skuId: string; quantity: number }[]
+  items: { cartid?: string; productId: string; skuId: string; quantity: number }[]
 }
 export type MallCheckout = MallSelection &
   Address & {
     requestId: string
-    quoteKey: string
+    payment: number
+    province?: string
     buyerNote?: string
   }
 export type MallOrderLine = Omit<OrderLine, 'commission'> & { rewardPoints: number }
@@ -71,7 +76,6 @@ export interface MallQuote {
   payable: number
   rewardPoints: number
   items: MallOrderLine[]
-  quoteKey: string
 }
 export type MallOrder = Pick<
   Order,
@@ -129,8 +133,7 @@ export interface MallApi {
   guides(storeId: string): Promise<MallGuide[]>
   products(storeId: string): Promise<MallProduct[]>
   product(storeId: string, id: string): Promise<MallProduct>
-  quote(data: MallSelection): Promise<MallQuote>
-  submit(data: MallCheckout): Promise<MallOrder>
+  trade: ReturnType<typeof tradeClient>
   wallet(storeId: string): Promise<CouponWallet>
   claimCoupon(id: string, storeId: string): Promise<CouponTicket>
   applyRefund(id: string, data: RefundApplication): Promise<MallOrder>
@@ -199,8 +202,7 @@ export function createMallClient(options: {
     guides: (id) => get(store(id) + '/guides'),
     products: (id) => get(store(id) + '/products'),
     product: (storeId, id) => get(store(storeId) + '/products/' + encodeURIComponent(id)),
-    quote: (data) => post('/quote', data),
-    submit: (data) => post('/orders', data),
+    trade: tradeClient(options),
     wallet: (storeId) => get(store(storeId) + '/coupons'),
     claimCoupon: (id, storeId) => post('/coupons/' + encodeURIComponent(id) + '/claim', { storeId }),
     applyRefund: (id, data) => post(order(id) + '/refund', data),

@@ -18,11 +18,11 @@ import {
   redeemCoupon,
   stopCoupon,
 } from '../packages/mocks/src/coupons'
-import { dispatch } from '../packages/mocks/src'
+import { domainDispatch as dispatch } from './domain'
 import { sharedLedger } from '../packages/mocks/src/ledger'
 import { createMockApi } from '../packages/mocks/src/engine'
 import { profileFor, seedLedger, users, type Ledger } from '../packages/mocks/src/fixtures'
-import { handleMall } from '../packages/mocks/src/mall'
+import { handleMall } from './domain'
 import { actOnOrder } from '../packages/mocks/src/orders'
 import { reviewRefund } from '../packages/mocks/src/refunds'
 import { MemoryStorage } from './memory'
@@ -68,7 +68,7 @@ function checkout(db: Ledger, couponId: string) {
   return {
     ...input,
     requestId: 'order-001',
-    quoteKey: quote(db, input).quoteKey,
+    payment: quote(db, input).payable,
     receiver: '小禾',
     phone: '13900000000',
     address: '浙江省金华市示例路 1 号',
@@ -278,21 +278,21 @@ test('提交锁券与请求重放、禁止二次改价、关单解锁、门店�
   assert.equal(db.catalog[0].byStore.jinhua[1].stock, 8)
 })
 
-test('报价绑定券与优惠金额，锁券后跨过失效时刻仍可按原单付款，退款按实付且不返券', (t) => {
+test('更换抵扣金额不同的券须重报价，锁券后跨过失效时刻仍可按原单付款，退款按实付且不返券', (t) => {
   const now = Date.now()
   t.mock.timers.enable({ apis: ['Date'], now })
   const db = seedLedger()
   const ticket = claim(db, createCoupon(db, admin, draft({ endsAt: iso(now + 1) })).id)
   const input = checkout(db, ticket.id)
-  const other = claim(db)
+  const other = claim(db, createCoupon(db, admin, draft({ value: 30 })).id)
   rejects(() => mall(db, '/orders', { ...input, couponId: other.id }), 409)
   const order = mall(db, '/orders', input) as MallOrder
   t.mock.timers.tick(1)
   const paid = mall(db, '/orders/' + order.id + '/mock-pay', { version: order.version }) as MallOrder
   assert.equal(paid.paidAmount, 1249)
   assert.equal(couponRecords(db, jinhua)[0].orderId, order.id)
-  assert.equal(coupons(db, admin)[0].used, 1)
-  assert.equal(coupons(db, admin)[0].locked, 0)
+  assert.equal(coupons(db, admin).find((c) => c.id === ticket.campaign.id)!.used, 1)
+  assert.equal(coupons(db, admin).find((c) => c.id === ticket.campaign.id)!.locked, 0)
   const pending = mall(db, '/orders/' + order.id + '/refund', {
     version: paid.version,
     reason: '撤单',

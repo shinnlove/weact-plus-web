@@ -6,13 +6,13 @@ const coupon = (page: Page, name: string) => page.getByRole('article').filter({ 
 const act = (page: Page, name: string, action: string) =>
   coupon(page, name).getByRole('button', { name: action, exact: true }).click()
 
-async function checkout(page: Page, id: string) {
+async function checkout(page: Page, id: string, size = 'M') {
   await page
     .locator('[data-product-id="' + id + '"]')
     .getByRole('link')
     .click()
   await button(page, '立即购买').click()
-  await button(page, 'M').click()
+  await button(page, size).click()
   await button(page, '确定').click()
   await button(page, '填入演示地址').click()
   await button(page, '选择优惠券').click()
@@ -44,7 +44,7 @@ test('领券后可在结算换券、撤销，未支付锁券，付款后进入�
   await expect(page.getByPlaceholder('收货人姓名')).toHaveValue('示例顾客')
 
   const result = page.waitForResponse(
-    (r) => r.request().method() === 'POST' && r.url().endsWith('/api/wemall/orders'),
+    (r) => r.request().method() === 'GET' && /\/api\/wemall\/orders\/WM\d+$/.test(r.url()),
   )
   await button(page, '提交订单').click()
   const order: MallOrder = await (await result).json()
@@ -91,7 +91,7 @@ test('另一页锁券后原报价失效，顾客可保留地址并主动取消�
 
   const other = await context.newPage()
   await other.goto('/wemall/')
-  await checkout(other, 'SC-26103')
+  await checkout(other, 'SC-26103', 'L')
   await act(other, '金华新客礼', '使用')
   await button(other, '提交订单').click()
   await expect(other).toHaveURL(/#\/orders\/WM\d+$/)

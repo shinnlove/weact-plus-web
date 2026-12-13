@@ -44,7 +44,11 @@ export const accounts: Record<Scope, Account[]> = {
   subbranch: loginChoices('subbranch'),
 }
 
-export function createMockApi(scope: Scope, token: () => string, storage: Storage): MerchantApi {
+export function createMockApi(
+  scope: Scope,
+  token: () => string,
+  storage: Storage,
+): Omit<MerchantApi, 'postage'> {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
   function current(permission?: string) {

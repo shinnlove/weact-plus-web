@@ -24,7 +24,7 @@ try {
   await expect(cards).toHaveCount(rows.length)
   await button(page, '本批新增').click()
   await expect(cards).toHaveCount(rows.filter((row) => row[4]).length)
-  await page.locator('#query').fill('v07 分类')
+  await page.locator('#query').fill('v11 邮费')
   await expect(cards).toHaveCount(1)
   await page.locator('#clear').click()
   // 仅具备 Plus 权限的账号即使从目录选择分类管理也不能越过服务端菜单。
