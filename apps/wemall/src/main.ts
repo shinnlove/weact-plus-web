@@ -29,6 +29,7 @@ import Redeem from './Redeem.vue'
 import Redemptions from './Redemptions.vue'
 import Support from './Support.vue'
 import OrderReviews from './OrderReviews.vue'
+import Gifts from './Gifts.vue'
 import Points from './Points.vue'
 import Addresses from './Addresses.vue'
 import Guides from './Guides.vue'
@@ -49,6 +50,7 @@ const router = appRouter('wemall', {
     { path: '/redemptions', component: Redemptions, meta: { title: '积分兑换单' } },
     { path: '/support', component: Support, meta: { title: '在线客服' } },
     { path: '/reviews/:id', component: OrderReviews, meta: { title: '订单评价' } },
+    { path: '/gifts', component: Gifts, meta: { title: '礼品活动' } },
     { path: '/points', component: Points, meta: { title: '会员卡与积分' } },
     { path: '/addresses', component: Addresses, meta: { title: '收货地址' } },
     { path: '/guides', component: Guides, meta: { title: '我的导购' } },

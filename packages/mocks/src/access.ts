@@ -9,6 +9,7 @@ const pro200 = [
   'support:read',
   'review:read',
   'member:read',
+  'gift:read',
   'guide:read',
   'order:price',
   'refund:read',
@@ -28,6 +29,7 @@ const ultra = [
   'member:write',
   'member:points',
   'member:program',
+  'gift:manage',
   'guide:write',
   'category:write',
   'product:import',
@@ -56,6 +58,8 @@ const adminOnly = new Set<Permission>([
   'member:points',
   'member:program',
   'category:write',
+  'gift:read',
+  'gift:manage',
   'product:authorize',
   'product:erp',
   'product:import',
@@ -71,6 +75,7 @@ const readOnly = new Set<Permission>([
   'review:read',
   'guide:read',
   'member:read',
+  'gift:read',
   'product:read',
   'order:read',
   'refund:read',
@@ -133,10 +138,12 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('product:recycle')
   }
   if (!permissions.has('member:read')) {
+    permissions.delete('gift:read')
     permissions.delete('member:write')
     permissions.delete('member:program')
     permissions.delete('member:points')
   }
+  if (!permissions.has('gift:read')) permissions.delete('gift:manage')
   if (!permissions.has('guide:read')) permissions.delete('guide:write')
   if (!permissions.has('support:read')) {
     permissions.delete('support:reply')
@@ -207,6 +214,7 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
       if (access.has('product:write'))
         children.push({ key: 'points-products', title: '积分商品', path: '/points-products' })
     }
+    if (access.has('gift:read')) children.push({ key: 'gifts', title: '礼品活动', path: '/gifts' })
     menus.push({ key: 'membership', title: '会员管理', icon: 'members', children })
   }
   if (access.has('guide:read'))

@@ -33,6 +33,7 @@ const labels = {
   adjust: '人工调整',
   earn: '订单返分',
   refund: '退款冲回',
+  gift: '礼品兑换',
   redeem: '积分兑换',
   return: '兑换退回',
 }
@@ -299,7 +300,18 @@ function exportRecords() {
                 >{{ row.orderNumber }}</el-button
               >
               <el-button
-                v-else-if="row.orderNumber && viewOrders && !['redeem', 'return'].includes(row.type)"
+                v-else-if="
+                  row.orderNumber && row.type === 'gift' && profile.permissions.includes('gift:read')
+                "
+                link
+                type="primary"
+                @click="router.push({ path: '/gifts', query: { id: row.orderNumber } })"
+                >{{ row.orderNumber }}</el-button
+              >
+              <el-button
+                v-else-if="
+                  row.orderNumber && viewOrders && !['redeem', 'return', 'gift'].includes(row.type)
+                "
                 link
                 type="primary"
                 @click="openOrder(row.orderNumber)"

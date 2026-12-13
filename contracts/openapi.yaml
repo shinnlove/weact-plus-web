@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.8.0
+  version: 1.9.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
@@ -2173,6 +2173,182 @@ paths:
         '204': { description: 已重置 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/gifts:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: gifts
+      summary: 总店按 gift:read 查看礼品活动及脱敏记录，不返回兑换码
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GiftBoard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+    post:
+      operationId: createGift
+      summary: 总店按 gift:manage 发布活动，同账号请求号重试不重复创建
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GiftDraft' }
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GiftCampaign' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/gifts/{id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^GA[A-F0-9]{2,16}$' }
+    post:
+      operationId: stopGift
+      summary: 总店按 gift:manage 永久停止领取，已兑换凭证继续有效
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GiftStop' }
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GiftCampaign' }
+              example:
+                {
+                  id: GA01,
+                  name: 素川帆布手提袋,
+                  points: 120,
+                  total: 30,
+                  description: 品牌服务台领取,
+                  image: '',
+                  claimed: 1,
+                  active: false,
+                  version: 3,
+                }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/gift-claims/{id}/check:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^GF[A-F0-9]{16}$' }
+    post:
+      operationId: checkGift
+      summary: 总店按 gift:manage 核对凭证号和兑换码，通过后查看领取时联系方式
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GiftCheck' }
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerifiedGift' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/gift-claims/{id}/issue:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^GF[A-F0-9]{16}$' }
+    post:
+      operationId: issueGift
+      summary: 总店按 gift:manage 再验版本和兑换码，确认发放后兑换码失效
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GiftIssue' }
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GiftRecord' }
+              example:
+                {
+                  id: GF1011223344556677,
+                  giftId: GA01,
+                  name: 素川帆布手提袋,
+                  points: 120,
+                  version: 2,
+                  claimedAt: '2026-12-13T02:10:00Z',
+                  memberName: 顾客小禾,
+                  cardNumber: SC20261001,
+                  maskedPhone: '138****1001',
+                  operator: 林月,
+                  issuedAt: '2026-12-13T03:10:00Z',
+                }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/gifts:
+    get:
+      operationId: mallGifts
+      summary: 查询品牌礼品、会员余额和本人兑换历史
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GiftWallet' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /api/wemall/gifts/{id}/claim:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^GA[A-F0-9]{2,16}$' }
+    post:
+      operationId: mallClaimGift
+      summary: 每份扣一次品牌积分并占一个活动名额，同一顾客使用原请求号重试不重复扣分
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GiftClaim' }
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GiftReceipt' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
 components:
   securitySchemes:
     bearerAuth:
@@ -4057,11 +4233,15 @@ components:
       properties:
         id: { type: string, minLength: 1 }
         at: { type: string, format: date-time }
-        type: { type: string, enum: [opening, adjust, earn, refund, redeem, return] }
+        type: { type: string, enum: [opening, adjust, earn, refund, redeem, return, gift] }
         delta: { type: integer }
         balance: { type: integer }
         reason: { type: string }
-        orderNumber: { type: string, description: 订单关联流水传订单号，积分兑换及退回传兑换单号 }
+        orderNumber:
+          {
+            type: string,
+            description: 订单关联流水传订单号，积分兑换及退回传兑换单号，礼品兑换传 GF 凭证号,
+          }
         operator: { type: string }
       oneOf:
         - properties:
@@ -4076,6 +4256,11 @@ components:
             type: { enum: [return] }
             delta: { minimum: 1 }
             orderNumber: { pattern: '^RD[A-F0-9]{16}$' }
+        - required: [orderNumber]
+          properties:
+            type: { enum: [gift] }
+            delta: { maximum: -1 }
+            orderNumber: { pattern: '^GF[A-F0-9]{16}$' }
     MallPointsEntry:
       description: 顾客只能看到业务说明，隐藏操作员、内部调整原因
       allOf:
@@ -4083,7 +4268,11 @@ components:
         - type: object
           not: { required: [operator] }
           properties:
-            reason: { type: string, enum: [期初积分, 品牌调整, 订单签收, 退款冲回, 积分兑换, 兑换退回] }
+            reason:
+              {
+                type: string,
+                enum: [期初积分, 品牌调整, 订单签收, 退款冲回, 积分兑换, 兑换退回, 礼品兑换],
+              }
     MemberCenter:
       type: object
       additionalProperties: false
@@ -4639,6 +4828,205 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/MallOrderLine' }
+    GiftNumber:
+      type: integer
+      minimum: 1
+      maximum: 999999
+    GiftRequestId:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{8,80}$'
+    GiftCode:
+      type: string
+      pattern: '^[A-F0-9]{10}$'
+    GiftImage:
+      type: string
+      maxLength: 350000
+      pattern: '^$|^data:image/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$'
+      description: 可留空，非空时解码后不超过 256 KiB
+    GiftDraft:
+      type: object
+      additionalProperties: false
+      required: [requestId, name, points, total, description, image]
+      properties:
+        requestId: { $ref: '#/components/schemas/GiftRequestId' }
+        name: { type: string, pattern: '\S', minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 300 }
+        points: { $ref: '#/components/schemas/GiftNumber' }
+        total: { $ref: '#/components/schemas/GiftNumber' }
+        image: { $ref: '#/components/schemas/GiftImage' }
+      example:
+        {
+          requestId: create-gift-001,
+          name: 素川帆布手提袋,
+          points: 120,
+          total: 30,
+          description: 品牌服务台领取,
+          image: '',
+        }
+    GiftCampaign:
+      type: object
+      additionalProperties: false
+      required: [id, version, active, claimed, name, description, image, points, total]
+      properties:
+        id: { type: string, pattern: '^GA[A-F0-9]{2,16}$' }
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        active: { type: boolean }
+        claimed: { type: integer, minimum: 0 }
+        name: { type: string, pattern: '\S', maxLength: 60 }
+        description: { type: string, maxLength: 300 }
+        points: { $ref: '#/components/schemas/GiftNumber' }
+        total: { $ref: '#/components/schemas/GiftNumber' }
+        image: { $ref: '#/components/schemas/GiftImage' }
+      example:
+        {
+          id: GA01,
+          name: 素川帆布手提袋,
+          points: 120,
+          total: 30,
+          description: 品牌服务台领取,
+          image: '',
+          claimed: 0,
+          active: true,
+          version: 1,
+        }
+    GiftStop:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+      example: { version: 2 }
+    GiftClaim:
+      type: object
+      additionalProperties: false
+      required: [requestId, version, expectedPoints]
+      properties:
+        requestId: { $ref: '#/components/schemas/GiftRequestId' }
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        expectedPoints: { $ref: '#/components/schemas/GiftNumber' }
+      example: { requestId: gift-claim-001, version: 1, expectedPoints: 120 }
+    GiftCheck:
+      type: object
+      additionalProperties: false
+      required: [code, version]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        code: { $ref: '#/components/schemas/GiftCode' }
+      example: { code: A1B2C3D4E5, version: 1 }
+    GiftIssue:
+      type: object
+      additionalProperties: false
+      required: [code, version, confirmed]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        code: { $ref: '#/components/schemas/GiftCode' }
+        confirmed: { type: boolean, enum: [true] }
+      example: { code: A1B2C3D4E5, version: 1, confirmed: true }
+    GiftReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, version, giftId, name, points, claimedAt, description, image]
+      properties:
+        description: { type: string, maxLength: 300 }
+        image: { $ref: '#/components/schemas/GiftImage' }
+        id: { type: string, pattern: '^GF[A-F0-9]{16}$' }
+        giftId: { type: string, pattern: '^GA[A-F0-9]{2,16}$' }
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        name: { type: string, minLength: 1 }
+        points: { $ref: '#/components/schemas/GiftNumber' }
+        claimedAt: { type: string, format: date-time }
+        issuedAt: { type: string, format: date-time }
+        code: { $ref: '#/components/schemas/GiftCode' }
+      oneOf:
+        - required: [issuedAt]
+        - required: [code]
+      example:
+        &GiftReceiptSample {
+          description: 品牌服务台领取,
+          image: '',
+          id: GF1011223344556677,
+          giftId: GA01,
+          name: 素川帆布手提袋,
+          points: 120,
+          version: 1,
+          claimedAt: '2026-12-13T02:10:00Z',
+          code: A1B2C3D4E5,
+        }
+    GiftRecord:
+      type: object
+      additionalProperties: false
+      required: [id, version, giftId, name, points, claimedAt, memberName, cardNumber, maskedPhone]
+      properties:
+        id: { type: string, pattern: '^GF[A-F0-9]{16}$' }
+        giftId: { type: string, pattern: '^GA[A-F0-9]{2,16}$' }
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        name: { type: string, minLength: 1 }
+        points: { $ref: '#/components/schemas/GiftNumber' }
+        claimedAt: { type: string, format: date-time }
+        issuedAt: { type: string, format: date-time }
+        memberName: { type: string }
+        cardNumber: { type: string }
+        maskedPhone: { type: string, pattern: '^\d{3}\*{4}\d{4}$' }
+        operator: { type: string }
+      oneOf:
+        - required: [issuedAt, operator]
+        - not: { anyOf: [{ required: [issuedAt] }, { required: [operator] }] }
+      example:
+        &GiftRecordSample {
+          id: GF1011223344556677,
+          giftId: GA01,
+          name: 素川帆布手提袋,
+          points: 120,
+          version: 1,
+          claimedAt: '2026-12-13T02:10:00Z',
+          memberName: 顾客小禾,
+          cardNumber: SC20261001,
+          maskedPhone: '138****1001',
+        }
+    VerifiedGift:
+      type: object
+      additionalProperties: false
+      required: [record, phone, address]
+      properties:
+        record: { $ref: '#/components/schemas/GiftRecord' }
+        phone: { $ref: '#/components/schemas/Phone' }
+        address: { type: string }
+      example: { record: *GiftRecordSample, phone: '13800061001', address: '' }
+    GiftBoard:
+      type: object
+      additionalProperties: false
+      required: [activities, claims]
+      properties:
+        activities: { type: array, items: { $ref: '#/components/schemas/GiftCampaign' } }
+        claims: { type: array, items: { $ref: '#/components/schemas/GiftRecord' } }
+      example:
+        activities:
+          - &giftExample {
+              id: GA01,
+              name: 素川帆布手提袋,
+              points: 120,
+              total: 30,
+              description: 品牌服务台领取,
+              image: '',
+              claimed: 1,
+              active: true,
+              version: 2,
+            }
+        claims: [*GiftRecordSample]
+    GiftWallet:
+      type: object
+      additionalProperties: false
+      required: [activities, claims, balance, enabled]
+      properties:
+        activities: { type: array, items: { $ref: '#/components/schemas/GiftCampaign' } }
+        claims: { type: array, items: { $ref: '#/components/schemas/GiftReceipt' } }
+        balance: { type: integer }
+        enabled: { type: boolean }
+      example:
+        activities: [*giftExample]
+        claims: [*GiftReceiptSample]
+        balance: 180
+        enabled: true
   examples:
     AdminProfile:
       value: &adminProfile
@@ -4660,6 +5048,7 @@ components:
             'support:read',
             'review:read',
             'member:read',
+            'gift:read',
             'guide:read',
             'order:price',
             'refund:read',
@@ -4675,6 +5064,7 @@ components:
             'member:write',
             'member:points',
             'member:program',
+            'gift:manage',
             'guide:write',
             'category:write',
             'product:import',
@@ -4711,6 +5101,7 @@ components:
               - { key: members, title: 全部会员, path: /members }
               - { key: points, title: 积分管理, path: /points }
               - { key: points-products, title: 积分商品, path: /points-products }
+              - { key: gifts, title: 礼品活动, path: /gifts }
           - { key: guides, title: 导购管理, icon: guides, path: /guides }
           - { key: redemptions, title: 积分兑换单, icon: redemptions, path: /redemptions }
           - { key: support, title: 在线客服, icon: support, path: /support }

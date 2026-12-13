@@ -1,5 +1,6 @@
 // A separate self-contained file per app for local design reviews without Node.
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import * as features from './features.mjs'
 const pages = {}
 for (const app of ['admin', 'subbranch', 'wemall']) {
   const dir = new URL('../apps/' + app + '/dist-demo/', import.meta.url)
@@ -23,10 +24,17 @@ for (const app of ['admin', 'subbranch', 'wemall']) {
 
 // An offline three-app review does not need a server. Keep the standalone exports too.
 const template = await readFile(new URL('./review.html', import.meta.url), 'utf8')
-const escaped = JSON.stringify(pages).replaceAll('<', '\\u003c')
+const inlineJson = (payload) => JSON.stringify(payload).replaceAll('<', '\\u003c')
+const script = await readFile(new URL('./review-navigation.js', import.meta.url), 'utf8')
+const look = await readFile(new URL('../packages/mocks/src/photos/look.webp', import.meta.url))
 const output = new URL('../dist-demo/', import.meta.url)
 await mkdir(output, { recursive: true })
 await writeFile(
   new URL('WeAct.html', output),
-  template.replace('__WEACT_PAGES__', () => escaped),
+  template
+    .replace('__LOOK__', () => 'data:image/webp;base64,' + look.toString('base64'))
+    .replace('__WEACT_FEATURES__', () => inlineJson(features))
+    .replace(' type="application/x-review"', '')
+    .replace('__WEACT_NAVIGATION__', () => script)
+    .replace('__WEACT_PAGES__', () => inlineJson(pages)),
 )

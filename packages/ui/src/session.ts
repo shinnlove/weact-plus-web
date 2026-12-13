@@ -62,10 +62,15 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
       }
     },
   })
+  // 离线功能总览允许深链。登录后仍要用当前账号实际获授的菜单重新核对入口。
+  let requested = ''
   async function login(username: string, password: string) {
     const result = await api.login(username, password)
     store.accept(result.profile, result.token)
-    await router.replace(store.allowed[0])
+    const target = requested
+    requested = ''
+    if (target && !store.allowed.includes(target)) ElMessage.warning('当前账号没有此菜单权限')
+    await router.replace(store.allowed.includes(target) ? target : store.allowed[0])
   }
   async function logout() {
     try {
@@ -86,7 +91,15 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
     }
   }
   router.beforeEach((to) => {
-    if (!store.profile) return to.path === '/login' || '/login'
+    if (!store.profile) {
+      if (
+        __WEACT_BACKEND__ === 'offline' &&
+        location.protocol === 'about:' &&
+        Object.hasOwn(pages, to.path)
+      )
+        requested = to.path
+      return to.path === '/login' || '/login'
+    }
     if (store.allowed.includes(to.path)) return true
     if (!['/login', '/dashboard'].includes(to.path)) ElMessage.warning('当前账号没有此菜单权限')
     return store.allowed[0]

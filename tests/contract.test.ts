@@ -359,6 +359,21 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   await verifyAddresses(mall)
   await verifyRedemptions(admin, branch, mall)
   await verifyOnlineStore(admin, branch, mall)
+  const gift = await admin.createGift(spec.components.schemas.GiftDraft.example)
+  const wallet = await mall.gifts()
+  const receipt = await mall.claimGift(gift.id, spec.components.schemas.GiftClaim.example)
+  assert.equal((await mall.gifts()).balance, wallet.balance - gift.points)
+  const board = await admin.gifts()
+  const visible = board.claims.find((r) => r.id === receipt.id)!
+  assert.ok(visible && !('code' in visible))
+  await admin.stopGift(gift.id, board.activities.find((g) => g.id === gift.id)!.version)
+  const token = { code: receipt.code!, version: receipt.version }
+  assert.equal((await admin.checkGift(receipt.id, token)).record.id, receipt.id)
+  assert.ok((await admin.issueGift(receipt.id, { ...token, confirmed: true })).issuedAt)
+  assert.ok(!(await mall.gifts()).claims[0].code)
+  const afterGift = await mall.memberCenter()
+  assert.equal(afterGift.entries[0].orderNumber, receipt.id)
+  assert.equal((await admin.memberPoints(afterGift.member.id))[0].type, 'gift')
   await branch.logout()
   await admin.reset()
   await admin.logout()
@@ -1314,4 +1329,43 @@ test('兑换单动作按身份与状态校验，公开评价不包含订单和�
   ]) {
     assert.throws(() => checkBody(reviews, [{ ...row, ...patch }], '公开评价'))
   }
+})
+
+test('礼品契约拒绝假名额、代扣与伪造发放，后台列表不能泄露顾客凭码', () => {
+  const schemas = spec.components.schemas
+  const create = paths['/api/{scope}/gifts'].post
+  for (const patch of [
+    { claimed: 2 },
+    { total: -1 },
+    { points: 2.5 },
+    { name: '  ' },
+    { image: 'javascript:fake' },
+  ]) {
+    assert.throws(() =>
+      checkBody(create.requestBody, { ...schemas.GiftDraft.example, ...patch }, '活动'),
+    )
+  }
+  const claim = paths['/api/wemall/gifts/{id}/claim'].post
+  for (const patch of [
+    { customerId: 'M1002' },
+    { requestId: 'short' },
+    { expectedPoints: 0 },
+    { version: 0 },
+  ]) {
+    assert.throws(() => checkBody(claim.requestBody, { ...schemas.GiftClaim.example, ...patch }, '领取'))
+  }
+  const issue = paths['/api/{scope}/gift-claims/{id}/issue'].post
+  for (const patch of [{ code: '123' }, { confirmed: false }, { operator: 'staff' }]) {
+    assert.throws(() => checkBody(issue.requestBody, { ...schemas.GiftIssue.example, ...patch }, '发放'))
+  }
+  const board = paths['/api/{scope}/gifts'].get.responses[200]
+  const leaked = { ...schemas.GiftRecord.example, code: 'FFEEDDCCAA' }
+  assert.throws(() => checkBody(board, { activities: [], claims: [leaked] }, '后台记录'))
+  assert.throws(() =>
+    checkBody(
+      claim.responses[200],
+      { ...schemas.GiftReceipt.example, issuedAt: new Date().toISOString() },
+      '已发放凭证',
+    ),
+  )
 })

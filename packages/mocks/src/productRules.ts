@@ -29,7 +29,10 @@ function decimal(value: number, name: string, min = 0, max = 999999.99) {
 const demoPictures = new Set(Array.from({ length: 6 }, (_, i) => productImage(i)))
 
 function validatePicture(value: string) {
-  if (demoPictures.has(value)) return value
+  return demoPictures.has(value) ? value : validateUpload(value)
+}
+
+export function validateUpload(value: string) {
   const invalid = '请上传不超过 256 KiB 的 PNG、JPEG 或 WebP 图片'
   if (typeof value !== 'string' || value.length > 350000) fail(400, invalid)
   const match = /^data:image\/(png|jpeg|webp);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(value)

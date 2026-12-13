@@ -1,3 +1,4 @@
+import type { GiftClaim, GiftReceipt, GiftWallet } from './gifts'
 import axios, { type AxiosAdapter } from 'axios'
 import type { CouponDiscount, CouponTicket, CouponWallet, RefundApplication } from './types'
 import type { Address, Order, OrderLine, Product, Sku, Store } from './types'
@@ -120,6 +121,8 @@ export interface MallApi {
   createAddress(data: DeliveryDraft): Promise<DeliveryAddress[]>
   updateAddress(id: string, data: DeliveryUpdate): Promise<DeliveryAddress[]>
   deleteAddress(id: string, version: number): Promise<DeliveryAddress[]>
+  gifts(): Promise<GiftWallet>
+  claimGift(id: string, data: GiftClaim): Promise<GiftReceipt>
   memberCenter(): Promise<MemberCenter>
   updateProfile(data: ProfileUpdate): Promise<MemberCenter>
   selectGuide(storeId: string, data: GuideSelection): Promise<MallGuide[]>
@@ -170,6 +173,8 @@ export function createMallClient(options: {
   const order = (id: string) => '/orders/' + encodeURIComponent(id)
   return {
     stores: () => get('/stores'),
+    gifts: () => get('/gifts'),
+    claimGift: (id, data) => post('/gifts/' + encodeURIComponent(id) + '/claim', data),
     memberCenter: () => get('/member-center'),
     updateProfile: async (data) => (await http.put('/profile', data)).data,
     redemptions: () => get('/redemptions'),
