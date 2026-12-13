@@ -4,6 +4,9 @@ import {
   Heart,
   MapPin,
   UserRoundCheck,
+  MapPinned,
+  UserRound,
+  RotateCcw,
   Wallet,
   TicketPercent,
   Package,
@@ -11,7 +14,10 @@ import {
   PackageCheck,
 } from '@lucide/vue'
 import { useShop } from './shop'
+import { useMember } from './useMember'
+import MemberCard from './MemberCard.vue'
 const shop = useShop()
+const { center, loading, failure, reload } = useMember()
 const statuses = [
   { status: 'unpaid', title: '待付款', icon: Wallet },
   { status: 'paid', title: '待发货', icon: Package },
@@ -22,11 +28,27 @@ const statuses = [
 <template>
   <main class="screen narrow">
     <header>
-      <span class="kicker">SUCHUAN</span>
-      <h1 class="display">我的素川</h1>
-      <button class="row" aria-label="切换门店" @click="shop.sheet = 'store'">
-        <MapPin :size="16" />{{ shop.store?.name }}<ChevronRight :size="15" />
-      </button>
+      <div class="split">
+        <RouterLink to="/profile" class="row stretch" aria-label="个人资料">
+          <UserRound :size="21" />
+          <h1 class="display clamp">
+            {{ center?.member.nickname || center?.member.name || '我的素川' }}
+          </h1>
+          <ChevronRight :size="14" />
+        </RouterLink>
+        <button class="row" aria-label="切换门店" @click="shop.sheet = 'store'">
+          <MapPin :size="15" />{{ shop.store?.name }}<ChevronRight :size="14" />
+        </button>
+      </div>
+      <RouterLink v-if="center" to="/points" aria-label="会员卡与积分明细">
+        <MemberCard :center="center" compact />
+      </RouterLink>
+      <div v-else class="split muted" role="status">
+        {{ failure || '正在读取会员卡…' }}
+        <button v-if="failure" class="button small outline" :disabled="loading" @click="reload">
+          重试
+        </button>
+      </div>
     </header>
     <section class="panel">
       <RouterLink class="split heading" to="/orders"
@@ -43,6 +65,12 @@ const statuses = [
       </div>
     </section>
     <section class="panel settings">
+      <RouterLink class="row" to="/profile">
+        <UserRound :size="19" /><span class="stretch">编辑个人资料</span><ChevronRight :size="16" />
+      </RouterLink>
+      <RouterLink class="row" to="/addresses">
+        <MapPinned :size="19" /><span class="stretch">收货地址</span><ChevronRight :size="16" />
+      </RouterLink>
       <RouterLink class="row" to="/coupons?tab=mine">
         <TicketPercent :size="19" /><span class="stretch">我的优惠券</span><ChevronRight :size="16" />
       </RouterLink>
@@ -50,29 +78,37 @@ const statuses = [
         ><Heart :size="19" /><span class="stretch">我的收藏</span>{{ shop.likes.length
         }}<ChevronRight :size="16"
       /></RouterLink>
-      <button class="row" aria-label="选择导购" @click="shop.sheet = 'guide'">
-        <UserRoundCheck :size="19" /><span class="stretch">专属导购</span
-        >{{ shop.guide?.name || '选择导购' }}<ChevronRight :size="16" />
-      </button>
-      <button class="row" aria-label="更换门店" @click="shop.sheet = 'store'">
-        <MapPin :size="19" /><span class="stretch">切换门店</span>{{ shop.store?.name
-        }}<ChevronRight :size="16" />
-      </button>
+      <RouterLink class="row" to="/guides" aria-label="我的导购">
+        <UserRoundCheck :size="19" /><span class="stretch">我的导购</span>
+        <small class="clamp">{{ shop.guide?.name || '选择导购' }}</small><ChevronRight :size="16" />
+      </RouterLink>
+      <RouterLink class="row" to="/orders?status=refund_pending">
+        <RotateCcw :size="19" /><span class="stretch">退款审核中</span><ChevronRight :size="16" />
+      </RouterLink>
     </section>
   </main>
 </template>
 <style scoped>
 header {
-  padding: 35px var(--edge);
+  padding: 16px var(--edge) 22px;
   background: linear-gradient(110deg, #ece4d6, #f8f3eb);
   color: #553f2c;
 }
 h1 {
-  font-size: 28px;
-  margin: 11px 0 22px;
+  font-size: 21px;
+}
+header > .split {
+  margin-bottom: 13px;
+  min-height: 44px;
 }
 header .row {
   font-size: 13px;
+  gap: 5px;
+  min-height: 40px;
+}
+.settings small {
+  font-size: 13px;
+  max-width: 48%;
 }
 .heading strong {
   font-size: 17px;
@@ -94,7 +130,7 @@ header .row {
 .settings .row {
   text-align: left;
   width: 100%;
-  min-height: 61px;
+  min-height: 54px;
   border-bottom: 1px solid var(--rule);
   color: var(--muted);
   font-size: 13px;

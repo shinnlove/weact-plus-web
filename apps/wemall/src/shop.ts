@@ -98,8 +98,8 @@ export const useShop = defineStore('wemall', () => {
   const storeId = ref('')
   const store = computed(() => stores.value.find((s) => s.id === storeId.value))
   const guides = ref<MallGuide[]>([])
-  const guideId = ref('')
-  const guide = computed(() => guides.value.find((g) => g.id === guideId.value))
+  const guide = computed(() => guides.value.find((g) => g.selected))
+  const guideId = computed(() => guide.value?.id || '')
   const products = ref<MallProduct[]>([])
   const likes = ref<string[]>([])
   const cart = ref<CartLine[]>([])
@@ -126,11 +126,9 @@ export const useShop = defineStore('wemall', () => {
   async function loadStore(id: string) {
     const [items, sales] = await Promise.all([api.products(id), api.guides(id)])
     const assigned = sales.filter((g) => g.storeId === id)
-    const prev = localStorage.getItem(local('guide', id))
     refreshId++
     products.value = items.filter((p) => p.storeId === id)
     guides.value = assigned
-    guideId.value = prev === '' ? '' : (assigned.find((g) => g.id === prev) || assigned[0])?.id || ''
     likes.value = savedList<string>(local('favorites', id), (v) => typeof v === 'string')
     cart.value = savedList<CartLine>(local('cart', id), validItem)
     storeId.value = id
@@ -164,11 +162,14 @@ export const useShop = defineStore('wemall', () => {
       loading.value = false
     }
   }
-  function selectGuide(id: string) {
-    if (id && !guides.value.some((g) => g.id === id)) return
-    guideId.value = id
-    localStorage.setItem(local('guide', storeId.value), id)
-    sheet.value = ''
+  // v04 仅在本机记录的导购作为提示。停用、解绑后不恢复，未经确认也不自动绑定。
+  function previousGuide(id: string, rows: MallGuide[]) {
+    if (rows.some((g) => g.hasPreference || g.selected)) return
+    const prev = localStorage.getItem(local('guide', id))
+    return rows.find((g) => g.storeId === id && g.id === prev)
+  }
+  function syncGuides(id: string, rows: MallGuide[]) {
+    if (id === storeId.value) guides.value = rows.filter((g) => g.storeId === id)
   }
   function toggleLike(id: string) {
     const liked = likes.value.includes(id)
@@ -255,7 +256,8 @@ export const useShop = defineStore('wemall', () => {
     start,
     refresh,
     switchStore,
-    selectGuide,
+    previousGuide,
+    syncGuides,
     toggleLike,
     add,
     remove,

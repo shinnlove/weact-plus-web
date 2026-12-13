@@ -703,6 +703,7 @@ function exportCsv() {
     <ProductEditor
       v-if="canWrite && editor"
       :api="api"
+      :can-exchange="profile.permissions.includes('member:points')"
       :product="editor.product"
       :products="products"
       @saved="applyProduct"

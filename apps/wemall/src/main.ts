@@ -24,6 +24,11 @@ import Product from './Product.vue'
 import Cart from './Cart.vue'
 import Checkout from './Checkout.vue'
 import Account from './Account.vue'
+import Profile from './Profile.vue'
+import Points from './Points.vue'
+import Addresses from './Addresses.vue'
+import Guides from './Guides.vue'
+import './account-form.css'
 import Coupons from './Coupons.vue'
 import Orders from './Orders.vue'
 
@@ -35,6 +40,10 @@ const router = appRouter('wemall', {
     { path: '/cart', component: Cart, meta: { title: '购物车', nav: true } },
     { path: '/checkout', component: Checkout, meta: { title: '确认订单' } },
     { path: '/me', component: Account, meta: { title: '我的', nav: true } },
+    { path: '/profile', component: Profile, meta: { title: '个人资料' } },
+    { path: '/points', component: Points, meta: { title: '会员卡与积分' } },
+    { path: '/addresses', component: Addresses, meta: { title: '收货地址' } },
+    { path: '/guides', component: Guides, meta: { title: '我的导购' } },
     { path: '/coupons', component: Coupons, meta: { title: '优惠券' } },
     { path: '/orders', component: Orders, meta: { title: '我的订单' } },
     { path: '/orders/:id', component: Orders, meta: { title: '订单详情' } },

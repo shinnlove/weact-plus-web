@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { House, LayoutGrid, ShoppingBag, UserRound, X, Check, Store, UserRoundCheck } from '@lucide/vue'
+import { House, LayoutGrid, ShoppingBag, UserRound, X, Check, Store } from '@lucide/vue'
 import { Popup as VanPopup } from 'vant'
 import { useShop } from './shop'
 import Notice from './Notice.vue'
+import GuidePicker from './GuidePicker.vue'
 
 const route = useRoute()
 const shop = useShop()
@@ -40,47 +41,35 @@ watch(
         <b v-if="item.path === '/cart' && shop.count">{{ shop.count > 99 ? '99+' : shop.count }}</b>
       </RouterLink>
     </nav>
+    <GuidePicker
+      v-if="shop.sheet === 'guide' && shop.store"
+      :store="shop.store"
+      @close="shop.sheet = ''"
+    />
     <VanPopup
-      :show="!!shop.sheet"
+      :show="shop.sheet === 'store'"
       position="bottom"
       class="sheet"
       :close-on-click-overlay="!shop.loading"
-      @close="shop.sheet = ''"
+      @update:show="shop.sheet = ''"
     >
       <header class="sheet-head split">
-        <h2>{{ shop.sheet === 'guide' ? '选择导购' : '切换门店' }}</h2>
+        <h2>切换门店</h2>
         <button aria-label="关闭" class="icon" :disabled="shop.loading" @click="shop.sheet = ''">
           <X :size="21" />
         </button>
       </header>
-      <template v-if="shop.sheet === 'guide'">
-        <p class="muted">{{ shop.store?.name }} · 下单时将记录您选择的导购</p>
-        <button
-          v-for="person in shop.guides"
-          :key="person.id"
-          class="pick row"
-          @click="shop.selectGuide(person.id)"
-        >
-          <UserRoundCheck :size="20" /><span class="stretch">{{ person.name }}</span
-          ><Check v-if="shop.guide?.id === person.id" :size="19" />
-        </button>
-        <button class="pick row" @click="shop.selectGuide('')">
-          <span class="stretch">暂不选择</span><Check v-if="!shop.guide" :size="19" />
-        </button>
-      </template>
-      <template v-else>
-        <p class="muted">各店库存、导购和购物车独立，切换后保留原店购物车。</p>
-        <button
-          v-for="store in shop.stores"
-          :key="store.id"
-          class="pick row"
-          :disabled="shop.loading"
-          @click="shop.switchStore(store.id)"
-        >
-          <Store :size="19" /><span class="stretch">{{ store.name }}</span
-          ><Check v-if="shop.storeId === store.id" :size="19" />
-        </button>
-      </template>
+      <p class="muted">各店库存、导购和购物车独立，切换后保留原店购物车。</p>
+      <button
+        v-for="store in shop.stores"
+        :key="store.id"
+        class="pick row"
+        :disabled="shop.loading"
+        @click="shop.switchStore(store.id)"
+      >
+        <Store :size="19" /><span class="stretch">{{ store.name }}</span
+        ><Check v-if="shop.storeId === store.id" :size="19" />
+      </button>
       <p v-if="shop.failure" class="failure">{{ shop.failure }}</p>
     </VanPopup>
   </template>

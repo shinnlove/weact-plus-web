@@ -158,6 +158,32 @@ button.plain {
   font-size: 14px;
   padding-left: 31px;
 }
+/* 桌面端长菜单按视口分配行高，保留滚动以兼容更多权限项。 */
+@media (min-width: 901px) and (max-height: 1040px) {
+  .rail.compact .brand,
+  .rail.compact .plan {
+    height: 56px;
+  }
+  .rail.compact .rail-section {
+    margin: 14px 14px 8px;
+  }
+  .rail.compact .navigation {
+    --el-menu-item-height: clamp(33px, calc((100dvh - 164px) / var(--menu-rows) - 2px), 44px);
+    --el-menu-sub-item-height: var(--el-menu-item-height);
+  }
+  .rail.compact .el-sub-menu__title,
+  .rail.compact .el-menu-item {
+    margin-bottom: 2px;
+  }
+}
+@media (min-width: 901px) and (max-height: 760px) {
+  .rail.compact .rail-section {
+    display: none;
+  }
+  .rail.compact .navigation {
+    margin-top: 6px;
+  }
+}
 .nav-bullet {
   width: 5px;
   height: 5px;

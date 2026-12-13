@@ -59,7 +59,11 @@ const collections = computed(() => {
     <div class="guide split">
       <button class="row" aria-label="选择导购" @click="shop.sheet = 'guide'">
         <UserRoundCheck :size="18" /><span class="clamp">{{
-          shop.guide ? '专属导购　' + shop.guide.name : '选择导购'
+          shop.guide
+            ? '专属导购　' + shop.guide.name
+            : shop.previousGuide(shop.storeId, shop.guides)
+              ? '确认原导购'
+              : '选择导购'
         }}</span>
         <ChevronDown :size="14" />
       </button>
