@@ -5,6 +5,8 @@ const plus = ['product:read', 'product:write'] as const
 const pro100 = [...plus, 'order:read', 'order:write'] as const
 const pro200 = [
   ...pro100,
+  'redemption:read',
+  'review:read',
   'member:read',
   'guide:read',
   'order:price',
@@ -18,6 +20,8 @@ const pro200 = [
 ] as const
 const ultra = [
   ...pro200,
+  'redemption:write',
+  'review:reply',
   'member:write',
   'member:points',
   'member:program',
@@ -52,6 +56,8 @@ const adminOnly = new Set<Permission>([
   'coupon:manage',
 ])
 const readOnly = new Set<Permission>([
+  'redemption:read',
+  'review:read',
   'guide:read',
   'member:read',
   'product:read',
@@ -82,6 +88,8 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
   // 关闭一个入口时，同时收回依赖它的动作。单独撤回改价不影响接单和发货。
   if (!permissions.has('order:read')) {
     permissions.delete('order:write')
+    permissions.delete('redemption:read')
+    permissions.delete('review:read')
     permissions.delete('guide:read')
     permissions.delete('refund:read')
   }
@@ -89,6 +97,7 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('refund:review')
   if (!permissions.has('order:write')) {
     permissions.delete('order:price')
+    permissions.delete('redemption:write')
     permissions.delete('order:cancel')
   }
   if (!permissions.has('movement:read')) {
@@ -116,6 +125,8 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('member:points')
   }
   if (!permissions.has('guide:read')) permissions.delete('guide:write')
+  if (!permissions.has('review:read')) permissions.delete('review:reply')
+  if (!permissions.has('redemption:read')) permissions.delete('redemption:write')
   return permissions
 }
 
@@ -182,6 +193,20 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
       title: admin ? '导购管理' : '本店导购',
       icon: 'guides',
       path: '/guides',
+    })
+  if (access.has('redemption:read'))
+    menus.push({
+      key: 'redemptions',
+      title: admin ? '积分兑换单' : '本店兑换单',
+      icon: 'redemptions',
+      path: '/redemptions',
+    })
+  if (access.has('review:read'))
+    menus.push({
+      key: 'reviews',
+      title: admin ? '评价管理' : '本店评价',
+      icon: 'reviews',
+      path: '/reviews',
     })
   if (access.has('movement:read')) {
     menus.push({ key: 'movements', title: '单据记录', icon: 'movements', path: '/movements' })

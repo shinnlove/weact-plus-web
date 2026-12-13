@@ -12,6 +12,12 @@ import { branches, storeName, type Ledger } from './fixtures'
 import { maskMember, memberById, requireActiveMember } from './members'
 import { fail, field } from './productRules'
 
+// 成交快照决定提成和评价资格。历史数据用 -1 表示没有专属导购。
+export function orderGuideId(order: Pick<Order, 'storeId' | 'guideId'>) {
+  const { storeId, guideId } = order
+  return guideId && guideId !== '-1' && branches.some((store) => store.id === storeId) ? guideId : ''
+}
+
 type GuideRow = GuideDraft & GuideStatus & { id: string; createdAt: string }
 type Binding = { customerId: string; storeId: string; guideId: string; selectedAt: string }
 type Change = GuideSelection & {
@@ -209,7 +215,7 @@ function present(db: Ledger, actor: Profile, row: GuideRow): Guide {
     .sort((a, b) => b.selectedAt.localeCompare(a.selectedAt))
 
   const orders = db.orders
-    .filter((o) => o.storeId === row.storeId && o.guideId === row.id)
+    .filter((o) => o.storeId === row.storeId && orderGuideId(o) === row.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const completed = orders.filter((o) => o.status === 'completed')
   const sum = (key: 'paidAmount' | 'commission') =>
@@ -299,6 +305,7 @@ function preference(db: Ledger, customerId: string, storeId: string) {
 
 /** 商城按白名单展示本店在职导购，不下发手机号、生日、工号、业绩及其他顾客信息。 */
 export function mallGuides(db: Ledger, customerId: string, storeId: string): MallGuide[] {
+  if (storeId === 'online') return []
   checkStore(storeId)
   const { binding, hasPreference } = preference(db, customerId, storeId)
   return state(db)
@@ -320,6 +327,7 @@ export function mallGuides(db: Ledger, customerId: string, storeId: string): Mal
 
 /** 同一顾客可以在不同门店分别绑定导购。选、换、解绑只改当前店，记录旧归属。 */
 export function selectGuide(db: Ledger, customerId: string, storeId: string, data: GuideSelection) {
+  if (storeId === 'online') fail(400, '线上云总店没有导购')
   checkStore(storeId)
   requireActiveMember(db, customerId)
   exact(data, ['guideId', 'previousGuideId'])

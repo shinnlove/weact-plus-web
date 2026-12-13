@@ -101,3 +101,28 @@ test('支付仅增加成交门店销量，不重复扣货。写盘失败不会�
   assert.deepEqual(get('hangzhou'), other)
   assert.equal(snapshot().mallSubmissions?.length, 1)
 })
+
+test('v5 升级延续旧会员、导购与交易，既不补写示例评价，也不回写旧账本', () => {
+  const storage = new MemoryStorage()
+  const db = seedLedger()
+  delete db.reviews
+  delete db.redemptions
+  for (const order of db.orders) delete order.reviewed
+  db.orders[0].remark = 'v05 已确认快递'
+  db.catalog[0].byStore.online[1].stock = 4
+  const original = JSON.stringify(db)
+  storage.setItem('weact:demo:stock:v5', original)
+  const { snapshot, persist } = sharedLedger(storage)
+  const next = snapshot()
+  assert.deepEqual(next.reviews ?? [], [])
+  assert.deepEqual(next.redemptions ?? [], [])
+  assert.ok(!next.orders.some((order) => order.reviewed))
+  assert.equal(next.orders[0].remark, 'v05 已确认快递')
+  assert.equal(next.catalog[0].byStore.online[1].stock, 4)
+  for (const key of ['members', 'guides', 'coupons'] as const)
+    assert.deepEqual(next[key], JSON.parse(original)[key])
+  next.orders[0].remark = 'v06 已确认收件'
+  persist(next)
+  assert.equal(snapshot().orders[0].remark, 'v06 已确认收件')
+  assert.equal(storage.getItem('weact:demo:stock:v5'), original)
+})

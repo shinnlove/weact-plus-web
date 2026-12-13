@@ -242,8 +242,10 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   assert.equal(credited.member.points, initialBalance + 20)
   assert.equal(credited.entries.find((e) => e.orderNumber === completed.number)?.type, 'earn')
 
+  // 评价后订单版本推进，商家回复不会再次改变订单版本。
+  const rated = await verifyOrderReviews(admin, branch, mall, completed.id, completed.version)
   // 收货后申请退款，分店可查询，总店验收后审核。
-  const pending = await mall.applyRefund(order.id, { version: completed.version, reason: '尺码偏小' })
+  const pending = await mall.applyRefund(order.id, { version: rated.version, reason: '尺码偏小' })
   assert.equal(pending.refund?.previousStatus, 'completed')
   for (const merchant of [branch, admin]) {
     const found = (await merchant.refunds()).find((r) => r.id === order.id)
@@ -256,6 +258,7 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     received: true,
   })
   assert.equal(reviewed.refund?.restocked, true)
+  assert.equal((await mall.orderReviews(order.id)).length, 2)
   const reversed = await mall.memberCenter()
   assert.equal(reversed.member.points, initialBalance)
   assert.equal(reversed.entries.find((e) => e.orderNumber === completed.number)?.type, 'refund')
@@ -323,6 +326,8 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   await verifyMembership(admin, branch, mall)
   await verifyGuides(admin, branch, mall)
   await verifyAddresses(mall)
+  await verifyRedemptions(admin, branch, mall)
+  await verifyOnlineStore(admin, branch, mall)
   await branch.logout()
   await admin.reset()
   await admin.logout()
@@ -662,9 +667,8 @@ async function verifyAddresses(mall: MallApi) {
   assert.ok((await mall.deleteAddress(saved.id, saved.version)).every((row) => row.id !== saved.id))
 }
 
-test('会员与导购接口限制分店范围，旧版本不得覆盖新记录', async () => {
+async function scopedRequests() {
   const storage = new MemoryStorage()
-  const { schemas } = spec.components
   async function login(scope: Scope, username: string) {
     const result = await dispatch(
       scope,
@@ -687,18 +691,22 @@ test('会员与导购接口限制分店范围，旧版本不得覆盖新记录',
     auth: string,
     method: string,
     template: string,
-    status: number,
+    expected: number | 'invalidBody',
     body?: unknown,
     id = 'demo-customer',
+    storeId = 'jinhua',
   ) {
     const prefix = scope === 'wemall' ? '/api/wemall' : '/api/{scope}'
     const op = paths[prefix + template][method]
-    checkBody(op.requestBody, body, op.operationId + ' 请求')
+    const validate = () => checkBody(op.requestBody, body, op.operationId + ' 请求')
+    const status = expected === 'invalidBody' ? 400 : expected
+    if (expected === 'invalidBody') assert.throws(validate)
+    else validate()
     const packet = await dispatch(
       scope,
       {
         method,
-        path: template.replace('{storeId}', 'jinhua').replace('{id}', id),
+        path: template.replace('{storeId}', storeId).replace('{id}', id),
         authorization: auth,
         body: JSON.stringify(body),
       },
@@ -709,6 +717,12 @@ test('会员与导购接口限制分店范围，旧版本不得覆盖新记录',
     checkBody(op.responses[status], packet.data, op.operationId + ' ' + status)
     return packet.data
   }
+  return { admin, branch, reader, customer, request }
+}
+
+test('会员与导购接口限制分店范围，旧版本不得覆盖新记录', async () => {
+  const { schemas } = spec.components
+  const { admin, branch, reader, customer, request } = await scopedRequests()
   await request('wemall', admin, 'get', '/member-center', 401)
   await request('subbranch', branch, 'get', '/members/{id}', 403)
   await request(
@@ -818,6 +832,8 @@ test('会员资料、积分、换购与地址簿均拒绝额外字段和非法�
     { exchangeRules: exchange.previous.exchangeRules },
   ])
   invalid('{scope}/guides', 'post', schemas.GuideDraft.example, [
+    { storeId: 'online' },
+    { storeId: 'cloud' },
     { phone: '139****7716' },
     { number: 'a b' },
     { commission: 1 },
@@ -864,5 +880,299 @@ test('商城导购资料和积分流水通过响应契约隔离内部信息', ()
     for (const op of [paths['/api/wemall/member-center'].get, paths['/api/wemall/profile'].put]) {
       assert.throws(() => checkBody(op.responses[200], payload, op.operationId))
     }
+  }
+})
+
+async function verifyOrderReviews(
+  admin: MerchantApi,
+  branch: MerchantApi,
+  mall: MallApi,
+  id: string,
+  version: number,
+) {
+  const rows = await mall.submitReview(id, { ...spec.components.schemas.ReviewDraft.example, version })
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ['product', 'guide'],
+  )
+  for (const row of rows) {
+    assert.equal(row.author, '匿名顾客')
+    for (const key of ['orderNumber', 'customerId', 'version']) assert.ok(!(key in row))
+  }
+  assert.deepEqual(await mall.orderReviews(id), rows)
+  const [product, guide] = rows
+  const local = await branch.reviews()
+  assert.ok(local.every((r) => r.storeId === 'jinhua'))
+  const item = local.find((r) => r.id === product.id)
+  assert.ok(item)
+  assert.deepEqual(
+    (await admin.reviews()).find((r) => r.id === product.id),
+    item,
+  )
+  const reply = '感谢反馈'
+  const replied = await branch.replyReview(item.id, { version: item.version, reply })
+  assert.equal(replied.version, item.version + 1)
+  const products = await mall.productReviews(product.storeId, product.targetId)
+  assert.equal(products.find((r) => r.id === item.id)?.reply, reply)
+  const guides = await mall.guideReviews(guide.storeId, guide.targetId)
+  assert.deepEqual(
+    guides.find((r) => r.id === guide.id),
+    guide,
+  )
+  const rated = await mall.order(id)
+  assert.equal(rated.reviewed, true)
+  assert.equal(rated.version, version + 1)
+  assert.equal((await admin.order(id)).reviewed, true)
+  return rated
+}
+
+async function verifyRedemptions(admin: MerchantApi, branch: MerchantApi, mall: MallApi) {
+  const center = await mall.memberCenter()
+  const sample = spec.components.schemas.RedemptionDraft.example
+  const offer = center.exchangeOffers.find(
+    (o) => o.storeId === sample.storeId && o.productId === sample.productId,
+  )
+  assert.ok(offer)
+  const draft = { ...sample, expectedPoints: offer.points, expectedLevel: center.member.level }
+  const created = await mall.redeemPoints(draft)
+  assert.deepEqual(await mall.redeemPoints(draft), created)
+  assert.equal((await mall.memberCenter()).member.points, center.member.points - created.points)
+  for (const client of [admin, branch, mall]) {
+    assert.deepEqual(
+      (await client.redemptions()).find((row) => row.id === created.id),
+      created,
+    )
+  }
+  const cancelled = await mall.actOnRedemption(created.id, {
+    type: 'cancel',
+    version: created.version,
+    reason: '重新选择配送方式',
+  })
+  assert.equal(cancelled.status, 'cancelled')
+  const restored = await mall.memberCenter()
+  assert.equal(restored.member.points, center.member.points)
+  for (const entries of [restored.entries, await admin.memberPoints(center.member.id)]) {
+    const relevant = entries.filter((e) => e.orderNumber === created.id)
+    assert.deepEqual(
+      relevant.map((e) => e.type),
+      ['return', 'redeem'],
+    )
+  }
+  const pickup = await mall.redeemPoints({
+    ...draft,
+    requestId: 'redeem-pickup-002',
+    deliveryMethod: 'pickup',
+    address: '',
+  })
+  const handed = await branch.actOnRedemption(pickup.id, {
+    type: 'pickup',
+    version: pickup.version,
+    confirmed: true,
+  })
+  const received = await mall.actOnRedemption(handed.id, { type: 'receive', version: handed.version })
+  assert.equal(received.status, 'completed')
+  assert.equal(received.address, '到店自提')
+
+  // 扣分后按新等级重新换算。线上兑换由云总店发货，实体分店不可见。
+  const online = await mall.redeemPoints({
+    ...sample,
+    storeId: 'online',
+    requestId: 'redeem-online-003',
+  })
+  assert.ok(!(await branch.redemptions()).some((row) => row.id === online.id))
+  const shipped = await admin.actOnRedemption(online.id, {
+    version: online.version,
+    type: 'ship',
+    carrier: '顺丰速运',
+    trackingNo: 'SF2612130002',
+  })
+  assert.equal(shipped.status, 'delivered')
+  assert.equal(
+    (await mall.actOnRedemption(online.id, { type: 'receive', version: shipped.version })).status,
+    'completed',
+  )
+}
+
+async function verifyOnlineStore(admin: MerchantApi, branch: MerchantApi, mall: MallApi) {
+  const { examples, schemas } = spec.components
+  const physical = await admin.stores()
+  assert.ok(physical.every((store) => store.id !== 'online'))
+  assert.deepEqual(await mall.stores(), [
+    ...physical,
+    { id: 'online', name: '线上云总店', region: '线上' },
+  ])
+  assert.deepEqual(await mall.guides('online'), [])
+  assert.ok((await mall.wallet('online')).campaigns.every((c) => c.channel !== 'offline'))
+  const quote = await mall.quote(examples.OnlineSelection.value)
+  const order = await mall.submit({ ...examples.OnlineCheckout.value, quoteKey: quote.quoteKey })
+  assert.ok(!order.guideId)
+  assert.ok(!(await branch.orders()).some((row) => row.id === order.id))
+  const paid = await mall.mockPay(order.id, order.version)
+  const accepted = await admin.actOnOrder(order.id, { type: 'accept', version: paid.version })
+  assert.equal(accepted.commission, 0)
+  assert.ok(!accepted.guideId && !accepted.guideName)
+  assert.ok(accepted.items.every((item) => item.commission === 0))
+  const shipped = await admin.actOnOrder(order.id, {
+    type: 'ship',
+    version: accepted.version,
+    carrier: '顺丰速运',
+    trackingNo: 'SF2612130003',
+  })
+  const received = await mall.receive(order.id, shipped.version)
+  const rows = await mall.submitReview(order.id, {
+    version: received.version,
+    anonymous: false,
+    products: schemas.ReviewDraft.example.products,
+  })
+  assert.equal(rows.length, 1)
+  const [row] = rows
+  assert.equal(row.kind, 'product')
+  assert.match(row.author, /^.\*\*$/u)
+  assert.deepEqual(
+    (await mall.productReviews('online', row.targetId)).find((r) => r.id === row.id),
+    row,
+  )
+  assert.ok(!(await branch.reviews()).some((r) => r.id === row.id))
+}
+
+test('线上云总店拒绝导购和自提，分店与只读账号不可处理线上兑换', async () => {
+  const { schemas, examples } = spec.components
+  const { admin, branch, reader, customer, request } = await scopedRequests()
+  await request(
+    'wemall',
+    customer,
+    'post',
+    '/stores/{storeId}/guides/select',
+    400,
+    schemas.GuideSelection.example,
+    undefined,
+    'online',
+  )
+  await request(
+    'wemall',
+    customer,
+    'get',
+    '/stores/{storeId}/guides/{id}/reviews',
+    404,
+    undefined,
+    'jinhua-1',
+    'online',
+  )
+  for (const patch of [{ guideId: 'jinhua-1' }, { deliveryMethod: 'pickup' }]) {
+    await request('wemall', customer, 'post', '/quote', 'invalidBody', {
+      ...examples.OnlineSelection.value,
+      ...patch,
+    })
+    await request('wemall', customer, 'post', '/orders', 'invalidBody', {
+      ...examples.OnlineCheckout.value,
+      ...patch,
+    })
+  }
+  await request('wemall', customer, 'post', '/coupons/{id}/claim', 403, { storeId: 'online' }, 'store')
+  const draft = { ...schemas.RedemptionDraft.example, storeId: 'online' }
+  await request('wemall', customer, 'post', '/redemptions', 'invalidBody', {
+    ...draft,
+    deliveryMethod: 'pickup',
+  })
+  await request('wemall', customer, 'post', '/redemptions', 409, { ...draft, expectedPoints: 1 })
+  const created = await request('wemall', customer, 'post', '/redemptions', 200, draft)
+  assert.ok(created && 'id' in created)
+  const action = '/redemptions/{id}/actions'
+  const cancel = { version: 1, type: 'cancel', reason: '库存盘点' }
+  await request('subbranch', reader, 'get', '/redemptions', 200)
+  await request('subbranch', reader, 'post', action, 403, cancel, created.id)
+  await request('subbranch', branch, 'post', action, 404, cancel, created.id)
+  await request('admin', admin, 'post', action, 409, { ...cancel, version: 2 }, created.id)
+  await request('admin', admin, 'post', action, 200, cancel, created.id)
+  await request('wemall', customer, 'post', action, 409, cancel, created.id)
+})
+
+test('评价仅订单本人可提交，回复限制门店、权限与版本', async () => {
+  const { schemas } = spec.components
+  const { admin, branch, reader, customer, request } = await scopedRequests()
+  const order = '/orders/{id}/reviews'
+  await request('wemall', admin, 'get', order, 401, undefined, 'O-1040')
+  await request('wemall', customer, 'post', order, 404, schemas.ReviewDraft.example, 'O-1040')
+  const all = await request('admin', admin, 'get', '/reviews', 200)
+  assert.ok(Array.isArray(all))
+  const local = all.find((r) => 'storeId' in r && r.storeId === 'jinhua')
+  const other = all.find((r) => 'storeId' in r && r.storeId === 'hangzhou')
+  assert.ok(local && other && 'id' in local && 'id' in other)
+  const reply = '/reviews/{id}/reply'
+  const data = schemas.ReviewReply.example
+  await request('subbranch', reader, 'get', '/reviews', 200)
+  await request('subbranch', reader, 'post', reply, 403, data, local.id)
+  await request('subbranch', branch, 'post', reply, 404, data, other.id)
+  await request('subbranch', branch, 'post', reply, 200, data, local.id)
+  await request('admin', admin, 'post', reply, 409, data, local.id)
+})
+
+test('兑换单动作按身份与状态校验，公开评价不包含订单和顾客标识', () => {
+  const { schemas, examples } = spec.components
+  function invalid(path: string, ...payloads: object[]) {
+    const op = paths['/api/' + path].post
+    for (const payload of payloads)
+      assert.throws(() => checkBody(op.requestBody, payload, op.operationId))
+  }
+  const draft = schemas.RedemptionDraft.example
+  for (const patch of [
+    { quantity: 1 },
+    { couponId: 'C-1' },
+    { expectedLevel: 4 },
+    { expectedPoints: 0 },
+    { address: '' },
+    { requestId: 'short' },
+  ])
+    invalid('wemall/redemptions', { ...draft, ...patch })
+  const ship = { type: 'ship', version: 1, carrier: '顺丰', trackingNo: 'SF123456' }
+  invalid(
+    'wemall/redemptions/{id}/actions',
+    ship,
+    { type: 'receive', version: 0 },
+    { type: 'cancel', version: 1, reason: '  ' },
+  )
+  invalid(
+    '{scope}/redemptions/{id}/actions',
+    { type: 'receive', version: 1 },
+    { type: 'pickup', version: 1, confirmed: false },
+    { ...ship, trackingNo: '------' },
+  )
+  const shipped = examples.ShippedRedemption.value
+  const redemption = paths['/api/wemall/redemptions'].post.responses[200]
+  for (const patch of [
+    { trackingNo: undefined },
+    { status: 'completed' },
+    { customerId: 'demo-customer' },
+    { points: 0 },
+  ]) {
+    assert.throws(() => checkBody(redemption, { ...shipped, ...patch }, '兑换单'))
+  }
+  const review = schemas.ReviewDraft.example
+  const [product] = review.products
+  for (const patch of [
+    { stars: 0 },
+    { stars: 6 },
+    { stars: 1.5 },
+    { content: ' ' },
+    { content: '字'.repeat(301) },
+  ]) {
+    invalid('wemall/orders/{id}/reviews', { ...review, products: [{ ...product, ...patch }] })
+  }
+  invalid(
+    'wemall/orders/{id}/reviews',
+    { ...review, products: [] },
+    { ...review, guide: { ...review.guide, targetId: 'jinhua-2' } },
+  )
+  invalid('{scope}/reviews/{id}/reply', { version: 0, reply: '感谢' }, { version: 1, reply: ' ' })
+  const reviews = paths['/api/wemall/orders/{id}/reviews'].get.responses[200]
+  const [row] = examples.OrderReviews.value
+  for (const patch of [
+    { orderNumber: 'O-1' },
+    { customerId: 'M1' },
+    { version: 1 },
+    { author: '许宁' },
+    { storeId: 'online', kind: 'guide' },
+  ]) {
+    assert.throws(() => checkBody(reviews, [{ ...row, ...patch }], '公开评价'))
   }
 })

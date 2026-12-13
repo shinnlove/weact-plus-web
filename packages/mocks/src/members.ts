@@ -12,9 +12,11 @@ import type {
   PointsEntry,
   Profile,
   ProfileUpdate,
+  Redemption,
 } from '@weact/api'
-import { branches, cloud, type Ledger } from './fixtures'
+import { branches, cloud, mallStores, type Ledger, type StockedProduct } from './fixtures'
 import { fail } from './productRules'
+import { onShelf } from './shelf'
 
 /** 会员按品牌唯一。归属店决定查询权限，购买门店变化不会创建独立的积分账户。 */
 export interface MemberState {
@@ -31,6 +33,8 @@ const labels: Record<PointsEntry['type'], string> = {
   adjust: '品牌调整',
   earn: '订单签收',
   refund: '退款冲回',
+  redeem: '积分兑换',
+  return: '兑换退回',
 }
 
 function storeName(id: string) {
@@ -187,6 +191,42 @@ export function requireActiveMember(db: Ledger, customerId: string) {
   const current = memberById(db, customerId)
   if (!current.enabled) fail(403, '会员已停用，请联系门店')
   return current
+}
+
+/** 退分以原兑换流水为准。即使会员已停用或商品规则已改，也可取消未交付的兑换单。 */
+export function postRedemptionPoints(
+  db: Ledger,
+  customerId: string,
+  order: Pick<Redemption, 'id' | 'points'>,
+  type: 'redeem' | 'return',
+  at: string,
+  operator: string,
+) {
+  const member = lookup(db, customerId)
+  const ledger = state(db)
+  const entries = ledger.entries.filter((e) => e.orderId === order.id)
+  if (!Number.isSafeInteger(order.points) || order.points <= 0) fail(409, '兑换积分异常')
+  if (type === 'redeem') {
+    if (!member.enabled) fail(403, '会员已停用，请联系门店')
+    if (entries.length) fail(409, '兑换单已记账')
+    if (member.points < order.points) fail(409, '可用积分不足')
+  } else if (
+    entries.length !== 1 ||
+    entries[0].type !== 'redeem' ||
+    entries[0].memberId !== customerId ||
+    entries[0].delta !== -order.points
+  ) {
+    fail(409, '积分已退回或原兑换流水异常，请核对')
+  }
+  post(ledger, member, {
+    type,
+    at,
+    operator,
+    reason: labels[type],
+    orderId: order.id,
+    orderNumber: order.id,
+    delta: type === 'redeem' ? -order.points : order.points,
+  })
 }
 
 function access(actor: Profile, permission = 'member:read') {
@@ -421,17 +461,22 @@ export function updateMemberProgram(db: Ledger, actor: Profile, input: MemberPro
   return structuredClone(current.program)
 }
 
+export function exchangePoints(product: StockedProduct, level: Member['level']) {
+  if (!product.exchangeEnabled) return
+  const rule = product.exchangeRules?.find((r) => r.enabled && r.level === level)
+  if (rule && Number.isInteger(rule.points) && rule.points > 0 && rule.points <= 999999)
+    return rule.points
+}
+
 export function memberCenter(db: Ledger, customerId: string): MemberCenter {
   const current = memberById(db, customerId)
   const exchangeOffers: MemberCenter['exchangeOffers'] = []
   // 与商城货架保持一致，云库和未授权门店不能出现在换购专区。
   for (const product of db.catalog) {
-    if (product.recycledAt || !product.exchangeEnabled) continue
-    const rule = product.exchangeRules?.find((r) => r.enabled && r.level === current.level)
-    if (!rule || !Number.isSafeInteger(rule.points) || rule.points <= 0) continue
-    for (const { id: storeId } of branches) {
-      if (product.byStore[storeId] && product.branchActive[storeId] === true)
-        exchangeOffers.push({ storeId, productId: product.id, points: rule.points })
+    const points = exchangePoints(product, current.level)
+    if (!points) continue
+    for (const { id: storeId } of mallStores) {
+      if (onShelf(product, storeId)) exchangeOffers.push({ storeId, productId: product.id, points })
     }
   }
   return {

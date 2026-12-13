@@ -1,3 +1,5 @@
+import type { RedemptionState } from './redemptions'
+import { seedReviews, type ReviewState } from './reviews'
 import type { DeliveryAddress } from '@weact/api'
 import { seedGuides, seedGuideOrders, type GuideState } from './guides'
 import { seedMembers, type MemberState } from './members'
@@ -15,7 +17,10 @@ export const branches: Store[] = [
   { id: 'shanghai', name: '上海静安店', region: '上海' },
 ]
 
+export const onlineStore: Store = { id: 'online', name: '线上云总店', region: '线上' }
+export const mallStores: Store[] = [...branches, onlineStore]
 export function storeName(id: string) {
+  if (id === onlineStore.id) return onlineStore.name
   return id === cloud ? '素川服饰云总库' : branches.find((store) => store.id === id)!.name
 }
 
@@ -109,6 +114,8 @@ export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
 }
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
 export type Ledger = {
+  redemptions?: RedemptionState
+  reviews?: ReviewState
   guides?: GuideState
   members?: MemberState
   addresses?: Record<string, DeliveryAddress[]>
@@ -180,6 +187,7 @@ function seedProduct([number, name, category, price, picture, color, ...counts]:
     }
   }
   const image = demoPhoto(code) ?? productImage(picture)
+  const prices = number === '26103' ? [1000, 800, 600] : number === '26126' ? [200, 160, 120] : undefined
   const look = number === '26103' && demoPhoto('look')
   return {
     id: code,
@@ -200,12 +208,12 @@ function seedProduct([number, name, category, price, picture, color, ...counts]:
     delivery: number === '26115' ? 'pickup' : 'both',
     commission: number === '26103' ? { type: 'percent', value: 5 } : { type: 'fixed', value: 10 },
     rewardPoints: number === '26103' ? 20 : 10,
-    exchangeEnabled: number === '26103',
-    exchangeRules: [
-      { level: 1, enabled: number === '26103', points: number === '26103' ? 1000 : 0 },
-      { level: 2, enabled: number === '26103', points: number === '26103' ? 800 : 0 },
-      { level: 3, enabled: number === '26103', points: number === '26103' ? 600 : 0 },
-    ],
+    exchangeEnabled: !!prices,
+    exchangeRules: ([1, 2, 3] as const).map((level) => ({
+      level,
+      enabled: !!prices,
+      points: prices?.[level - 1] ?? 0,
+    })),
     content: [
       { type: 'heading', value: '面料与版型' },
       {
@@ -292,6 +300,7 @@ export function seedLedger(): Ledger {
     coupons: seedCoupons(),
     guides: seedGuides(true),
     members: seedMembers(orders),
+    reviews: seedReviews(orders),
   })
 }
 

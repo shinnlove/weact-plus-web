@@ -7,7 +7,7 @@ import { seedLedger, withSales, type Ledger } from './fixtures'
 import { fail } from './inventory'
 
 // 与旧页面并存时只向新版本写入，避免旧页面保存后覆盖领券、核销或售后记录。
-const ledgerKey = 'weact:demo:stock:v5'
+const ledgerKey = 'weact:demo:stock:v6'
 
 export function sharedLedger(storage: Storage) {
   function persist(db: Ledger) {
@@ -26,6 +26,7 @@ export function sharedLedger(storage: Storage) {
     const stored = storage.getItem(ledgerKey)
     if (stored) return withSales(JSON.parse(stored, resolvePhoto))
     const previous =
+      storage.getItem('weact:demo:stock:v5') ??
       storage.getItem('weact:demo:stock:v4') ??
       storage.getItem('weact:demo:stock:v3') ??
       storage.getItem('weact:demo:stock:v2')
@@ -39,6 +40,8 @@ export function sharedLedger(storage: Storage) {
         product.tags ??= []
         product.warningThreshold ??= product.id.startsWith('SC-') ? 3 : 0
       }
+      delete db.reviews
+      for (const order of db.orders) delete order.reviewed
       // 旧版可能已经撤销授权，不为不存在的仓位生成订单。
       db.orders = db.orders.filter((o) =>
         o.items.every((item) =>

@@ -1,16 +1,19 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.4.0
+  version: 1.5.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
     成功直接返回 JSON 数据，退出和重置返回空响应。库存单位为件，金额单位为元。
     会员、会员卡配置、地址和导购各自维护版本号。写入发生冲突时重新读取对应资源。
-    退款与订单共用 version。模拟支付、模拟退款不触发真实资金变动。
+    顾客可选实体门店或线上云总店 online。线上只支持快递、无导购，订单和积分兑换由总店履约。
+    评价和退款提交均使用订单版本。兑换单与评价回复分别校验各自的版本。
+    模拟支付、模拟退款不触发真实资金变动。
     券活动与顾客领取的券使用不同标识，在线结算只提交顾客的券 ID，不传抵扣金额。
     Prism 静态示例默认展示总店。有分店示例的接口可发送请求头
     `Prefer: example=subbranch`。报价和下单接口可用 `Prefer: example=coupon` 查看优惠示例。
+    `Prefer: example=online` 可查看线上云总店的无导购报价、下单和商品评价示例。
     静态示例不保存写入，连续操作请使用项目内的有状态 Mock。
 security:
   - bearerAuth: []
@@ -36,6 +39,7 @@ paths:
     get:
       operationId: mallGuides
       summary: 查询所选门店的导购
+      description: 仅实体门店提供导购。online 返回空数组。
       responses:
         '200':
           description: 查询所选门店的导购
@@ -46,6 +50,7 @@ paths:
                 items: { $ref: '#/components/schemas/MallGuide' }
               examples:
                 customer: { $ref: '#/components/examples/MallGuides' }
+                online: { value: [] }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Missing' }
@@ -99,6 +104,7 @@ paths:
             examples:
               customer: { $ref: '#/components/examples/RegularSelection' }
               coupon: { $ref: '#/components/examples/CouponSelection' }
+              online: { $ref: '#/components/examples/OnlineSelection' }
       responses:
         '200':
           description: 按当前商品与配送方式计算报价
@@ -108,6 +114,7 @@ paths:
               examples:
                 customer: { $ref: '#/components/examples/RegularQuote' }
                 coupon: { $ref: '#/components/examples/CouponQuote' }
+                online: { $ref: '#/components/examples/OnlineQuote' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -140,6 +147,7 @@ paths:
             examples:
               customer: { $ref: '#/components/examples/RegularCheckout' }
               coupon: { $ref: '#/components/examples/CouponCheckout' }
+              online: { $ref: '#/components/examples/OnlineCheckout' }
       responses:
         '200':
           description: 按报价提交订单
@@ -149,6 +157,7 @@ paths:
               examples:
                 customer: { $ref: '#/components/examples/MallUnpaid' }
                 coupon: { $ref: '#/components/examples/CouponOrder' }
+                online: { $ref: '#/components/examples/OnlineOrder' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -226,7 +235,7 @@ paths:
     get:
       operationId: mallWallet
       summary: 查询券活动和我的券
-      description: 返回所选门店的券活动及当前顾客的券包。具体可用性以订单报价为准。
+      description: 返回所选门店的券活动及当前顾客的券包。线上云总店不展示仅限到店的活动。具体可用性以订单报价为准。
       responses:
         '200':
           description: 查询券活动和我的券
@@ -244,7 +253,7 @@ paths:
     post:
       operationId: mallClaimCoupon
       summary: 在所选门店领取一张券
-      description: 每个活动每位顾客限领一次。返回的 id 是个人券 ID，活动 ID 不可用于结算。
+      description: 每个活动每位顾客限领一次。到店券只可在实体分店领取。返回的 id 是个人券 ID，活动 ID 不可用于结算。
       requestBody:
         required: true
         content:
@@ -380,7 +389,7 @@ paths:
     post:
       operationId: mallSelectGuide
       summary: 选择、更换或解绑本店导购
-      description: 填写该店上次选中的导购编号，无绑定时传空字符串。跨店不可选，选择冲突时请重新读取。
+      description: 仅实体门店可用。填写该店上次选中的导购编号，无绑定时传空字符串。跨店不可选，选择冲突时请重新读取。
       requestBody:
         required: true
         content:
@@ -488,6 +497,174 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/redemptions:
+    get:
+      operationId: mallRedemptions
+      summary: 查询本人的积分兑换单
+      description: 仅返回当前顾客的兑换记录，独立于现金订单。
+      responses:
+        '200':
+          description: 查询本人的积分兑换单
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Redemption' }
+              examples:
+                default: { $ref: '#/components/examples/RedemptionList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+    post:
+      operationId: mallRedeemPoints
+      summary: 兑换一件指定规格的商品
+      description: 同一顾客重试沿用 requestId 和原始请求。服务端复核当前等级、可用积分、商品规则和门店库存。纯积分兑换不收运费，不可叠加券。线上云总店仅支持快递。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RedemptionDraft' }
+      responses:
+        '200':
+          description: 兑换一件指定规格的商品
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Redemption' }
+              examples:
+                default: { $ref: '#/components/examples/PendingRedemption' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/redemptions/{id}/actions:
+    parameters:
+      - $ref: '#/components/parameters/RedemptionId'
+    post:
+      operationId: mallActOnRedemption
+      summary: 取消待交付兑换单或确认收货
+      description: 仅待交付时可取消。取消后退回积分与原门店库存，已发货或已提货时只可确认收货。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MallRedemptionAction' }
+            examples:
+              receive: { value: { version: 2, type: receive } }
+              cancel: { value: { version: 1, type: cancel, reason: 重新选择尺码 } }
+      responses:
+        '200':
+          description: 取消待交付兑换单或确认收货
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Redemption' }
+              examples:
+                receive: { $ref: '#/components/examples/CompletedRedemption' }
+                cancel: { $ref: '#/components/examples/CancelledRedemption' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/orders/{id}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/MallOrderId'
+    get:
+      operationId: mallOrderReviews
+      summary: 查看本人订单的评价
+      description: 按顾客会话和订单筛选。已有评价在订单后续退款后保留。
+      responses:
+        '200':
+          description: 查看本人订单的评价
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Review' }
+              examples:
+                default: { $ref: '#/components/examples/OrderReviews' }
+                online: { $ref: '#/components/examples/OnlineReviews' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+    post:
+      operationId: mallSubmitReview
+      summary: 提交普通订单的商品和导购评价
+      description: 仅本人的已完成订单可提交一次。每款商品一条，同款多个规格仅评一次。实体店订单有关联导购时须同时评价导购。线上云总店和无导购订单只评价商品。服务端根据订单确定目标和门店。提交成功更新订单版本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewDraft' }
+            examples:
+              withGuide: { $ref: '#/components/examples/ReviewWithGuide' }
+              online:
+                {
+                  value:
+                    {
+                      version: 5,
+                      anonymous: false,
+                      products: [{ productId: SC-26103, stars: 5, content: 面料柔软。 }],
+                    },
+                }
+      responses:
+        '200':
+          description: 提交普通订单的商品和导购评价
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Review' }
+              examples:
+                default: { $ref: '#/components/examples/OrderReviews' }
+                online: { $ref: '#/components/examples/OnlineReviews' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/stores/{storeId}/products/{id}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/MallStoreId'
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      operationId: mallProductReviews
+      summary: 查看门店商品评价
+      description: 只显示所选门店下该商品的公开评价和商家回复，作者姓名脱敏。
+      responses:
+        '200':
+          description: 查看门店商品评价
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Review' }
+              examples:
+                default: { $ref: '#/components/examples/ProductReviews' }
+                online: { $ref: '#/components/examples/OnlineReviews' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /api/wemall/stores/{storeId}/guides/{id}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/MallStoreId'
+      - $ref: '#/components/parameters/GuideId'
+    get:
+      operationId: mallGuideReviews
+      summary: 查看门店导购评价
+      description: 只显示所选门店下该导购的公开评价和商家回复。
+      responses:
+        '200':
+          description: 查看门店导购评价
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Review' }
+              examples:
+                default: { $ref: '#/components/examples/GuideReviews' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
   /api/{scope}/login:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -843,7 +1020,8 @@ paths:
       - $ref: '#/components/parameters/Scope'
     get:
       operationId: stores
-      summary: 列出当前账号可见的门店
+      summary: 列出当前账号可见的实体门店
+      description: 仅返回分拨或调拨目的门店，不含 online 与 cloud。
       responses:
         '200':
           description: 门店列表
@@ -851,7 +1029,11 @@ paths:
             application/json:
               schema:
                 type: array
-                items: { $ref: '#/components/schemas/Store' }
+                items:
+                  allOf:
+                    - $ref: '#/components/schemas/Store'
+                    - properties:
+                        id: { $ref: '#/components/schemas/PhysicalStoreId' }
               example:
                 - { id: jinhua, name: 浙江金华店, region: 浙江 }
                 - { id: hangzhou, name: 杭州银泰店, region: 浙江 }
@@ -1563,6 +1745,102 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/redemptions:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: redemptions
+      summary: 查询积分兑换单
+      description: 需 redemption:read。总店可查品牌兑换记录并负责线上履约，分店仅可查本店。
+      responses:
+        '200':
+          description: 查询积分兑换单
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Redemption' }
+              examples:
+                default: { $ref: '#/components/examples/RedemptionList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/redemptions/{id}/actions:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/RedemptionId'
+    post:
+      operationId: actOnRedemption
+      summary: 处理待交付的积分兑换单
+      description: 需 redemption:write。按配送方式发货或确认到店提货。取消时必须填写原因。提交订单当前版本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RedemptionAction' }
+            examples:
+              ship: { value: { version: 1, type: ship, carrier: 顺丰速运, trackingNo: SF2612130002 } }
+              pickup: { value: { version: 1, type: pickup, confirmed: true } }
+              cancel: { value: { version: 1, type: cancel, reason: 重新选择尺码 } }
+      responses:
+        '200':
+          description: 处理待交付的积分兑换单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Redemption' }
+              examples:
+                ship: { $ref: '#/components/examples/ShippedRedemption' }
+                pickup: { $ref: '#/components/examples/PickupRedemption' }
+                cancel: { $ref: '#/components/examples/CancelledRedemption' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: reviews
+      summary: 查询商品和导购评价
+      description: 需 review:read。总店可查品牌评价，分店仅可查本店。包含业务订单号和回复所需的版本号。
+      responses:
+        '200':
+          description: 查询商品和导购评价
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MerchantReview' }
+              examples:
+                default: { $ref: '#/components/examples/MerchantReviews' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/reviews/{id}/reply:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      operationId: replyReview
+      summary: 回复一条评价
+      description: 需 review:reply。总店与分店共用当前评价版本，一条评价最多回复一次。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewReply' }
+      responses:
+        '200':
+          description: 回复一条评价
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantReview' }
+              examples:
+                default: { $ref: '#/components/examples/RepliedReview' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/reset:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -1625,8 +1903,20 @@ components:
       name: storeId
       in: path
       required: true
-      description: 顾客选择的分店
+      description: 顾客选择的实体门店或线上云总店 online
       schema: { type: string, example: jinhua }
+    RedemptionId:
+      name: id
+      in: path
+      required: true
+      description: 兑换单号，与普通订单号独立
+      schema: { type: string, pattern: '^RD[A-F0-9]{16}$', example: RD0123456789ABCDEF }
+    ReviewId:
+      name: id
+      in: path
+      required: true
+      description: 单条商品或导购评价的标识
+      schema: { type: string, minLength: 1, example: RV1001 }
     MallOrderId:
       name: id
       in: path
@@ -1752,6 +2042,11 @@ components:
         id: { type: string }
         name: { type: string }
         region: { type: string }
+    PhysicalStoreId:
+      type: string
+      minLength: 1
+      not: { enum: [cloud, online] }
+      description: 实体分店编号，不含线上云总店和云总库
     StoreIds:
       type: array
       items: { type: string }
@@ -2003,7 +2298,7 @@ components:
         weight: 1.2
         originalPrice: 1499
         unit: 件
-        images: [*coverExample]
+        images: &coverGallery [*coverExample]
         content:
           - { type: heading, value: 双面羊毛 }
           - { type: text, value: 燕麦棕，宽松版型。 }
@@ -2077,7 +2372,7 @@ components:
         weight: 1.2
         originalPrice: 1499
         unit: 件
-        images: [*coverExample]
+        images: *coverGallery
         content:
           - { type: heading, value: 双面羊毛 }
           - { type: text, value: 燕麦棕，宽松版型。 }
@@ -2192,6 +2487,17 @@ components:
       minimum: 1
       description: 订单版本号。提交操作时使用上次读取的值。
     Order:
+      description: 线上云总店订单没有导购或提成，仅由总店快递履约。
+      not:
+        properties: { storeId: { enum: [online] } }
+        anyOf:
+          - required: [guideId]
+            properties: { guideId: { minLength: 1 } }
+          - required: [guideName]
+            properties: { guideName: { minLength: 1 } }
+          - required: [commission]
+            properties: { commission: { not: { enum: [0] } } }
+          - properties: { deliveryMethod: { enum: [pickup] } }
       allOf:
         - type: object
           required: [receiver, phone, address]
@@ -2241,6 +2547,8 @@ components:
             rewardPoints: { type: integer, minimum: 0, description: 下单时的奖励积分快照 }
             deliveryMethod: { type: string, enum: [express, pickup] }
             status: { $ref: '#/components/schemas/OrderStatus' }
+            reviewed:
+              { type: boolean, description: 已提交商品及适用的导购评价。旧订单无此字段时视为未评价 }
             signedAt: { type: string, format: date-time }
             refund: { $ref: '#/components/schemas/Refund' }
             coupon: { $ref: '#/components/schemas/CouponDiscount' }
@@ -2369,8 +2677,8 @@ components:
           type: array
           uniqueItems: true
           maxItems: 3
-          description: 限定门店，空数组代表全部门店
-          items: { type: string, minLength: 1 }
+          description: 可指定实体分店，空数组代表全部门店。线上云总店仅适用未限定门店且支持线上结算的活动。
+          items: { $ref: '#/components/schemas/PhysicalStoreId' }
         productIds:
           type: array
           uniqueItems: true
@@ -2676,6 +2984,305 @@ components:
       properties:
         version: { $ref: '#/components/schemas/OrderVersion' }
       example: { version: 1 }
+    RedemptionDraft:
+      not:
+        properties: { storeId: { enum: [online] }, deliveryMethod: { enum: [pickup] } }
+      type: object
+      additionalProperties: false
+      required:
+        [
+          requestId,
+          productId,
+          skuId,
+          storeId,
+          expectedPoints,
+          expectedLevel,
+          deliveryMethod,
+          receiver,
+          phone,
+          address,
+        ]
+      properties:
+        requestId:
+          { type: string, pattern: '^[A-Za-z0-9_-]{8,80}$', description: 同一顾客同一次兑换的重试标识 }
+        productId: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
+        skuId: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
+        storeId: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
+        expectedPoints:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 999999,
+            description: 本次展示的兑换积分，服务端按当前规则复核,
+          }
+        expectedLevel: { $ref: '#/components/schemas/MemberLevel' }
+        deliveryMethod: { type: string, enum: [express, pickup] }
+        receiver: { type: string, minLength: 1, maxLength: 40, pattern: '\S' }
+        phone: { $ref: '#/components/schemas/Phone' }
+        address: { type: string, maxLength: 180, description: 到店自提时传空字符串 }
+      oneOf:
+        - properties:
+            deliveryMethod: { enum: [express] }
+            address: { type: string, minLength: 1, pattern: '\S' }
+        - properties:
+            deliveryMethod: { enum: [pickup] }
+      example:
+        requestId: redeem-demo-0001
+        productId: SC-26126
+        skuId: SC-26126-OT-M
+        storeId: jinhua
+        expectedPoints: 200
+        expectedLevel: 1
+        deliveryMethod: express
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+    RedemptionReason:
+      type: string
+      minLength: 1
+      maxLength: 120
+      pattern: '\S'
+    RedemptionCarrier:
+      type: string
+      minLength: 1
+      maxLength: 30
+      pattern: '\S'
+    RedemptionTracking:
+      type: string
+      pattern: '^(?=.*[A-Za-z0-9])[A-Za-z0-9-]{6,40}$'
+    CancelRedemption:
+      type: object
+      additionalProperties: false
+      required: [version, type, reason]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        type: { type: string, enum: [cancel] }
+        reason: { $ref: '#/components/schemas/RedemptionReason' }
+    MallRedemptionAction:
+      oneOf:
+        - $ref: '#/components/schemas/CancelRedemption'
+        - type: object
+          additionalProperties: false
+          required: [version, type]
+          properties:
+            version: { $ref: '#/components/schemas/RecordVersion' }
+            type: { type: string, enum: [receive] }
+    RedemptionAction:
+      oneOf:
+        - $ref: '#/components/schemas/CancelRedemption'
+        - type: object
+          additionalProperties: false
+          required: [version, type, carrier, trackingNo]
+          properties:
+            version: { $ref: '#/components/schemas/RecordVersion' }
+            type: { type: string, enum: [ship] }
+            carrier: { $ref: '#/components/schemas/RedemptionCarrier' }
+            trackingNo: { $ref: '#/components/schemas/RedemptionTracking' }
+        - type: object
+          additionalProperties: false
+          required: [version, type, confirmed]
+          properties:
+            version: { $ref: '#/components/schemas/RecordVersion' }
+            type: { type: string, enum: [pickup] }
+            confirmed: { type: boolean, enum: [true] }
+    Redemption:
+      type: object
+      not:
+        properties: { storeId: { enum: [online] }, deliveryMethod: { enum: [pickup] } }
+      additionalProperties: false
+      description: 每单固定兑换一件，保留兑换时的规格、等级、积分和收件信息。delivered 表示已发货或已交付，completed 表示顾客已确认收货。
+      required:
+        [
+          id,
+          version,
+          createdAt,
+          status,
+          storeId,
+          storeName,
+          productId,
+          productName,
+          code,
+          image,
+          skuId,
+          color,
+          size,
+          points,
+          levelName,
+          deliveryMethod,
+          receiver,
+          phone,
+          address,
+        ]
+      properties:
+        id: { type: string, pattern: '^RD[A-F0-9]{16}$' }
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        createdAt: { type: string, format: date-time }
+        status: { type: string, enum: [pending, delivered, completed, cancelled] }
+        storeId: { type: string }
+        storeName: { type: string }
+        productId: { type: string }
+        productName: { type: string }
+        code: { type: string }
+        image: { type: string }
+        skuId: { type: string }
+        color: { type: string }
+        size: { type: string }
+        points: { type: integer, minimum: 1, maximum: 999999 }
+        levelName: { type: string }
+        deliveryMethod: { type: string, enum: [express, pickup] }
+        receiver: { type: string, minLength: 1, maxLength: 40 }
+        phone: { $ref: '#/components/schemas/Phone' }
+        address: { type: string, minLength: 1, maxLength: 180 }
+        carrier: { $ref: '#/components/schemas/RedemptionCarrier' }
+        trackingNo: { $ref: '#/components/schemas/RedemptionTracking' }
+        deliveredAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+        cancelledAt: { type: string, format: date-time }
+        reason: { $ref: '#/components/schemas/RedemptionReason' }
+      oneOf:
+        - properties:
+            status: { enum: [pending] }
+          not:
+            anyOf:
+              [
+                { required: [deliveredAt] },
+                { required: [completedAt] },
+                { required: [cancelledAt] },
+                { required: [reason] },
+              ]
+        - properties:
+            status: { enum: [cancelled] }
+          required: [cancelledAt, reason]
+          not:
+            anyOf: [{ required: [deliveredAt] }, { required: [completedAt] }]
+        - properties:
+            status: { enum: [delivered] }
+          required: [deliveredAt]
+          not:
+            anyOf: [{ required: [completedAt] }, { required: [cancelledAt] }, { required: [reason] }]
+        - properties:
+            status: { enum: [completed] }
+          required: [deliveredAt, completedAt]
+          not:
+            anyOf: [{ required: [cancelledAt] }, { required: [reason] }]
+      anyOf:
+        - properties:
+            deliveryMethod: { enum: [express] }
+            status: { enum: [delivered, completed] }
+          required: [carrier, trackingNo]
+        - anyOf:
+            - properties: { deliveryMethod: { enum: [pickup] } }
+            - properties: { status: { enum: [pending, cancelled] } }
+          not:
+            anyOf: [{ required: [carrier] }, { required: [trackingNo] }]
+    ReviewText:
+      type: string
+      minLength: 1
+      maxLength: 300
+      pattern: '\S'
+    Stars:
+      type: integer
+      minimum: 1
+      maximum: 5
+    Rating:
+      type: object
+      additionalProperties: false
+      required: [stars, content]
+      properties:
+        stars: { $ref: '#/components/schemas/Stars' }
+        content: { $ref: '#/components/schemas/ReviewText' }
+    ReviewDraft:
+      type: object
+      additionalProperties: false
+      required: [version, anonymous, products]
+      properties:
+        version: { $ref: '#/components/schemas/OrderVersion' }
+        anonymous: { type: boolean }
+        products:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          description: 按订单去重后的商品编号完整提交，每款只能出现一次
+          items:
+            type: object
+            additionalProperties: false
+            required: [productId, stars, content]
+            properties:
+              productId: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
+              stars: { $ref: '#/components/schemas/Stars' }
+              content: { $ref: '#/components/schemas/ReviewText' }
+        guide: { $ref: '#/components/schemas/Rating' }
+      example: &reviewWithGuide
+        version: 5
+        anonymous: true
+        products: [{ productId: SC-26103, stars: 5, content: 大衣面料柔软，尺码合适。 }]
+        guide: { stars: 5, content: 推荐的尺码很合身。 }
+    ReviewReply:
+      type: object
+      additionalProperties: false
+      required: [version, reply]
+      properties:
+        version: { $ref: '#/components/schemas/RecordVersion' }
+        reply: { $ref: '#/components/schemas/ReviewText' }
+      example: { version: 1, reply: 感谢反馈，期待您再次光临。 }
+    ReviewFields:
+      type: object
+      not:
+        properties: { storeId: { enum: [online] }, kind: { enum: [guide] } }
+      required:
+        [
+          id,
+          kind,
+          targetId,
+          targetName,
+          storeId,
+          storeName,
+          author,
+          anonymous,
+          createdAt,
+          stars,
+          content,
+        ]
+      properties:
+        id: { type: string, minLength: 1 }
+        kind: { type: string, enum: [product, guide] }
+        targetId: { type: string, minLength: 1 }
+        targetName: { type: string }
+        storeId: { type: string, minLength: 1 }
+        storeName: { type: string }
+        author: { type: string }
+        anonymous: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        stars: { $ref: '#/components/schemas/Stars' }
+        content: { $ref: '#/components/schemas/ReviewText' }
+        reply: { $ref: '#/components/schemas/ReviewText' }
+        repliedAt: { type: string, format: date-time }
+      oneOf:
+        - properties:
+            anonymous: { enum: [true] }
+            author: { enum: [匿名顾客] }
+        - properties:
+            anonymous: { enum: [false] }
+            author: { type: string, pattern: '^.\*{2}$' }
+    Review:
+      description: 公开评价只展示脱敏作者和评价内容，不含顾客编号、订单号或商家操作版本
+      allOf:
+        - $ref: '#/components/schemas/ReviewFields'
+        - oneOf:
+            - { type: object, maxProperties: 11 }
+            - { type: object, required: [reply, repliedAt], maxProperties: 13 }
+    MerchantReview:
+      allOf:
+        - $ref: '#/components/schemas/ReviewFields'
+        - type: object
+          required: [orderNumber, version]
+          properties:
+            orderNumber: { type: string, minLength: 1 }
+            version: { $ref: '#/components/schemas/RecordVersion' }
+          oneOf:
+            - { type: object, maxProperties: 13 }
+            - { type: object, required: [reply, repliedAt], maxProperties: 15 }
     RecordVersion:
       type: integer
       minimum: 1
@@ -2878,12 +3485,25 @@ components:
       properties:
         id: { type: string, minLength: 1 }
         at: { type: string, format: date-time }
-        type: { type: string, enum: [opening, adjust, earn, refund] }
+        type: { type: string, enum: [opening, adjust, earn, refund, redeem, return] }
         delta: { type: integer }
         balance: { type: integer }
         reason: { type: string }
-        orderNumber: { type: string }
+        orderNumber: { type: string, description: 订单关联流水传订单号，积分兑换及退回传兑换单号 }
         operator: { type: string }
+      oneOf:
+        - properties:
+            type: { enum: [opening, adjust, earn, refund] }
+        - required: [orderNumber]
+          properties:
+            type: { enum: [redeem] }
+            delta: { maximum: -1 }
+            orderNumber: { pattern: '^RD[A-F0-9]{16}$' }
+        - required: [orderNumber]
+          properties:
+            type: { enum: [return] }
+            delta: { minimum: 1 }
+            orderNumber: { pattern: '^RD[A-F0-9]{16}$' }
     MallPointsEntry:
       description: 顾客只能看到业务说明，隐藏操作员、内部调整原因
       allOf:
@@ -2891,7 +3511,7 @@ components:
         - type: object
           not: { required: [operator] }
           properties:
-            reason: { type: string, enum: [期初积分, 品牌调整, 订单签收, 退款冲回] }
+            reason: { type: string, enum: [期初积分, 品牌调整, 订单签收, 退款冲回, 积分兑换, 兑换退回] }
     MemberCenter:
       type: object
       additionalProperties: false
@@ -2904,7 +3524,7 @@ components:
           items: { $ref: '#/components/schemas/MallPointsEntry' }
         exchangeOffers:
           type: array
-          description: 当前会员等级可见的门店商品兑换规则。展示积分门槛，不会扣减余额。
+          description: 当前会员等级适用的积分商品。查看规则不扣分，提交兑换时再校验等级、积分及库存。
           items:
             type: object
             additionalProperties: false
@@ -2961,7 +3581,7 @@ components:
       type: object
       required: [storeId, number, name, nickname, phone, sex, birthday, level, role, introduction]
       properties:
-        storeId: { type: string, minLength: 1 }
+        storeId: { $ref: '#/components/schemas/PhysicalStoreId' }
         number:
           { type: string, pattern: '^[A-Za-z0-9_-]{1,20}$', description: 工号在品牌内唯一，不区分大小写 }
         name: { type: string, minLength: 1, maxLength: 20, pattern: '\S' }
@@ -3085,7 +3705,7 @@ components:
         [id, storeId, name, nickname, level, role, introduction, version, selected, hasPreference]
       properties:
         id: { type: string, minLength: 1 }
-        storeId: { type: string, minLength: 1 }
+        storeId: { $ref: '#/components/schemas/PhysicalStoreId' }
         name: { type: string, minLength: 1, maxLength: 20 }
         nickname: { type: string, maxLength: 20 }
         level: { type: string, enum: [普通, 中级, 高级] }
@@ -3253,6 +3873,12 @@ components:
           quantity: { type: integer, minimum: 1, maximum: 99 }
     MallSelection:
       type: object
+      description: online 仅支持快递，guideId 必须为空字符串。
+      not:
+        properties: { storeId: { enum: [online] } }
+        anyOf:
+          - properties: { guideId: { minLength: 1 } }
+          - properties: { deliveryMethod: { enum: [pickup] } }
       additionalProperties: false
       required: [storeId, guideId, deliveryMethod, items]
       properties:
@@ -3274,6 +3900,12 @@ components:
       description: 报价返回的快照。下单时原样回传，实际金额与库存由服务端再次核对。
     MallCheckout:
       type: object
+      description: online 仅支持快递，guideId 必须为空字符串。
+      not:
+        properties: { storeId: { enum: [online] } }
+        anyOf:
+          - properties: { guideId: { minLength: 1 } }
+          - properties: { deliveryMethod: { enum: [pickup] } }
       additionalProperties: false
       required: [storeId, guideId, deliveryMethod, items, requestId, quoteKey, receiver, phone, address]
       properties:
@@ -3368,6 +4000,12 @@ components:
             rewardPoints: 20
     MallOrder:
       type: object
+      not:
+        properties: { storeId: { enum: [online] } }
+        anyOf:
+          - properties: { guideId: { minLength: 1 } }
+          - properties: { guideName: { minLength: 1 } }
+          - properties: { deliveryMethod: { enum: [pickup] } }
       additionalProperties: false
       description: 仅展示当前顾客的订单，不含商家备注、佣金、操作历史及商户按钮权限。
       required:
@@ -3409,6 +4047,7 @@ components:
         buyerNote: { type: string }
         deliveryMethod: { type: string, enum: [express, pickup] }
         status: { $ref: '#/components/schemas/OrderStatus' }
+        reviewed: { type: boolean, description: 已提交商品及适用的导购评价。旧订单无此字段时视为未评价 }
         signedAt: { type: string, format: date-time }
         refund: { $ref: '#/components/schemas/Refund' }
         coupon: { $ref: '#/components/schemas/CouponDiscount' }
@@ -3444,6 +4083,8 @@ components:
             'product:write',
             'order:read',
             'order:write',
+            'redemption:read',
+            'review:read',
             'member:read',
             'guide:read',
             'order:price',
@@ -3453,6 +4094,8 @@ components:
             'movement:read',
             'movement:create',
             'movement:cancel',
+            'redemption:write',
+            'review:reply',
             'member:write',
             'member:points',
             'member:program',
@@ -3489,6 +4132,8 @@ components:
               - { key: points, title: 积分管理, path: /points }
               - { key: points-products, title: 积分商品, path: /points-products }
           - { key: guides, title: 导购管理, icon: guides, path: /guides }
+          - { key: redemptions, title: 积分兑换单, icon: redemptions, path: /redemptions }
+          - { key: reviews, title: 评价管理, icon: reviews, path: /reviews }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     BranchProfile:
       value: &branchProfile
@@ -3506,6 +4151,8 @@ components:
             'product:write',
             'order:read',
             'order:write',
+            'redemption:read',
+            'review:read',
             'member:read',
             'guide:read',
             'order:price',
@@ -3514,6 +4161,8 @@ components:
             'movement:create',
             'movement:receive',
             'movement:cancel',
+            'redemption:write',
+            'review:reply',
             'guide:write',
             'coupon:redeem',
           ]
@@ -3538,6 +4187,8 @@ components:
             children:
               - { key: members, title: 本店会员, path: /members }
           - { key: guides, title: 本店导购, icon: guides, path: /guides }
+          - { key: redemptions, title: 本店兑换单, icon: redemptions, path: /redemptions }
+          - { key: reviews, title: 本店评价, icon: reviews, path: /reviews }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     AdminSession:
       value:
@@ -3851,6 +4502,7 @@ components:
         - { id: jinhua, name: 浙江金华店, region: 浙江 }
         - { id: hangzhou, name: 杭州银泰店, region: 浙江 }
         - { id: shanghai, name: 上海静安店, region: 上海 }
+        - { id: online, name: 线上云总店, region: 线上 }
     MallGuides:
       value:
         - id: jinhua-1
@@ -3887,7 +4539,7 @@ components:
         price: 1299
         originalPrice: 1499
         image: *coverExample
-        images: [*coverExample]
+        images: *coverGallery
         description: 燕麦棕双面羊毛大衣
         content:
           - { type: heading, value: 双面羊毛 }
@@ -3992,6 +4644,7 @@ components:
         buyerNote: 工作日送货
         deliveryMethod: express
         status: completed
+        reviewed: false
         accepted: true
         receiver: 许宁
         phone: '13900000001'
@@ -4311,6 +4964,8 @@ components:
         logistics: null
         rewardPoints: 20
         items: *mallOrderItems
+    ReviewWithGuide:
+      value: *reviewWithGuide
     MallGuidesChanged:
       value:
         - id: jinhua-1
@@ -4414,6 +5069,8 @@ components:
               reason: 期初积分,
             }
         exchangeOffers: &offerList
+          - { storeId: jinhua, productId: SC-26126, points: 200 }
+          - { storeId: online, productId: SC-26126, points: 200 }
           - { storeId: jinhua, productId: SC-26103, points: 1000 }
     UpdatedCenter:
       value:
@@ -4678,3 +5335,261 @@ components:
           isDefault: true
     EmptyAddresses:
       value: []
+    PendingRedemption:
+      value: &pendingRedemption
+        id: RD0123456789ABCDEF
+        version: 1
+        createdAt: '2026-12-13T04:00:00Z'
+        status: pending
+        storeId: jinhua
+        storeName: 浙江金华店
+        productId: SC-26126
+        productName: 圆领羊毛打底衫
+        code: SC-26126
+        image: ''
+        skuId: SC-26126-OT-M
+        color: 米白
+        size: M
+        points: 200
+        levelName: 初见
+        deliveryMethod: express
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+    RedemptionList:
+      value: [*pendingRedemption]
+    PickupRedemption:
+      value:
+        id: RD0123456789ABCDE1
+        version: 2
+        createdAt: '2026-12-13T04:00:00Z'
+        status: delivered
+        storeId: jinhua
+        storeName: 浙江金华店
+        productId: SC-26126
+        productName: 圆领羊毛打底衫
+        code: SC-26126
+        image: ''
+        skuId: SC-26126-OT-M
+        color: 米白
+        size: M
+        points: 200
+        levelName: 初见
+        deliveryMethod: pickup
+        receiver: 许宁
+        phone: '13900000001'
+        address: 到店自提
+        deliveredAt: '2026-12-13T08:00:00Z'
+    ShippedRedemption:
+      value:
+        id: RD0123456789ABCDEF
+        version: 2
+        createdAt: '2026-12-13T04:00:00Z'
+        status: delivered
+        storeId: jinhua
+        storeName: 浙江金华店
+        productId: SC-26126
+        productName: 圆领羊毛打底衫
+        code: SC-26126
+        image: ''
+        skuId: SC-26126-OT-M
+        color: 米白
+        size: M
+        points: 200
+        levelName: 初见
+        deliveryMethod: express
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        deliveredAt: '2026-12-13T08:00:00Z'
+        carrier: 顺丰速运
+        trackingNo: SF2612130002
+    CompletedRedemption:
+      value:
+        id: RD0123456789ABCDEF
+        version: 3
+        createdAt: '2026-12-13T04:00:00Z'
+        status: completed
+        storeId: jinhua
+        storeName: 浙江金华店
+        productId: SC-26126
+        productName: 圆领羊毛打底衫
+        code: SC-26126
+        image: ''
+        skuId: SC-26126-OT-M
+        color: 米白
+        size: M
+        points: 200
+        levelName: 初见
+        deliveryMethod: express
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        deliveredAt: '2026-12-13T08:00:00Z'
+        carrier: 顺丰速运
+        trackingNo: SF2612130002
+        completedAt: '2026-12-14T12:00:00Z'
+    CancelledRedemption:
+      value:
+        id: RD0123456789ABCDEF
+        version: 2
+        createdAt: '2026-12-13T04:00:00Z'
+        status: cancelled
+        storeId: jinhua
+        storeName: 浙江金华店
+        productId: SC-26126
+        productName: 圆领羊毛打底衫
+        code: SC-26126
+        image: ''
+        skuId: SC-26126-OT-M
+        color: 米白
+        size: M
+        points: 200
+        levelName: 初见
+        deliveryMethod: express
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        cancelledAt: '2026-12-13T04:03:00Z'
+        reason: 重新选择尺码
+    OrderReviews:
+      value:
+        - &productReview
+          id: RV1001
+          kind: product
+          targetId: SC-26103
+          targetName: 双面羊毛大衣
+          storeId: jinhua
+          storeName: 浙江金华店
+          author: 匿名顾客
+          anonymous: true
+          createdAt: '2026-12-14T12:15:00Z'
+          stars: 5
+          content: 大衣面料柔软，尺码合适。
+        - &guideReview
+          id: RV1002
+          kind: guide
+          targetId: jinhua-1
+          targetName: 陈溪
+          storeId: jinhua
+          storeName: 浙江金华店
+          author: 匿名顾客
+          anonymous: true
+          createdAt: '2026-12-14T12:15:00Z'
+          stars: 5
+          content: 推荐的尺码很合身。
+    ProductReviews:
+      value: [*productReview]
+    GuideReviews:
+      value: [*guideReview]
+    OnlineReviews:
+      value:
+        - id: RV1003
+          kind: product
+          targetId: SC-26103
+          targetName: 双面羊毛大衣
+          storeId: online
+          storeName: 线上云总店
+          author: 顾**
+          anonymous: false
+          createdAt: '2026-12-14T12:15:00Z'
+          stars: 5
+          content: 面料柔软。
+    MerchantReviews:
+      value:
+        - id: RV1001
+          kind: product
+          targetId: SC-26103
+          targetName: 双面羊毛大衣
+          storeId: jinhua
+          storeName: 浙江金华店
+          author: 匿名顾客
+          anonymous: true
+          createdAt: '2026-12-14T12:15:00Z'
+          stars: 5
+          content: 大衣面料柔软，尺码合适。
+          version: 1
+          orderNumber: WM202612130001
+        - id: RV1002
+          kind: guide
+          targetId: jinhua-1
+          targetName: 陈溪
+          storeId: jinhua
+          storeName: 浙江金华店
+          author: 匿名顾客
+          anonymous: true
+          createdAt: '2026-12-14T12:15:00Z'
+          stars: 5
+          content: 推荐的尺码很合身。
+          version: 1
+          orderNumber: WM202612130001
+    RepliedReview:
+      value:
+        id: RV1001
+        kind: product
+        targetId: SC-26103
+        targetName: 双面羊毛大衣
+        storeId: jinhua
+        storeName: 浙江金华店
+        author: 匿名顾客
+        anonymous: true
+        createdAt: '2026-12-14T12:15:00Z'
+        stars: 5
+        content: 大衣面料柔软，尺码合适。
+        version: 2
+        orderNumber: WM202612130001
+        reply: 感谢反馈，期待您再次光临。
+        repliedAt: '2026-12-14T12:33:00Z'
+
+    OnlineSelection:
+      value:
+        storeId: online
+        guideId: ''
+        deliveryMethod: express
+        items: *mallItems
+    OnlineQuote:
+      value:
+        subtotal: 1299
+        freight: 0
+        payable: 1299
+        rewardPoints: 20
+        quoteKey: &onlineQuoteKey '["online","","",0,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
+        items: *mallOrderItems
+    OnlineCheckout:
+      value:
+        requestId: mall-demo-0003
+        quoteKey: *onlineQuoteKey
+        storeId: online
+        guideId: ''
+        deliveryMethod: express
+        items: *mallItems
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        buyerNote: 工作日送货
+    OnlineOrder:
+      value:
+        id: WM202612130003
+        number: WM202612130003
+        version: 1
+        createdAt: '2026-12-13T04:00:00Z'
+        storeId: online
+        storeName: 线上云总店
+        guideId: ''
+        guideName: ''
+        buyerNote: 工作日送货
+        deliveryMethod: express
+        status: unpaid
+        accepted: false
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 0
+        paymentMethod: 未支付
+        logistics: null
+        rewardPoints: 20
+        items: *mallOrderItems

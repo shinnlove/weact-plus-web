@@ -1,3 +1,5 @@
+import { redemptions, actOnRedemption } from './redemptions'
+import { reviews, replyReview } from './reviews'
 import {
   members,
   member,
@@ -109,6 +111,20 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     async erpProducts(storeId) {
       const actor = current('product:erp')
       return erpProducts(snapshot(), actor, storeId)
+    },
+    async redemptions() {
+      const actor = current('redemption:read')
+      return redemptions(snapshot(), actor)
+    },
+    async actOnRedemption(id, data) {
+      return change('redemption:write', (db, actor) => actOnRedemption(db, actor, id, data))
+    },
+    async reviews() {
+      const actor = current('review:read')
+      return reviews(snapshot(), actor)
+    },
+    async replyReview(id, data) {
+      return change('review:reply', (db, actor) => replyReview(db, actor, id, data))
     },
     async members() {
       const actor = current('member:read')

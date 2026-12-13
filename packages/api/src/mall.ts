@@ -3,6 +3,11 @@ import type { CouponDiscount, CouponTicket, CouponWallet, RefundApplication } fr
 import type { Address, Order, OrderLine, Product, Sku, Store } from './types'
 
 import type {
+  Redemption,
+  RedemptionDraft,
+  MallRedemptionAction,
+  Review,
+  ReviewDraft,
   MallGuide,
   GuideSelection,
   MemberCenter,
@@ -85,6 +90,7 @@ export type MallOrder = Pick<
   | 'paymentMethod'
   | 'logistics'
   | 'signedAt'
+  | 'reviewed'
   | 'refund'
   | 'coupon'
 > & {
@@ -96,6 +102,13 @@ export type MallOrder = Pick<
 }
 export interface MallApi {
   stores(): Promise<Store[]>
+  redemptions(): Promise<Redemption[]>
+  redeemPoints(data: RedemptionDraft): Promise<Redemption>
+  actOnRedemption(id: string, data: MallRedemptionAction): Promise<Redemption>
+  submitReview(id: string, data: ReviewDraft): Promise<Review[]>
+  orderReviews(id: string): Promise<Review[]>
+  productReviews(storeId: string, id: string): Promise<Review[]>
+  guideReviews(storeId: string, id: string): Promise<Review[]>
   addresses(): Promise<DeliveryAddress[]>
   createAddress(data: DeliveryDraft): Promise<DeliveryAddress[]>
   updateAddress(id: string, data: DeliveryUpdate): Promise<DeliveryAddress[]>
@@ -152,6 +165,15 @@ export function createMallClient(options: {
     stores: () => get('/stores'),
     memberCenter: () => get('/member-center'),
     updateProfile: async (data) => (await http.put('/profile', data)).data,
+    redemptions: () => get('/redemptions'),
+    redeemPoints: (data) => post('/redemptions', data),
+    actOnRedemption: (id, data) => post('/redemptions/' + encodeURIComponent(id) + '/actions', data),
+    submitReview: (id, data) => post(order(id) + '/reviews', data),
+    orderReviews: (id) => get(order(id) + '/reviews'),
+    productReviews: (storeId, id) =>
+      get(store(storeId) + '/products/' + encodeURIComponent(id) + '/reviews'),
+    guideReviews: (storeId, id) =>
+      get(store(storeId) + '/guides/' + encodeURIComponent(id) + '/reviews'),
     addresses: () => get('/addresses'),
     createAddress: (data) => post('/addresses', data),
     updateAddress: async (id, data) =>

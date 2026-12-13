@@ -1,4 +1,5 @@
 import type { Order, OrderAction, OrderLine, OrderStatus, Profile, Refund, Sku } from '@weact/api'
+import { orderGuideId } from './guides'
 import { storeName, type Ledger } from './fixtures'
 import { productImage, demoPhoto } from './images'
 import { fail, field } from './productRules'
@@ -236,7 +237,15 @@ function actions(order: Order, actor: Profile) {
 
 function present(order: Order, actor: Profile): Order {
   // 可执行操作随本次身份计算，不把一个后台的动作集合写回共享账本。
-  return { ...structuredClone(order), actions: actions(order, actor) }
+  const result = structuredClone(order)
+  // 历史云端订单可能带有旧版导购字段。按成交门店过滤，保留底层历史原文。
+  if (!orderGuideId(order)) {
+    delete result.guideId
+    delete result.guideName
+    if (result.commission !== undefined) result.commission = 0
+    for (const line of result.items) if (line.commission !== undefined) line.commission = 0
+  }
+  return { ...result, actions: actions(order, actor) }
 }
 
 export function visibleOrders(db: Ledger, actor: Profile): Order[] {

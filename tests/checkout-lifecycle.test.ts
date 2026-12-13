@@ -110,7 +110,7 @@ test('升级第三版保留签收、历史订单、库存与幂等记录，后�
   db.catalog[0].byStore.jinhua[1].stock = 27
   const legacy = JSON.stringify(db)
   storage.setItem('weact:demo:stock:v3', legacy)
-  storage.removeItem('weact:demo:stock:v5')
+  storage.removeItem('weact:demo:stock:v6')
   const v4 = snapshot()
   assert.ok(v4.orders.find((o) => o.status === 'completed')?.signedAt)
   assert.equal(v4.orders.find((o) => o.status === 'refund_pending')?.refund?.status, 'pending')

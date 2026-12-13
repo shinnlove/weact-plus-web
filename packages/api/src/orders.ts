@@ -59,6 +59,7 @@ export interface Order extends Address {
   commission?: number
   rewardPoints?: number
   signedAt?: string
+  reviewed?: boolean
   refund?: Refund
   coupon?: CouponDiscount
   status: OrderStatus
