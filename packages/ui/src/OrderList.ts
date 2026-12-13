@@ -90,6 +90,10 @@ export function downloadOrders(title: string, orders: Order[]) {
       '发货时间',
       '备注',
       '关闭或退单原因',
+      '导购',
+      '下单提成快照（元）',
+      '下单返分快照',
+      '买家留言',
     ].join(','),
   ]
   for (const order of orders) {
@@ -121,6 +125,10 @@ export function downloadOrders(title: string, orders: Order[]) {
         delivery ? orderTime(delivery.shippedAt) : '',
         order.remark,
         order.cancelReason,
+        order.guideName || '',
+        order.commission ?? '',
+        order.rewardPoints ?? '',
+        order.buyerNote || '',
       ]
         .map(csvCell)
         .join(','),
@@ -199,6 +207,8 @@ export function useOrderList(
           order.phone,
           order.logistics?.trackingNo,
           order.remark,
+          order.buyerNote,
+          order.guideName,
           ...order.items.flatMap((i) => [i.code, i.name, i.skuId]),
         ].some((field) => field?.toLowerCase().includes(keyword))
       )

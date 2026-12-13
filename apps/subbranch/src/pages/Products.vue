@@ -282,7 +282,7 @@ async function toggle(p: Product) {
       </footer>
     </template>
   </section>
-  <el-drawer :model-value="!!focused" title="本店库存" size="min(560px, 100vw)" @close="closeDetail">
+  <el-drawer :model-value="!!focused" title="本店库存" size="min(680px, 100vw)" @close="closeDetail">
     <template v-if="focused">
       <div class="item featured">
         <img :src="focused.image" alt="" />
@@ -294,7 +294,12 @@ async function toggle(p: Product) {
       </div>
       <p class="desc">{{ focused.description }}</p>
       <div class="totals">
-        本店可用 <b>{{ available(focused) }} 件</b> 在途 <b>{{ transit(focused) }} 件</b>
+        本店可用 <b>{{ available(focused) }} {{ focused.unit || '件' }}</b> 在途
+        <b>{{ transit(focused) }} {{ focused.unit || '件' }}</b> 本店已售
+        <b
+          >{{ focused.skus.reduce((count, s) => count + (s.sold ?? 0), 0) }}
+          {{ focused.unit || '件' }}</b
+        >
       </div>
       <el-table :data="focused.skus" empty-text="暂无规格">
         <el-table-column label="规格编码" prop="id" min-width="148" />
@@ -302,7 +307,49 @@ async function toggle(p: Product) {
         <el-table-column label="尺码" prop="size" width="62" />
         <el-table-column label="可用" prop="stock" width="62" align="right" />
         <el-table-column label="在途" prop="transit" width="62" align="right" />
+        <el-table-column label="已售" width="62" align="right"
+          ><template #default="{ row }">{{ row.sold ?? 0 }}</template></el-table-column
+        >
+        <el-table-column
+          v-if="focused.skus.some((s) => s.barcode)"
+          label="条形码"
+          prop="barcode"
+          min-width="136"
+        />
       </el-table>
+      <h3>门店销售规则</h3>
+      <p class="desc">
+        {{
+          focused.delivery === 'pickup'
+            ? '仅限到店自提'
+            : focused.postage === 'template'
+              ? '快递按运费模板计费，也可到店自提'
+              : '快递免邮，也可到店自提'
+        }}　·　{{
+          focused.rewardPoints
+            ? '每' + (focused.unit || '件') + '返 ' + focused.rewardPoints + ' 分'
+            : '不返积分'
+        }}
+      </p>
+      <div v-if="focused.images && focused.images.length > 1" class="gallery">
+        <el-image
+          v-for="(url, index) in focused.images"
+          :key="index"
+          :src="url"
+          :preview-src-list="focused.images"
+          :initial-index="index"
+          preview-teleported
+          fit="contain"
+          :alt="focused.name + ' 图片 ' + (index + 1)"
+        />
+      </div>
+      <div v-if="focused.content?.length" class="article">
+        <template v-for="(block, i) in focused.content" :key="i">
+          <h4 v-if="block.type === 'heading'">{{ block.value }}</h4>
+          <img v-else-if="block.type === 'image'" :src="block.value" alt="商品图文详情" />
+          <p v-else>{{ block.value }}</p>
+        </template>
+      </div>
     </template>
     <template #footer>
       <div v-if="focused">
@@ -428,7 +475,37 @@ button.item:hover {
   font-size: 14px;
   margin: 18px 0;
 }
+.gallery {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gallery .el-image {
+  height: 98px;
+  width: 82px;
+  background: #f4f6f8;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+.article {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.75;
+}
+.article h4 {
+  margin: 18px 0 5px;
+}
+.article img {
+  max-width: 100%;
+  height: auto;
+}
+.article p {
+  margin: 0;
+  color: #5e7087;
+}
 .totals {
+  flex-wrap: wrap;
   gap: 10px;
   margin: 20px 0;
   font-size: 14px;

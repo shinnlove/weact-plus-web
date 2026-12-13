@@ -53,7 +53,7 @@ async function command(action: string) {
   }
   try {
     await ElMessageBox.confirm(
-      '将恢复此浏览器中云总店和所有分店的初始商品、库存、订单和调拨记录。确定继续吗？',
+      '将重置云总店与各分店的商品、库存、调拨及全部订单，包括 WeMall 下单记录。商城购物车和收藏仍保留。确定继续吗？',
       '重置演示数据',
       { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
     )
