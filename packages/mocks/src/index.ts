@@ -1,3 +1,6 @@
+import { mealOrderRequest } from './mealOrders'
+import { mealPaymentRequest } from './mealPayment'
+export { simulateMealBridge } from './mealPayment'
 import { mealRequest } from './meal'
 import { branchMenu, customerMenu } from './catering'
 import { authority, services } from './authority'
@@ -197,6 +200,16 @@ const diningPaths = new Set([
   '/CateIndustry/CateOrder/orderConfirm',
 ])
 
+const customerOrders = '/CateIndustry/CateOrder/'
+const orderRoutes = new Map([
+  ['historyOrder', 'GET'],
+  ['orderInfo', 'GET'],
+  ['orderCancel', 'POST'],
+  ['delOrder', 'POST'],
+  ['editOrderCheck', 'GET POST'],
+  ['payMethodConfirm', 'POST'],
+])
+
 async function diningRoute(req: MockRequest, method: string, token: string, storage: Storage) {
   const { pathname: path, search: query } = new URL(req.path, 'https://weact.invalid')
   const ledger = sharedLedger(storage)
@@ -216,11 +229,17 @@ async function diningRoute(req: MockRequest, method: string, token: string, stor
       tenantId: authenticated ? actor.tenantId : null,
       branchId: null,
     }
-  if (!diningPaths.has(path)) fail(404, '未找到餐饮入口')
+  const orderMethods = path.startsWith(customerOrders)
+    ? orderRoutes.get(path.slice(customerOrders.length))
+    : undefined
+  const payment = /^\/wechat\/cate\/pay\/[^/]+(?:\/(JSAPI|close))?$/.exec(path)
+  if (!diningPaths.has(path) && !orderMethods && !payment) fail(404, '未找到餐饮入口')
   if (!authenticated) fail(401, '请先登录餐饮顾客账号')
-  const read =
+  const read = method === 'GET'
+  const cartRead =
     path === '/CateIndustry/CateCart/myCateCart' || path === '/CateIndustry/CateCart/myCateCart2'
-  if (method !== (read ? 'GET' : 'POST')) fail(405, '请求方法不匹配')
+  const allowed = orderMethods ?? (cartRead || (payment && !payment[1]) ? 'GET' : 'POST')
+  if (!allowed.split(' ').includes(method)) fail(405, '请求方法不匹配')
   if (!read && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
   const db = ledger.snapshot()
   // Spring @RequestParam 从查询串和表单取值，JSON 属性不绑定到这些字段。
@@ -230,8 +249,13 @@ async function diningRoute(req: MockRequest, method: string, token: string, stor
     req.contentType?.split(';')[0].trim().toLowerCase() === 'application/x-www-form-urlencoded'
   )
     new URLSearchParams(req.body).forEach((value, name) => fields.append(name, value))
-  const result = await mealRequest(db, actor, path, fields, req.idempotencyKey ?? '')
-  if (!read) ledger.persist(db)
+  const result = payment
+    ? mealPaymentRequest(db, actor, path, fields)
+    : orderMethods
+      ? mealOrderRequest(db, actor, path, fields)
+      : await mealRequest(db, actor, path, fields, req.idempotencyKey ?? '')
+  // 微信查单也可能在核对成功后把原餐单记为已付。
+  if (!read || payment) ledger.persist(db)
   return result
 }
 

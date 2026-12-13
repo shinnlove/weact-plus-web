@@ -25,10 +25,10 @@
 - 真实构建以 Cookie 传递已登录会话，Accept 为 application/json，写前取 X-CSRF-Token，POST 以 application/x-www-form-urlencoded 编码。无顾客身份 401、权限不足 403、记录缺失 404、缺参数 400、停售或状态冲突 409。服务端按会话确定顾客，H5 不传 openid、会员资格或成交价。页面换号保护仅避免误操作，真实授权仍由后端校验。
 - Java 会员等级大于零且会员价有效时按会员价计。本版演示为普通顾客，以拿铁 28 元和展示的会员价 26 元区分。Mock 服务端模拟 MealCartService 的 SHA-256 指纹，H5 只原样回传。空 cart_token 在 Java 指向旧无店餐车，本页禁止将缺失的本店报价降级为此流程。按 Java 堂食脚本不传 send_address，未增加外送页面。
 - 静态依据包括 CateMenuPageTest、CateCartPageTest、OperationsMysqlTest 的改价与恢复做法用例、DiningSessionMysqlTest 的换桌和旧单歧义用例。数据仅存于虚构 Mock，演示令牌不进入真实构建。浏览器跨页串行处理写请求，不能替代 Java 事务和 Redis。未做真实 Java、MySQL、Redis、微信摄像或物理桌码校验联调。
-- 已核对原 CateOrder_orderInfo 的跳转和历史模板。此版只显示确认单号，不补造支付结果、商家接收或送达状态。旧空 customer_id 的 openid 回查、完整历史、店员接单、呼叫、合账及退菜均未以本版通过验收。拿到一张未付未接单餐单后，同店再提交会被阻断。下轮演示需由分店处理该单。
+- #15 合入时只显示确认单号。本次[顾客订单修复](v15-cateindustry-orders.md)已恢复提交跳转、历史、取消、删除、选付款方式与微信模拟查单。真实收款、店员接单和呼叫、合账及退菜尚未验收。
 
 ## 复验
 
 用 `pnpm build` 与 `pnpm preview` 后打开 [A+2 桌扫码入口](http://127.0.0.1:4173/cateindustry/?e_id=demo-cafe&sid=cafe-jinhua&tid=A%2B2)。先跳过，再重新进入并确认。添加普通拿铁一份，点图再保存两份少糖，餐车应分两行共 84 元。减掉普通拿铁并加餐点一份美式，按 78 元提交本轮。另开独立测试会话核对结算中改价或沽清。离线总览选「扫码入座与加餐」可重复演练至清车。
 
-运行 `pnpm test`、`pnpm build:api`、`pnpm build:demo`、`pnpm test:demo`、`pnpm test:e2e --workers=1 tests/catering.spec.ts tests/meal.spec.ts`。在 320px、390px 和桌面宽度核对菜单、制作要求、餐车弹层和成功单号。
+运行 `pnpm test`、`pnpm build:api`、`pnpm build:demo`、`pnpm test:demo`、`pnpm test:e2e --workers=1 tests/catering.spec.ts tests/meal.spec.ts tests/meal-flow.spec.ts`。在 320px、390px 和桌面宽度核对菜单、制作要求、餐车弹层和成功单号。

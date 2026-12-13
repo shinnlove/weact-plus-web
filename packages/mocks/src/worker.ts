@@ -12,7 +12,7 @@ export async function startWorker(scope: MockScope) {
       ...(scope === 'wemall'
         ? ['/WeMall/*', '/Home/*']
         : scope === 'cateindustry'
-          ? ['/CateIndustry/*']
+          ? ['/CateIndustry/*', '/wechat/cate/pay/*']
           : scope === 'subbranch'
             ? ['/Subbranch/CateMenu/*']
             : scope === 'admin'

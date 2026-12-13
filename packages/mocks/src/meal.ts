@@ -3,10 +3,10 @@ import { cateringStore, type CateringState } from './catering'
 import type { Ledger } from './fixtures'
 import { fail } from './productRules'
 
-type Guest = { tenantId: string; userId: string; deviceId: string; memberLevel: number }
+export type Guest = { tenantId: string; userId: string; deviceId: string; memberLevel: number }
 type Scope = Pick<Guest, 'tenantId' | 'userId'> & { branchId: string }
 type Recipe = { dishId: string; amount: number; specialMark: string }
-type Round = Scope & {
+export type Round = Scope & {
   orderId: string
   visualNumber: string
   orderTime: number
@@ -19,6 +19,11 @@ type Round = Scope & {
   receiveStatus: number
   isSend: boolean
   isPayed: boolean
+  // v15 已生成的餐单缺省按未选方式、未收款、无渠道占用、顾客可见读取。
+  payMethod?: number
+  payIndeed?: number
+  wxPay?: import('./mealPayment').MockWechatPayment
+  customerHidden?: boolean
   deleted: boolean
   total: number
   lines: (Recipe & { detailId: string; name: string | null; unitName: string | null; price: number })[]
@@ -332,6 +337,9 @@ async function checkout(
     receiveStatus: 0,
     isPayed: false,
     isSend: false,
+    payMethod: 0,
+    payIndeed: 0,
+    customerHidden: false,
     deleted: false,
     total: cents / 100,
     lines,

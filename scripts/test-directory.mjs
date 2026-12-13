@@ -94,6 +94,19 @@ try {
   await button(cart, '继续点菜').click()
   await button(page, '完成演练').click()
 
+  // 从目录直达空历史，再按原餐车路径完成本轮付款。srcdoc 不访问真实支付服务。
+  await open('cateindustry', '/CateOrder/historyOrder')
+  await expect(cafe.getByRole('heading', { name: '我的订单' })).toBeVisible()
+  await button(cafe, '继续点餐').click()
+  await button(cafe, '增加拿铁咖啡').click()
+  await expect(button(cafe, '我的餐车')).toContainText('28')
+  for (const name of ['我的餐车', '提交订单', '确认点单', '微信支付', '继续微信支付', '确认模拟付款'])
+    await button(cafe, name).click()
+  await expect(cafe.locator('.pay_status')).toContainText('已支付')
+  await button(cafe, '我的订单').click()
+  await expect(cafe.locator('.orderinfo')).toContainText('已支付')
+  await home()
+
   // 仅具备 Plus 权限的账号即使从目录选择分类管理也不能越过服务端菜单。
   const restricted = await setup(390)
   await restricted.locator('.feature[data-path="/categories"]').click()
@@ -176,7 +189,7 @@ try {
   await expect(cards).toHaveCount(rows.length)
   expect(errors).toEqual([])
   console.log(
-    '离线功能总览已验证扫码确认、餐车加餐与清空、餐饮菜单、沽清与恢复、筛选、权限、分类、快递、咨询、回复、礼品兑换与发放。',
+    '离线功能总览已验证扫码确认、餐车加餐与清空、餐单详情、模拟微信支付与历史、餐饮菜单、沽清与恢复、筛选、权限、分类、快递、咨询、回复、礼品兑换与发放。',
   )
 } finally {
   await browser.close()

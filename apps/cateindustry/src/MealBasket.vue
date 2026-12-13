@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { Popup as VanPopup } from 'vant'
-import { Check, Coffee, Minus, Plus, RefreshCw, ShoppingBasket, Trash2, Utensils, X } from '@lucide/vue'
+import { ReceiptText, Minus, Plus, RefreshCw, ShoppingBasket, Trash2, Utensils, X } from '@lucide/vue'
 import type { CateMenu, MealCart, MealRow, MealSession, cateringClient } from '@weact/api'
 import DishPicture from './DishPicture.vue'
 
@@ -13,11 +13,16 @@ const props = defineProps<{
   example: boolean
   session: MealSession
 }>()
-const emit = defineEmits<{ update: [value: MealCart]; close: [] }>()
+const emit = defineEmits<{
+  update: [value: MealCart]
+  close: []
+  submitted: [oid: string]
+  history: []
+}>()
 const shown = ref(false)
 const closeButton = ref<HTMLButtonElement>()
 const cancelButton = ref<HTMLButtonElement>()
-const orderNumber = ref('')
+const submitted = ref(false)
 const tableInput = ref('')
 const table = computed(() => props.cart.selectedTableId || tableInput.value.trim())
 const busy = ref(false)
@@ -98,7 +103,7 @@ async function read() {
   return cart
 }
 async function update(operation?: () => Promise<unknown>, expected?: { row: MealRow; amount: number }) {
-  if (busy.value || retry.value || orderNumber.value) return
+  if (busy.value || retry.value || submitted.value) return
   busy.value = true
   error.value = ''
   try {
@@ -208,7 +213,7 @@ async function prepare() {
 }
 onMounted(prepare)
 async function submit() {
-  if (busy.value || orderNumber.value || storageError.value) return
+  if (busy.value || submitted.value || storageError.value) return
   if (!retry.value && (needsRefresh.value || notice.value || !rows.value.length)) return
   busy.value = true
   error.value = ''
@@ -240,18 +245,15 @@ async function submit() {
     )
     const id = response.data?.newOrderId
     if (!id) throw Error('暂未收到餐单编号。')
-    orderNumber.value = id
+    submitted.value = true
     pending.value = undefined
     try {
       sessionStorage.removeItem(scope)
     } catch {
       /* 已有单号，不能再次提交。 */
     }
-    try {
-      await read()
-    } catch {
-      error.value = '餐车尚未更新，返回菜单后请刷新。'
-    }
+    // 与原点餐模板一致。拿到单号后立刻读订单详情，菜单和餐车在返回时重读。
+    emit('submitted', id)
   } catch (e) {
     const status = (e as { status?: number })?.status
     error.value = message(e)
@@ -281,7 +283,8 @@ async function submit() {
     teleport="body"
     position="bottom"
     round
-    class="meal-sheet"
+    id="page_intelOrder"
+    class="meal-sheet myOrderCon center"
     :duration="0.2"
     aria-label="我的餐车"
     aria-modal="true"
@@ -306,11 +309,11 @@ async function submit() {
       </svg>
       <div>
         <span class="stamp">{{ example ? 'SHANLAN COFFEE' : 'MENU' }}</span>
-        <h2>{{ orderNumber ? '点单成功' : '我的餐车' }}</h2>
+        <h2 class="pCount">我的餐车</h2>
       </div>
       <div class="mast-tools">
         <button
-          v-if="!orderNumber && !retry"
+          v-if="!retry"
           type="button"
           aria-label="刷新餐车"
           :disabled="busy || !!action"
@@ -323,72 +326,85 @@ async function submit() {
         </button>
       </div>
     </header>
-    <section v-if="orderNumber" class="receipt" role="status">
-      <div class="seal">
-        <Coffee :size="39" :stroke-width="1.5" /><span><Check :size="16" :stroke-width="3" /></span>
-      </div>
-      <p>餐单编号</p>
-      <strong>{{ orderNumber }}</strong>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <button class="primary" type="button" @click="leave">返回菜单</button>
-    </section>
-    <section v-else-if="retry" class="receipt" role="status">
+    <section v-if="retry" class="receipt" role="status">
       <div class="seal"><RefreshCw :size="32" :stroke-width="1.5" /></div>
       <h3>{{ busy ? '正在确认点单…' : '上次点单待确认' }}</h3>
       <p v-if="retry.table">桌号 {{ retry.table }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="!busy">重试会核实上一次提交，不会重复下单。</p>
       <button class="primary" type="button" :disabled="busy" @click="submit">重试点单</button>
+      <button type="button" class="retry-orders" :disabled="busy" @click="emit('history')">
+        我的订单
+      </button>
     </section>
     <template v-else>
-      <div class="meal-scroll" :inert="!!action" :aria-busy="busy">
-        <div class="meal-tools" v-if="rows.length">
-          <span>{{ example ? '金华店 · ' : '' }}共 {{ count }} 份</span>
-          <button type="button" :disabled="busy || needsRefresh" @click="ask('clear')">
-            <Trash2 :size="14" />清空餐车
-          </button>
-        </div>
-        <article v-for="row in rows" :key="row.cart_id" class="meal-row">
-          <DishPicture v-if="dishes.has(row.cate_id)" :dish="dishes.get(row.cate_id)!" />
-          <span v-else class="dish-picture"><Utensils :size="24" /></span>
-          <div class="meal-line">
-            <h3>{{ nameOf(row) }}</h3>
-            <p v-if="row.special_mark" class="mark">{{ row.special_mark }}</p>
-            <span v-if="!row.available" class="warn">已停售 · {{ row.amount }} 份</span>
-            <span v-else-if="row.unit_price != null" class="cost"
-              >{{ price(Math.round(row.unit_price * 100)) }} / {{ row.unit_name || '份' }}</span
-            >
-            <span v-else class="warn">价格待确认</span>
-          </div>
-          <div class="meal-actions">
+      <section class="meal-scroll" :inert="!!action" :aria-busy="busy">
+        <article v-if="rows.length">
+          <h2 class="meal-tools">
+            <span class="cartstatus">{{ example ? '金华店 · ' : '' }}共 {{ count }} 份</span>
             <button
               type="button"
-              class="remove"
+              id="clearBtn"
+              class="btn_add emptyIt"
               :disabled="busy || needsRefresh"
-              @click="ask('remove', row)"
+              @click="ask('clear')"
             >
-              移除
+              <Trash2 :size="14" />清空餐车
             </button>
-            <div class="stepper" v-if="row.available && canCount(row)">
-              <button
-                type="button"
-                aria-label="减少一份"
-                :disabled="busy || needsRefresh"
-                @click="change(row, -1)"
-              >
-                <Minus :size="14" />
-              </button>
-              <span>{{ row.amount }}</span>
-              <button
-                type="button"
-                aria-label="增加一份"
-                :disabled="busy || needsRefresh || row.amount === 999"
-                @click="change(row, 1)"
-              >
-                <Plus :size="14" />
-              </button>
-            </div>
-          </div>
+            <button class="btn_add pluscate" type="button" :disabled="busy" @click="leave">
+              <Plus :size="15" />加餐
+            </button>
+          </h2>
+          <ul class="myorder">
+            <li v-for="row in rows" :key="row.cart_id" class="meal-row">
+              <DishPicture v-if="dishes.has(row.cate_id)" :dish="dishes.get(row.cate_id)!" />
+              <span v-else class="dish-picture"><Utensils :size="24" /></span>
+              <div class="meal-line">
+                <h3 class="dishName">{{ nameOf(row) }}</h3>
+                <p v-if="row.special_mark" class="mark">{{ row.special_mark }}</p>
+                <span v-if="!row.available" class="warn">已停售 · {{ row.amount }} 份</span>
+                <span v-else-if="row.unit_price != null" class="cost"
+                  >{{ price(Math.round(row.unit_price * 100)) }} / {{ row.unit_name || '份' }}</span
+                >
+                <span v-else class="warn">价格待确认</span>
+              </div>
+              <div class="meal-actions">
+                <button
+                  type="button"
+                  class="remove"
+                  :disabled="busy || needsRefresh"
+                  @click="ask('remove', row)"
+                >
+                  移除
+                </button>
+                <section
+                  class="stepper bbox"
+                  :dishid="row.cate_id"
+                  v-if="row.available && canCount(row)"
+                >
+                  <button
+                    type="button"
+                    class="btn-reduce"
+                    aria-label="减少一份"
+                    :disabled="busy || needsRefresh"
+                    @click="change(row, -1)"
+                  >
+                    <Minus :size="14" />
+                  </button>
+                  <span class="numBox">{{ row.amount }}</span>
+                  <button
+                    type="button"
+                    class="btn-plus"
+                    aria-label="增加一份"
+                    :disabled="busy || needsRefresh || row.amount === 999"
+                    @click="change(row, 1)"
+                  >
+                    <Plus :size="14" />
+                  </button>
+                </section>
+              </div>
+            </li>
+          </ul>
         </article>
         <section v-if="!rows.length" class="empty-cart">
           <ShoppingBasket :size="38" :stroke-width="1.3" />
@@ -408,8 +424,8 @@ async function submit() {
           />
           <p v-if="cart.selectedTableId">换桌请扫描新桌的二维码。</p>
         </div>
-      </div>
-      <div class="meal-foot">
+      </section>
+      <footer class="meal-foot footFix">
         <div class="approval" v-if="action" role="alertdialog" :aria-label="confirmation">
           <p>{{ confirmation }}</p>
           <div class="buttons">
@@ -429,23 +445,32 @@ async function submit() {
           <p v-if="error || notice || storageError" class="alert" role="alert">
             {{ error || notice || storageError }}
           </p>
-          <div class="buttons" v-if="rows.length">
-            <button type="button" class="secondary" :disabled="busy" @click="leave">
-              <Plus :size="16" />加餐
+          <div class="buttons">
+            <button
+              id="mycateorder"
+              type="button"
+              class="secondary"
+              :disabled="busy"
+              @click="emit('history')"
+            >
+              <ReceiptText :size="16" aria-hidden="true" />我的订单
             </button>
             <button
+              v-if="rows.length"
               type="button"
-              class="primary"
+              class="primary order"
               aria-label="提交订单"
               :disabled="busy || !!notice || needsRefresh || !!storageError"
               @click="ask('submit')"
             >
-              <span v-if="!notice">{{ price(total) }}</span>提交订单
+              <span id="total" v-if="!notice">{{ price(total) }}</span>提交订单
+            </button>
+            <button v-else type="button" class="primary" :disabled="busy" @click="leave">
+              继续点菜
             </button>
           </div>
-          <button v-else type="button" class="primary" :disabled="busy" @click="leave">继续点菜</button>
         </template>
-      </div>
+      </footer>
     </template>
   </VanPopup>
 </template>
@@ -673,46 +698,10 @@ async function submit() {
   display: block;
   padding-bottom: calc(18px + env(safe-area-inset-bottom));
 }
-.seal {
-  display: grid;
-  place-items: center;
-  width: 77px;
-  height: 77px;
-  margin: 0 auto 24px;
-  position: relative;
-  background: #eed6aa50;
-  border: 1px solid #d9b57a;
-  box-shadow:
-    0 0 0 5px #fffaf1,
-    0 0 0 6px #d9b57a;
-  border-radius: 50%;
-}
-.seal span {
-  position: absolute;
-  bottom: -3px;
-  right: -3px;
-  width: 29px;
-  height: 29px;
-  border-radius: 50%;
-  border: 2px solid var(--ivory);
-  display: grid;
-  place-items: center;
-  background: var(--pine);
-  color: white;
-}
 .receipt p {
   margin-top: 8px;
   font-size: 14px;
   color: var(--muted);
-}
-.receipt strong {
-  display: block;
-  padding: 10px 0 24px;
-  font:
-    600 23px Georgia,
-    serif;
-  letter-spacing: 0.04em;
-  border-bottom: 1px dashed #d6c3a2;
 }
 .receipt .primary {
   margin-top: 24px;
@@ -776,6 +765,48 @@ async function submit() {
   }
   .meal-foot {
     padding-block: 9px;
+  }
+}
+.meal-tools {
+  font-weight: 500;
+  font-size: 14px;
+  gap: 14px;
+}
+.meal-tools .emptyIt {
+  margin-left: auto;
+}
+.meal-tools .pluscate {
+  color: var(--pine);
+  font-weight: 650;
+}
+.myorder {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#mycateorder {
+  min-width: 108px;
+  color: #734917;
+  border-color: #e7d0a9;
+  background: #fff5e2;
+}
+.retry-orders {
+  margin-top: 16px;
+  color: var(--pine);
+  min-height: 40px;
+}
+@media (max-width: 359px) {
+  #mycateorder {
+    min-width: 95px;
+    font-size: 13px;
+  }
+  .primary,
+  .primary span {
+    font-size: 13px;
+  }
+  .meal-tools {
+    gap: 7px;
+    font-size: 12px;
   }
 }
 </style>
