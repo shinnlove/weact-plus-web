@@ -1,7 +1,8 @@
-import type { Order, OrderAction, OrderLine, OrderStatus, Profile, Sku } from '@weact/api'
+import type { Order, OrderAction, OrderLine, OrderStatus, Profile, Refund, Sku } from '@weact/api'
 import { storeName, type Ledger } from './fixtures'
 import { productImage, demoPhoto } from './images'
-import { fail } from './inventory'
+import { fail, field } from './productRules'
+import { releaseCoupon } from './coupons'
 
 type Verb = OrderAction['type']
 
@@ -110,7 +111,7 @@ export function seedOrders(): Order[] {
   const day = 86400000
   const startOfDay = Math.floor((now + 8 * 3600000) / day) * day - 8 * 3600000
   const spacing = Math.min(20 * 60_000, Math.floor((now - startOfDay) / 16))
-  return samples
+  const orders = samples
     .map<Order>(([storeId, status, accepted, items, deliveryMethod = 'express', daysAgo], index) => {
       const id = 'O-' + (1001 + index)
       const suffix = String(index + 1).padStart(4, '0')
@@ -188,6 +189,8 @@ export function seedOrders(): Order[] {
       }
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  upgradeRefunds(orders)
+  return orders
 }
 
 function requireRead(actor: Profile) {
@@ -199,7 +202,7 @@ function accessible(order: Order, actor: Profile) {
 }
 
 // 列表、详情和动作统一按登录门店查找，不接受请求中指定的操作门店。
-function findOrder(db: Ledger, actor: Profile, id: string) {
+export function findOrder(db: Ledger, actor: Profile, id: string) {
   requireRead(actor)
   return (
     db.orders.find((order) => order.id === id && accessible(order, actor)) ?? fail(404, '未找到该订单')
@@ -224,7 +227,8 @@ function actions(order: Order, actor: Profile) {
   }
   if (express && order.status === 'shipped') candidates.push('logistics')
   if (express && (order.status === 'unpaid' || order.status === 'paid')) candidates.push('address')
-  if (order.status === 'unpaid') candidates.push('price')
+  // 用券时保留原报价，避免二次改价绕过门槛。
+  if (order.status === 'unpaid' && !order.coupon) candidates.push('price')
   candidates.push('remark')
   if (order.status === 'unpaid' || order.status === 'paid') candidates.push('cancel')
   return candidates.filter((type) => permitted(actor, type))
@@ -244,14 +248,61 @@ export function orderDetail(db: Ledger, actor: Profile, id: string): Order {
   return present(findOrder(db, actor, id), actor)
 }
 
-function field(value: string, name: string, max: number, required = true) {
-  if (typeof value !== 'string' || (required && !value.trim())) fail(400, '请填写' + name)
-  if (value.trim().length > max) fail(400, name + '不能超过 ' + max + ' 个字符')
-  return value.trim()
+/** 签收时间和退款阶段曾只记在订单流水。迁移时不重放扣款、退款和库存动作。 */
+export function upgradeRefunds(orders: Order[]) {
+  for (const order of orders) {
+    if (order.status === 'completed' && !order.signedAt) {
+      order.signedAt = order.history.find((h) => h.message.startsWith('确认收货'))?.at
+    }
+    if (order.refund || (order.status !== 'refund_pending' && order.status !== 'refunded')) continue
+    // 旧版仅允许商家在已付款未交付阶段撤单。旧记录不能作为顾客超时申领的依据。
+    const applied = order.history.find(
+      (h) => h.message.startsWith('已提交退款审核') || h.message === order.cancelReason,
+    )
+    const appliedAt = applied?.at ?? order.createdAt
+    order.refund = {
+      source: 'merchant',
+      appliedAt,
+      previousStatus: 'paid',
+      reason: order.cancelReason || '历史订单撤销',
+      status: 'pending',
+    }
+    if (order.status === 'refunded') {
+      order.refund = {
+        ...order.refund,
+        status: 'refunded',
+        amount: order.paidAmount,
+        resolvedAt: order.history.find((h) => h.message === '历史退款已完成')?.at ?? appliedAt,
+        resolution: 'merchant',
+        restocked: true,
+      }
+    }
+  }
 }
 
-/** 只释放未付款订单占用的可用量，不改变门店间分拨在途量。先核对整单再入账。 */
-function releaseReservation(db: Ledger, order: Order) {
+// 原 PHP agreeRefund 的秒数少乘了一次 60。这里统一使用毫秒及服务端时钟。
+export const claimDelay = 72 * 60 * 60 * 1000
+
+export function beginRefund(order: Order, source: Refund['source'], reason: string, at: string) {
+  if (order.status !== 'paid' && order.status !== 'shipped' && order.status !== 'completed')
+    fail(409, '当前订单状态不允许申请退款')
+  if (!Number.isFinite(order.paidAmount) || order.paidAmount <= 0) fail(409, '该订单无有效实付金额')
+  order.refund = {
+    source,
+    status: 'pending',
+    previousStatus: order.status,
+    reason,
+    appliedAt: at,
+    ...(source === 'customer'
+      ? { claimableAt: new Date(Date.parse(at) + claimDelay).toISOString() }
+      : {}),
+  }
+  order.status = 'refund_pending'
+  order.cancelReason = reason
+}
+
+/** 所有行校验通过后才提交，未付款撤单也须先校验券锁。回补仅影响原仓位，不动在途量。 */
+export function prepareRestock(db: Ledger, order: Order) {
   const restore = new Map<Sku, number>()
   for (const item of order.items) {
     const product = db.catalog.find((p) => p.id === item.productId)
@@ -263,7 +314,18 @@ function releaseReservation(db: Ledger, order: Order) {
     if (!Number.isSafeInteger(next)) fail(409, '可用库存超出范围')
     restore.set(sku, next)
   }
-  for (const [sku, stock] of restore) sku.stock = stock
+  return () => {
+    for (const [sku, stock] of restore) sku.stock = stock
+  }
+}
+
+export function closeUnpaid(db: Ledger, order: Order, reason: string) {
+  if (order.status !== 'unpaid') fail(409, '只能关闭待付款订单')
+  const restock = prepareRestock(db, order)
+  if (order.coupon) releaseCoupon(db, order)
+  restock()
+  order.status = 'cancelled'
+  order.cancelReason = reason
 }
 
 function execute(db: Ledger, order: Order, action: OrderAction, timestamp: string): string {
@@ -330,14 +392,10 @@ function execute(db: Ledger, order: Order, action: OrderAction, timestamp: strin
     case 'cancel': {
       const reason = field(action.reason, '取消原因', 200)
       if (order.status === 'unpaid') {
-        releaseReservation(db, order)
-        order.status = 'cancelled'
-        order.cancelReason = reason
-        return '关闭未付款订单，释放库存 · ' + reason
+        closeUnpaid(db, order, reason)
+        return '关闭未付款订单，释放库存' + (order.coupon ? '和优惠券' : '') + ' · ' + reason
       }
-      // 已付款只登记申请。由真实支付与售后链路确认退款后再决定库存处理。
-      order.status = 'refund_pending'
-      order.cancelReason = reason
+      beginRefund(order, 'merchant', reason, timestamp)
       return '已提交退款审核，尚未退款 · ' + reason
     }
   }

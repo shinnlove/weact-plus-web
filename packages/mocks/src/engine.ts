@@ -1,3 +1,5 @@
+import { visibleRefunds, reviewRefund } from './refunds'
+import { coupons, createCoupon, stopCoupon, couponRecords, checkCoupon, redeemCoupon } from './coupons'
 import { sharedLedger } from './ledger'
 import { dashboard } from './dashboard'
 import type { Account, MerchantApi, Profile, Scope } from '@weact/api'
@@ -94,6 +96,34 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     async erpProducts(storeId) {
       const actor = current('product:erp')
       return erpProducts(snapshot(), actor, storeId)
+    },
+    async refunds() {
+      const actor = current('refund:read')
+      return visibleRefunds(snapshot(), actor)
+    },
+    async reviewRefund(id, data) {
+      return change('refund:review', (db, actor) => reviewRefund(db, actor, id, data))
+    },
+    async coupons() {
+      const actor = current('coupon:manage')
+      return coupons(snapshot(), actor)
+    },
+    async createCoupon(data) {
+      return change('coupon:manage', (db, actor) => createCoupon(db, actor, data))
+    },
+    async stopCoupon(id) {
+      return change('coupon:manage', (db, actor) => stopCoupon(db, actor, id))
+    },
+    async couponRecords() {
+      const actor = current(scope === 'admin' ? 'coupon:manage' : 'coupon:redeem')
+      return couponRecords(snapshot(), actor)
+    },
+    async checkCoupon(data) {
+      const actor = current('coupon:redeem')
+      return checkCoupon(snapshot(), actor, data)
+    },
+    async redeemCoupon(data) {
+      return change('coupon:redeem', (db, actor) => redeemCoupon(db, actor, data))
     },
     async orders() {
       const actor = current('order:read')

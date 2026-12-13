@@ -1,5 +1,16 @@
 import type { Order, OrderAction } from './orders'
 export type * from './orders'
+import type {
+  CouponCampaign,
+  CouponDraft,
+  CouponRecord,
+  CouponCheck,
+  CouponPreview,
+  CouponRedeem,
+} from './coupons'
+import type { RefundReview } from './refunds'
+export type * from './coupons'
+export type * from './refunds'
 
 export type Scope = 'admin' | 'subbranch'
 export type Account = { username: string; password: string; label: string; plan: string }
@@ -168,6 +179,14 @@ export interface MerchantApi {
   me(): Promise<Profile>
   logout(): Promise<void>
   dashboard(): Promise<Dashboard>
+  refunds(): Promise<Order[]>
+  reviewRefund(id: string, data: RefundReview): Promise<Order>
+  coupons(): Promise<CouponCampaign[]>
+  createCoupon(data: CouponDraft): Promise<CouponCampaign>
+  stopCoupon(id: string): Promise<CouponCampaign>
+  couponRecords(): Promise<CouponRecord[]>
+  checkCoupon(data: CouponCheck): Promise<CouponPreview>
+  redeemCoupon(data: CouponRedeem): Promise<CouponRecord>
   orders(): Promise<Order[]>
   order(id: string): Promise<Order>
   acceptOrders(items: { id: string; version: number }[]): Promise<Order[]>

@@ -1,13 +1,16 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.2.0
+  version: 1.3.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
     成功直接返回 JSON 数据，退出和重置返回空响应。库存单位为件，金额单位为元。
+    退款与订单共用 version。模拟支付、模拟退款不触发真实资金变动。
+    券活动与顾客领取的券使用不同标识，在线结算只提交顾客的券 ID，不传抵扣金额。
     Prism 静态示例默认展示总店。有分店示例的接口可发送请求头
-    `Prefer: example=subbranch`。静态示例不保存写入，连续操作请使用项目内的有状态 Mock。
+    `Prefer: example=subbranch`。报价和下单接口可用 `Prefer: example=coupon` 查看优惠示例。
+    静态示例不保存写入，连续操作请使用项目内的有状态 Mock。
 security:
   - bearerAuth: []
 paths:
@@ -86,20 +89,27 @@ paths:
     post:
       operationId: mallQuote
       summary: 按当前商品与配送方式计算报价
-      description: 报价不占用库存。同一规格只能提交一次，不能混合仅自提与普通配送的商品。
+      description: 报价不占用库存或锁券。抵扣仅计算符合条件的商品金额，不抵运费。同一规格只能提交一次，不能混合仅自提与普通配送的商品。
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/MallSelection' }
+            examples:
+              customer: { $ref: '#/components/examples/RegularSelection' }
+              coupon: { $ref: '#/components/examples/CouponSelection' }
       responses:
         '200':
           description: 按当前商品与配送方式计算报价
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MallQuote' }
+              examples:
+                customer: { $ref: '#/components/examples/RegularQuote' }
+                coupon: { $ref: '#/components/examples/CouponQuote' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/wemall/orders:
@@ -120,12 +130,15 @@ paths:
     post:
       operationId: mallSubmit
       summary: 按报价提交订单
-      description: 首次提交使用新的 requestId，并原样携带报价返回的 quoteKey。重复提交同一请求沿用原请求号。
+      description: 首次提交使用新的 requestId，并原样携带报价返回的 quoteKey。重复提交同一请求沿用原请求号。提交时重新核对券和库存。用券订单提交成功后锁券，支付后核销。
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/MallCheckout' }
+            examples:
+              customer: { $ref: '#/components/examples/RegularCheckout' }
+              coupon: { $ref: '#/components/examples/CouponCheckout' }
       responses:
         '200':
           description: 按报价提交订单
@@ -134,8 +147,10 @@ paths:
               schema: { $ref: '#/components/schemas/MallOrder' }
               examples:
                 customer: { $ref: '#/components/examples/MallUnpaid' }
+                coupon: { $ref: '#/components/examples/CouponOrder' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/wemall/orders/{id}:
@@ -200,6 +215,122 @@ paths:
               schema: { $ref: '#/components/schemas/MallOrder' }
               examples:
                 customer: { $ref: '#/components/examples/MallCompleted' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/stores/{storeId}/coupons:
+    parameters:
+      - $ref: '#/components/parameters/MallStoreId'
+    get:
+      operationId: mallWallet
+      summary: 查询券活动和我的券
+      description: 返回所选门店的券活动及当前顾客的券包。具体可用性以订单报价为准。
+      responses:
+        '200':
+          description: 查询券活动和我的券
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CouponWallet' }
+              examples:
+                default: { $ref: '#/components/examples/Wallet' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /api/wemall/coupons/{id}/claim:
+    parameters:
+      - $ref: '#/components/parameters/CampaignId'
+    post:
+      operationId: mallClaimCoupon
+      summary: 在所选门店领取一张券
+      description: 每个活动每位顾客限领一次。返回的 id 是个人券 ID，活动 ID 不可用于结算。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CouponClaim' }
+      responses:
+        '200':
+          description: 在所选门店领取一张券
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CouponTicket' }
+              examples:
+                default: { $ref: '#/components/examples/Ticket' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/orders/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/MallOrderId'
+    post:
+      operationId: mallCancelOrder
+      summary: 顾客关闭本人待付款订单
+      description: 使用最新版本号，关闭订单并释放门店库存和已锁定的券。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MallOrderVersion' }
+      responses:
+        '200':
+          description: 已关闭的订单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MallOrder' }
+              examples:
+                customer: { $ref: '#/components/examples/MallCancelled' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/orders/{id}/refund:
+    parameters:
+      - $ref: '#/components/parameters/MallOrderId'
+    post:
+      operationId: mallApplyRefund
+      summary: 申请整单退款
+      description: 已付款订单可申请。签收后仅允许在 7 × 24 小时内申请，含临界时刻。审核期间暂停正常履约。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundApplication' }
+      responses:
+        '200':
+          description: 申请整单退款
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MallOrder' }
+              examples:
+                default: { $ref: '#/components/examples/MallRefundPending' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/wemall/orders/{id}/claim-refund:
+    parameters:
+      - $ref: '#/components/parameters/MallOrderId'
+    post:
+      operationId: mallClaimRefund
+      summary: 申领超时未处理的退款
+      description: 仅顾客本人发起且商家未处理的申请可申领。自申请时刻起满 72 小时后可按实付全额模拟退款。已发货或已签收的超时申领不回补库存。退款不自动返券。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MallOrderVersion' }
+            example: { version: 3 }
+      responses:
+        '200':
+          description: 申领超时未处理的退款
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MallOrder' }
+              examples:
+                default: { $ref: '#/components/examples/MallRefundClaimed' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Missing' }
@@ -746,9 +877,9 @@ paths:
       summary: 按当前订单版本执行一项操作
       description: |
         使用当前订单的 version 和 actions 中的一种操作。并发冲突返回 409，请重新查询订单。
-        未付款订单可改价。已付款后先接单再交付。快递订单发货前可改地址，发货后可更正物流。
+        未用券的未付款订单可改价。已付款后先接单再交付。快递订单发货前可改地址，发货后可更正物流。
         已接单的自提订单由总店确认交付，状态记为 shipped，不产生物流单号。
-        只有总店能取消订单。未付款时关闭订单并回补库存，已付款未发货时申请退款审核。
+        只有总店能取消订单。未付款时关闭订单、回补库存并释放已锁的券，已付款未发货时申请退款审核。
         Prism 的成功响应以接单为例，其他操作的状态变更请在有状态 Mock 中核验。
       requestBody:
         required: true
@@ -789,6 +920,186 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/refunds:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: refunds
+      summary: 查询可见的售后记录
+      description: 需 refund:read。总店查看品牌订单，分店仅查看本店。包含申请中、已驳回及已退款记录。
+      responses:
+        '200':
+          description: 查询可见的售后记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+              examples:
+                default: { $ref: '#/components/examples/Refunds' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/refunds/{id}/review:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      operationId: reviewRefund
+      summary: 审核一笔退款申请
+      description: 需 refund:review。批准时金额须大于零且不超过实付，按整单撤销。已发货或已签收须传 received 为 true，表示已验收退货。拒绝时填写原因，恢复原履约状态。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundReview' }
+            examples:
+              approve: { value: { version: 3, decision: approve, amount: 1299 } }
+              afterReturn: { value: { version: 6, decision: approve, amount: 1299, received: true } }
+              reject: { value: { version: 3, decision: reject, reason: 请补充退款原因 } }
+      responses:
+        '200':
+          description: 审核一笔退款申请
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+              examples:
+                default: { $ref: '#/components/examples/ReviewedRefund' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/coupons:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+    get:
+      operationId: coupons
+      summary: 查询券活动及使用统计
+      description: 需 coupon:manage。返回活动规则和已领、已锁定及已用数量。
+      responses:
+        '200':
+          description: 查询券活动及使用统计
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CouponCampaign' }
+              examples:
+                default: { $ref: '#/components/examples/Campaigns' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createCoupon
+      summary: 创建券活动
+      description: 需 coupon:manage。生效区间含开始时刻，不含结束时刻。结束时间须晚于当前时间和开始时间。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CouponDraft' }
+      responses:
+        '200':
+          description: 创建券活动
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CouponCampaign' }
+              examples:
+                default: { $ref: '#/components/examples/Campaign' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/coupons/{id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - $ref: '#/components/parameters/CampaignId'
+    post:
+      operationId: stopCoupon
+      summary: 停止活动发券
+      description: 需 coupon:manage。已领取的券仍按原有条件和有效期使用。
+      responses:
+        '200':
+          description: 停止活动发券
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CouponCampaign' }
+              examples:
+                default: { $ref: '#/components/examples/StoppedCampaign' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/coupons/records:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: couponRecords
+      summary: 查询核销记录
+      description: 总店按品牌查询，分店只查本店。核销记录不含顾客的券码和密码。
+      responses:
+        '200':
+          description: 查询核销记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CouponRecord' }
+              examples:
+                default: { $ref: '#/components/examples/CouponRecords' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/coupons/check:
+    parameters:
+      - $ref: '#/components/parameters/BranchScope'
+    post:
+      operationId: checkCoupon
+      summary: 门店验券并试算
+      description: 需 coupon:redeem。使用当前账号所属门店的单款商品现价，验券不锁定也不核销。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CouponCheck' }
+      responses:
+        '200':
+          description: 门店验券并试算
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CouponPreview' }
+              examples:
+                default: { $ref: '#/components/examples/Preview' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/coupons/redeem:
+    parameters:
+      - $ref: '#/components/parameters/BranchScope'
+    post:
+      operationId: redeemCoupon
+      summary: 确认门店核销
+      description: 需 coupon:redeem。提交试算返回的应付金额，服务端重新检查门店、商品、券状态及价格。核销后不可再线上使用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CouponRedeem' }
+      responses:
+        '200':
+          description: 确认门店核销
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CouponRecord' }
+              examples:
+                default: { $ref: '#/components/examples/CouponUsed' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/reset:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -817,6 +1128,18 @@ components:
       required: true
       description: 仅限云总店
       schema: { type: string, enum: [admin], example: admin }
+    BranchScope:
+      name: scope
+      in: path
+      required: true
+      description: 仅限分店
+      schema: { type: string, enum: [subbranch], example: subbranch }
+    CampaignId:
+      name: id
+      in: path
+      required: true
+      description: 优惠券活动标识
+      schema: { type: string, example: C-1001 }
     MallStoreId:
       name: storeId
       in: path
@@ -1431,6 +1754,9 @@ components:
             rewardPoints: { type: integer, minimum: 0, description: 下单时的奖励积分快照 }
             deliveryMethod: { type: string, enum: [express, pickup] }
             status: { $ref: '#/components/schemas/OrderStatus' }
+            signedAt: { type: string, format: date-time }
+            refund: { $ref: '#/components/schemas/Refund' }
+            coupon: { $ref: '#/components/schemas/CouponDiscount' }
             accepted: { type: boolean, description: 是否已接单，与交易状态分开记录 }
             items:
               type: array
@@ -1438,7 +1764,7 @@ components:
             subtotal: { type: number, description: 商品金额 }
             freight: { type: number, description: 运费 }
             adjustment: { type: number, description: 调整额，可为负 }
-            payable: { type: number, description: 应付金额为商品金额加运费及调整额 }
+            payable: { type: number, description: 应付金额为商品金额加运费及调整额，再减去优惠券抵扣额 }
             paidAmount: { type: number, description: 实付金额 }
             paymentMethod: { type: string }
             remark: { type: string }
@@ -1464,6 +1790,298 @@ components:
       minLength: 1
       maxLength: 200
       pattern: '\S'
+    PositiveAmount:
+      type: number
+      minimum: 0.01
+      multipleOf: 0.01
+      description: 金额以元计，最多两位小数
+    RefundApplication:
+      type: object
+      additionalProperties: false
+      required: [version, reason]
+      properties:
+        version: { $ref: '#/components/schemas/OrderVersion' }
+        reason: { $ref: '#/components/schemas/OrderReason' }
+      example: { version: 2, reason: 尺码选错了 }
+    RefundReview:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, decision, amount]
+          properties:
+            version: { $ref: '#/components/schemas/OrderVersion' }
+            decision: { type: string, enum: [approve] }
+            received: { type: boolean, enum: [true], description: 退货已验收 }
+            amount: { $ref: '#/components/schemas/PositiveAmount' }
+        - type: object
+          additionalProperties: false
+          required: [version, decision, reason]
+          properties:
+            version: { $ref: '#/components/schemas/OrderVersion' }
+            decision: { type: string, enum: [reject] }
+            reason: { $ref: '#/components/schemas/OrderReason' }
+    Refund:
+      type: object
+      additionalProperties: false
+      required: [source, status, previousStatus, reason, appliedAt]
+      properties:
+        source: { type: string, enum: [customer, merchant] }
+        status: { type: string, enum: [pending, rejected, refunded] }
+        previousStatus:
+          { type: string, enum: [paid, shipped, completed], description: 驳回时恢复的履约状态 }
+        reason: { $ref: '#/components/schemas/OrderReason' }
+        appliedAt: { type: string, format: date-time }
+        claimableAt: { type: string, format: date-time, description: 顾客发起的申请满 72 小时的时刻 }
+        resolvedAt: { type: string, format: date-time }
+        rejectionReason: { $ref: '#/components/schemas/OrderReason' }
+        amount: { $ref: '#/components/schemas/PositiveAmount' }
+        resolution: { type: string, enum: [merchant, timeout] }
+        restocked: { type: boolean, description: 本次模拟退款是否回补库存 }
+      oneOf:
+        - properties:
+            status: { type: string, enum: [pending] }
+        - properties:
+            status: { type: string, enum: [rejected] }
+          required: [resolvedAt, rejectionReason]
+        - properties:
+            status: { type: string, enum: [refunded] }
+          required: [resolvedAt, amount, resolution, restocked]
+      anyOf:
+        - properties:
+            source: { type: string, enum: [customer] }
+          required: [claimableAt]
+        - properties:
+            source: { type: string, enum: [merchant] }
+          not:
+            required: [claimableAt]
+    CouponRules:
+      type: object
+      required:
+        [
+          name,
+          kind,
+          value,
+          threshold,
+          startsAt,
+          endsAt,
+          channel,
+          storeIds,
+          productIds,
+          ownStoreOnly,
+          originalOnly,
+        ]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 36, pattern: '\S' }
+        kind: { type: string, enum: [cash, discount] }
+        value: { type: number, description: 满减券填元，折扣券填折数，如 8.5 表示八五折 }
+        threshold: { type: number, minimum: 0, maximum: 999999.99, multipleOf: 0.01 }
+        startsAt: { type: string, format: date-time, description: 含生效时刻 }
+        endsAt: { type: string, format: date-time, description: 不含失效时刻 }
+        channel: { type: string, enum: [online, offline, both] }
+        storeIds:
+          type: array
+          uniqueItems: true
+          maxItems: 3
+          description: 限定门店，空数组代表全部门店
+          items: { type: string, minLength: 1 }
+        productIds:
+          type: array
+          uniqueItems: true
+          maxItems: 500
+          description: 限定商品，空数组代表全部商品
+          items: { type: string, minLength: 1 }
+        ownStoreOnly: { type: boolean, description: 仅限领券门店使用 }
+        originalOnly: { type: boolean, description: 仅限正价商品 }
+      oneOf:
+        - properties:
+            kind: { type: string, enum: [cash] }
+            value: { type: number, minimum: 0.01, maximum: 999999.99, multipleOf: 0.01 }
+        - properties:
+            kind: { type: string, enum: [discount] }
+            value: { type: number, minimum: 0.1, maximum: 9.9, multipleOf: 0.1 }
+    CouponIssue:
+      type: object
+      required: [limit]
+      properties:
+        limit: { type: integer, minimum: 1, maximum: 100000, description: 活动发行量 }
+    CouponIdentity:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string, minLength: 1 }
+        status: { type: string, enum: [upcoming, active, stopped, ended, exhausted] }
+    CouponDraft:
+      allOf:
+        - $ref: '#/components/schemas/CouponRules'
+        - $ref: '#/components/schemas/CouponIssue'
+        - type: object
+          description: 仅提交活动规则，不接受标识、状态或核销统计字段
+          maxProperties: 12
+      example:
+        name: 金华店冬装满减券
+        kind: cash
+        value: 50
+        threshold: 500
+        limit: 200
+        startsAt: '2026-12-01T00:00:00Z'
+        endsAt: '2027-02-01T00:00:00Z'
+        channel: both
+        storeIds: [jinhua]
+        productIds: [SC-26103]
+        ownStoreOnly: true
+        originalOnly: false
+    CouponOffer:
+      description: 顾客可见的活动规则与状态，隐藏品牌发券总量、已领、锁定和已用数量
+      allOf:
+        - $ref: '#/components/schemas/CouponRules'
+        - $ref: '#/components/schemas/CouponIdentity'
+        - type: object
+          maxProperties: 13
+    CouponCampaign:
+      allOf:
+        - $ref: '#/components/schemas/CouponRules'
+        - $ref: '#/components/schemas/CouponIssue'
+        - $ref: '#/components/schemas/CouponIdentity'
+        - type: object
+          maxProperties: 17
+          required: [claimed, locked, used]
+          properties:
+            claimed: { $ref: '#/components/schemas/NonnegativeCount' }
+            locked: { $ref: '#/components/schemas/NonnegativeCount' }
+            used: { $ref: '#/components/schemas/NonnegativeCount' }
+    CouponClaim:
+      type: object
+      additionalProperties: false
+      required: [storeId]
+      properties:
+        storeId: { type: string, minLength: 1, maxLength: 80 }
+      example: { storeId: jinhua }
+    TicketId:
+      type: string
+      minLength: 1
+      maxLength: 80
+      pattern: '\S'
+      description: 顾客持有的个人券 ID，不用券时不传该字段
+    CouponCode:
+      type: string
+      pattern: '^[0-9]{10}$'
+      description: 线下核销券码，保留前导零
+    CouponPin:
+      type: string
+      pattern: '^[0-9]{6}$'
+      description: 线下核销密码，保留前导零
+    CouponTicket:
+      type: object
+      additionalProperties: false
+      required: [id, campaign, storeId, claimedAt, status]
+      properties:
+        id: { $ref: '#/components/schemas/TicketId' }
+        campaign: { $ref: '#/components/schemas/CouponOffer' }
+        storeId: { type: string, description: 领券门店 }
+        claimedAt: { type: string, format: date-time }
+        status: { type: string, enum: [available, locked, used, expired] }
+        code: { $ref: '#/components/schemas/CouponCode' }
+        pin: { $ref: '#/components/schemas/CouponPin' }
+        orderId: { type: string }
+        usedAt: { type: string, format: date-time }
+        usedStoreId: { type: string }
+      oneOf:
+        - properties:
+            status: { type: string, enum: [available] }
+          anyOf:
+            - required: [code, pin]
+            - not:
+                anyOf:
+                  - required: [code]
+                  - required: [pin]
+        - properties:
+            status: { type: string, enum: [locked, used, expired] }
+          not:
+            anyOf:
+              - required: [code]
+              - required: [pin]
+    CouponWallet:
+      type: object
+      additionalProperties: false
+      required: [campaigns, tickets]
+      properties:
+        campaigns:
+          type: array
+          items: { $ref: '#/components/schemas/CouponOffer' }
+        tickets:
+          type: array
+          items: { $ref: '#/components/schemas/CouponTicket' }
+    CouponDiscount:
+      type: object
+      additionalProperties: false
+      required: [id, name, amount]
+      properties:
+        id: { $ref: '#/components/schemas/TicketId' }
+        name: { type: string }
+        amount: { $ref: '#/components/schemas/PositiveAmount' }
+    CouponCheck:
+      type: object
+      additionalProperties: false
+      required: [code, pin, productId, quantity]
+      properties:
+        code: { $ref: '#/components/schemas/CouponCode' }
+        pin: { $ref: '#/components/schemas/CouponPin' }
+        productId: { type: string, minLength: 1 }
+        quantity: { type: integer, minimum: 1, maximum: 99 }
+      example: { code: '0123456789', pin: '001234', productId: SC-26103, quantity: 1 }
+    CouponPreview:
+      type: object
+      additionalProperties: false
+      required: [id, name, amount, subtotal, payable]
+      properties:
+        id: { $ref: '#/components/schemas/TicketId' }
+        name: { type: string }
+        amount: { $ref: '#/components/schemas/PositiveAmount' }
+        subtotal: { $ref: '#/components/schemas/PositiveAmount' }
+        payable: { $ref: '#/components/schemas/PositiveAmount' }
+    CouponRedeem:
+      type: object
+      additionalProperties: false
+      required: [code, pin, productId, quantity, expectedPayable, remark]
+      properties:
+        code: { $ref: '#/components/schemas/CouponCode' }
+        pin: { $ref: '#/components/schemas/CouponPin' }
+        productId: { type: string, minLength: 1 }
+        quantity: { type: integer, minimum: 1, maximum: 99 }
+        expectedPayable: { $ref: '#/components/schemas/PositiveAmount' }
+        remark: { type: string, maxLength: 120 }
+      example:
+        code: '0123456789'
+        pin: '001234'
+        productId: SC-26103
+        quantity: 1
+        expectedPayable: 1249
+        remark: 冬装专场
+    CouponRecord:
+      type: object
+      additionalProperties: false
+      required: [id, name, amount, campaignId, channel, storeId, usedAt, operator, remark]
+      properties:
+        id: { $ref: '#/components/schemas/TicketId' }
+        name: { type: string }
+        amount: { $ref: '#/components/schemas/PositiveAmount' }
+        campaignId: { type: string }
+        channel: { type: string, enum: [online, offline] }
+        storeId: { type: string }
+        usedAt: { type: string, format: date-time }
+        operator: { type: string }
+        remark: { type: string, maxLength: 120 }
+        orderId: { type: string }
+        productName: { type: string }
+        quantity: { type: integer, minimum: 1, maximum: 99 }
+        subtotal: { $ref: '#/components/schemas/PositiveAmount' }
+      oneOf:
+        - properties:
+            channel: { type: string, enum: [online] }
+          required: [orderId]
+        - properties:
+            channel: { type: string, enum: [offline] }
+          required: [productName, quantity, subtotal]
     OrderAction:
       type: object
       required: [type, version]
@@ -1667,7 +2285,8 @@ components:
         guideId: { type: string, maxLength: 80, description: 无导购时传空字符串 }
         deliveryMethod: { type: string, enum: [express, pickup] }
         items: { $ref: '#/components/schemas/MallItems' }
-      example:
+        couponId: { $ref: '#/components/schemas/TicketId' }
+      example: &regularSelection
         storeId: jinhua
         guideId: jinhua-1
         deliveryMethod: express
@@ -1687,6 +2306,7 @@ components:
         guideId: { type: string, maxLength: 80, description: 无导购时传空字符串 }
         deliveryMethod: { type: string, enum: [express, pickup] }
         items: { $ref: '#/components/schemas/MallItems' }
+        couponId: { $ref: '#/components/schemas/TicketId' }
         requestId:
           { type: string, pattern: '^[A-Za-z0-9_-]{8,80}$', description: 同一次提交的重试沿用原请求号 }
         quoteKey: { $ref: '#/components/schemas/QuoteKey' }
@@ -1700,7 +2320,7 @@ components:
             address: { type: string, minLength: 1 }
         - properties:
             deliveryMethod: { type: string, enum: [pickup] }
-      example:
+      example: &regularCheckout
         requestId: mall-demo-0001
         quoteKey: '["jinhua","jinhua-1","express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
         storeId: jinhua
@@ -1731,15 +2351,30 @@ components:
       additionalProperties: false
       required: [subtotal, freight, payable, rewardPoints, items, quoteKey]
       properties:
+        coupon: { $ref: '#/components/schemas/CouponDiscount' }
+        couponOptions:
+          type: array
+          description: 给出每张候选券的试算抵扣额或不可用原因
+          items:
+            type: object
+            additionalProperties: false
+            required: [id]
+            properties:
+              id: { $ref: '#/components/schemas/TicketId' }
+              amount: { $ref: '#/components/schemas/PositiveAmount' }
+              unavailable: { type: string, minLength: 1 }
+            oneOf:
+              - required: [amount]
+              - required: [unavailable]
         subtotal: { type: number }
         freight: { type: number }
-        payable: { type: number }
+        payable: { type: number, description: 商品金额加运费再减去优惠券抵扣额 }
         rewardPoints: { type: integer, minimum: 0 }
         items:
           type: array
           items: { $ref: '#/components/schemas/MallOrderLine' }
         quoteKey: { $ref: '#/components/schemas/QuoteKey' }
-      example:
+      example: &regularQuote
         subtotal: 1299
         freight: 0
         payable: 1299
@@ -1799,6 +2434,9 @@ components:
         buyerNote: { type: string }
         deliveryMethod: { type: string, enum: [express, pickup] }
         status: { $ref: '#/components/schemas/OrderStatus' }
+        signedAt: { type: string, format: date-time }
+        refund: { $ref: '#/components/schemas/Refund' }
+        coupon: { $ref: '#/components/schemas/CouponDiscount' }
         accepted: { type: boolean }
         receiver: { type: string }
         phone: { type: string }
@@ -1806,7 +2444,7 @@ components:
         subtotal: { type: number }
         freight: { type: number }
         adjustment: { type: number }
-        payable: { type: number }
+        payable: { type: number, description: 商品金额加运费及调整额，再减去优惠券抵扣额 }
         paidAmount: { type: number }
         paymentMethod: { type: string }
         logistics: { $ref: '#/components/schemas/Logistics' }
@@ -1832,6 +2470,7 @@ components:
             'order:read',
             'order:write',
             'order:price',
+            'refund:read',
             'product:erp',
             'product:authorize',
             'movement:read',
@@ -1840,6 +2479,8 @@ components:
             'product:import',
             'product:recycle',
             'order:cancel',
+            'refund:review',
+            'coupon:manage',
           ]
         menus:
           - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }
@@ -1857,6 +2498,8 @@ components:
             icon: orders
             children:
               - { key: orders, title: 全部订单, path: /orders }
+              - { key: refunds, title: 退款审核, path: /refunds }
+          - { key: coupons, title: 优惠券管理, icon: coupons, path: /coupons }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     BranchProfile:
       value: &branchProfile
@@ -1875,10 +2518,12 @@ components:
             'order:read',
             'order:write',
             'order:price',
+            'refund:read',
             'movement:read',
             'movement:create',
             'movement:receive',
             'movement:cancel',
+            'coupon:redeem',
           ]
         menus:
           - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }
@@ -1893,6 +2538,8 @@ components:
             icon: orders
             children:
               - { key: orders, title: 本店订单, path: /orders }
+              - { key: refunds, title: 本店售后, path: /refunds }
+          - { key: coupons, title: 优惠券核销, icon: coupons, path: /coupons }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     AdminSession:
       value:
@@ -2262,6 +2909,32 @@ components:
         logistics: null
         rewardPoints: 20
         items: *mallOrderItems
+    MallCancelled:
+      value:
+        id: WM202612130001
+        number: WM202612130001
+        version: 2
+        createdAt: '2026-12-13T04:00:00Z'
+        storeId: jinhua
+        storeName: 浙江金华店
+        guideId: jinhua-1
+        guideName: 陈溪
+        buyerNote: 工作日送货
+        deliveryMethod: express
+        status: cancelled
+        accepted: false
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 0
+        paymentMethod: 未支付
+        logistics: null
+        rewardPoints: 20
+        items: *mallOrderItems
     MallPaid:
       value:
         id: WM202612130001
@@ -2293,6 +2966,7 @@ components:
         id: WM202612130001
         number: WM202612130001
         version: 5
+        signedAt: '2026-12-14T00:00:00Z'
         createdAt: '2026-12-13T04:00:00Z'
         storeId: jinhua
         storeName: 浙江金华店
@@ -2317,3 +2991,306 @@ components:
     MallOrders:
       value:
         - *mallUnpaid
+
+    Campaign:
+      value: &campaign
+        id: C-1001
+        name: 金华店冬装满减券
+        kind: cash
+        value: 50
+        threshold: 500
+        limit: 200
+        startsAt: '2026-12-01T00:00:00Z'
+        endsAt: '2027-02-01T00:00:00Z'
+        channel: both
+        storeIds: [jinhua]
+        productIds: [SC-26103]
+        ownStoreOnly: true
+        originalOnly: false
+        status: active
+        claimed: 0
+        locked: 0
+        used: 0
+    Campaigns:
+      value: [*campaign]
+    StoppedCampaign:
+      value:
+        id: C-1001
+        name: 金华店冬装满减券
+        kind: cash
+        value: 50
+        threshold: 500
+        limit: 200
+        startsAt: '2026-12-01T00:00:00Z'
+        endsAt: '2027-02-01T00:00:00Z'
+        channel: both
+        storeIds: [jinhua]
+        productIds: [SC-26103]
+        ownStoreOnly: true
+        originalOnly: false
+        status: stopped
+        claimed: 0
+        locked: 0
+        used: 0
+    Wallet:
+      value:
+        campaigns:
+          - &offer
+            id: C-1001
+            name: 金华店冬装满减券
+            kind: cash
+            value: 50
+            threshold: 500
+            startsAt: '2026-12-01T00:00:00Z'
+            endsAt: '2027-02-01T00:00:00Z'
+            channel: both
+            storeIds: [jinhua]
+            productIds: [SC-26103]
+            ownStoreOnly: true
+            originalOnly: false
+            status: active
+        tickets: []
+    Ticket:
+      value:
+        id: T-0001
+        campaign: *offer
+        storeId: jinhua
+        claimedAt: '2026-12-13T03:50:00Z'
+        status: available
+        code: '0123456789'
+        pin: '001234'
+    Preview:
+      value: { id: T-0001, name: 金华店冬装满减券, amount: 50, subtotal: 1299, payable: 1249 }
+    CouponUsed:
+      value: &couponUsed
+        id: T-0001
+        name: 金华店冬装满减券
+        amount: 50
+        campaignId: C-1001
+        channel: offline
+        storeId: jinhua
+        usedAt: '2026-12-13T04:00:00Z'
+        operator: 陈溪
+        remark: 冬装专场
+        productName: 双面羊毛大衣
+        quantity: 1
+        subtotal: 1299
+    CouponRecords:
+      value: [*couponUsed]
+    MallRefundPending:
+      value:
+        id: WM202612130001
+        number: WM202612130001
+        version: 3
+        createdAt: '2026-12-13T04:00:00Z'
+        storeId: jinhua
+        storeName: 浙江金华店
+        guideId: jinhua-1
+        guideName: 陈溪
+        buyerNote: 工作日送货
+        deliveryMethod: express
+        status: refund_pending
+        accepted: false
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 1299
+        paymentMethod: 模拟支付
+        logistics: null
+        rewardPoints: 20
+        items: *mallOrderItems
+        refund: &pendingRefund
+          source: customer
+          status: pending
+          previousStatus: paid
+          reason: 尺码选错了
+          appliedAt: '2026-12-13T04:03:00Z'
+          claimableAt: '2026-12-16T04:03:00Z'
+    MallRefundClaimed:
+      value:
+        id: WM202612130001
+        number: WM202612130001
+        version: 4
+        createdAt: '2026-12-13T04:00:00Z'
+        storeId: jinhua
+        storeName: 浙江金华店
+        guideId: jinhua-1
+        guideName: 陈溪
+        buyerNote: 工作日送货
+        deliveryMethod: express
+        status: refunded
+        accepted: false
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 1299
+        paymentMethod: 模拟支付
+        logistics: null
+        rewardPoints: 20
+        items: *mallOrderItems
+        refund:
+          source: customer
+          status: refunded
+          previousStatus: paid
+          reason: 尺码选错了
+          appliedAt: '2026-12-13T04:03:00Z'
+          claimableAt: '2026-12-16T04:03:00Z'
+          amount: 1299
+          restocked: true
+          resolution: timeout
+          resolvedAt: '2026-12-16T04:03:00Z'
+    Refunds:
+      value:
+        - id: WM202612130001
+          number: WM202612130001
+          version: 3
+          createdAt: '2026-12-13T04:00:00Z'
+          storeId: jinhua
+          storeName: 浙江金华店
+          guideId: jinhua-1
+          guideName: 陈溪
+          buyerNote: 工作日送货
+          deliveryMethod: express
+          status: refund_pending
+          accepted: false
+          receiver: 许宁
+          phone: '13900000001'
+          address: 浙江省金华市婺城区示例路1号
+          subtotal: 1299
+          freight: 0
+          adjustment: 0
+          payable: 1299
+          paidAmount: 1299
+          paymentMethod: 模拟支付
+          logistics: null
+          rewardPoints: 20
+          items: *mallOrderItems
+          refund: *pendingRefund
+          customer: 顾客小禾
+          remark: ''
+          cancelReason: 尺码选错了
+          actions: [remark]
+          history:
+            - &applicationEvent {
+                at: '2026-12-13T04:03:00Z',
+                operator: 顾客,
+                message: 申请退款 · 尺码选错了,
+              }
+    ReviewedRefund:
+      value:
+        id: WM202612130001
+        number: WM202612130001
+        version: 4
+        createdAt: '2026-12-13T04:00:00Z'
+        storeId: jinhua
+        storeName: 浙江金华店
+        guideId: jinhua-1
+        guideName: 陈溪
+        buyerNote: 工作日送货
+        deliveryMethod: express
+        status: refunded
+        accepted: false
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 1299
+        paymentMethod: 模拟支付
+        logistics: null
+        rewardPoints: 20
+        items: *mallOrderItems
+        refund:
+          source: customer
+          status: refunded
+          previousStatus: paid
+          reason: 尺码选错了
+          appliedAt: '2026-12-13T04:03:00Z'
+          claimableAt: '2026-12-16T04:03:00Z'
+          amount: 1299
+          restocked: true
+          resolution: merchant
+          resolvedAt: '2026-12-13T04:10:00Z'
+        customer: 顾客小禾
+        remark: ''
+        cancelReason: 尺码选错了
+        actions: [remark]
+        history:
+          - *applicationEvent
+          - { at: '2026-12-13T04:10:00Z', operator: 林月 · 品牌运营, message: 商家同意整单撤销 }
+    RegularSelection:
+      value: *regularSelection
+    RegularQuote:
+      value: *regularQuote
+    RegularCheckout:
+      value: *regularCheckout
+
+    CouponSelection:
+      value:
+        storeId: jinhua
+        guideId: jinhua-1
+        deliveryMethod: express
+        items: *mallItems
+        couponId: T-0001
+    CouponQuote:
+      value:
+        subtotal: 1299
+        freight: 0
+        coupon: &couponApplied { id: T-0001, name: 金华店冬装满减券, amount: 50 }
+        couponOptions:
+          - { id: T-0001, amount: 50 }
+          - { id: T-0002, unavailable: 此券仅限门店核销 }
+        payable: 1249
+        rewardPoints: 20
+        quoteKey: &couponKey '["jinhua","jinhua-1","express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]],["T-0001",5000]]'
+        items: *mallOrderItems
+    CouponCheckout:
+      value:
+        requestId: mall-demo-0002
+        quoteKey: *couponKey
+        storeId: jinhua
+        guideId: jinhua-1
+        deliveryMethod: express
+        items: *mallItems
+        couponId: T-0001
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        buyerNote: 工作日送货
+    CouponOrder:
+      value:
+        id: WM202612130002
+        number: WM202612130002
+        version: 1
+        createdAt: '2026-12-13T04:00:00Z'
+        storeId: jinhua
+        storeName: 浙江金华店
+        guideId: jinhua-1
+        guideName: 陈溪
+        buyerNote: 工作日送货
+        deliveryMethod: express
+        status: unpaid
+        accepted: false
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        coupon: *couponApplied
+        payable: 1249
+        paidAmount: 0
+        paymentMethod: 未支付
+        logistics: null
+        rewardPoints: 20
+        items: *mallOrderItems

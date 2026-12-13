@@ -1,3 +1,6 @@
+import type { CouponDiscount } from './coupons'
+import type { Refund } from './refunds'
+
 /** 接单与交易状态正交。签收、退款结果不由商户按钮自行确认。 */
 export type OrderStatus =
   'unpaid' | 'paid' | 'shipped' | 'completed' | 'cancelled' | 'refund_pending' | 'refunded'
@@ -55,10 +58,13 @@ export interface Order extends Address {
   /** 下单快照，非实际发放或结算凭据。 */
   commission?: number
   rewardPoints?: number
+  signedAt?: string
+  refund?: Refund
+  coupon?: CouponDiscount
   status: OrderStatus
   accepted: boolean
   items: OrderLine[]
-  /** 金额单位为元。应付 = 商品额 + 运费 + 调整额，调整额可以为负。 */
+  /** 金额单位为元。应付 = 商品额 + 运费 + 调整额 - 优惠券抵扣，调整额可以为负。 */
   subtotal: number
   freight: number
   adjustment: number

@@ -6,6 +6,7 @@ const pro100 = [...plus, 'order:read', 'order:write'] as const
 const pro200 = [
   ...pro100,
   'order:price',
+  'refund:read',
   'product:erp',
   'product:authorize',
   'movement:read',
@@ -13,7 +14,15 @@ const pro200 = [
   'movement:receive',
   'movement:cancel',
 ] as const
-const ultra = [...pro200, 'product:import', 'product:recycle', 'order:cancel'] as const
+const ultra = [
+  ...pro200,
+  'product:import',
+  'product:recycle',
+  'order:cancel',
+  'refund:review',
+  'coupon:manage',
+  'coupon:redeem',
+] as const
 const plans = { Plus: plus, Pro100: pro100, Pro200: pro200, Ultra: ultra }
 
 type Permission = (typeof ultra)[number]
@@ -30,8 +39,16 @@ const adminOnly = new Set<Permission>([
   'product:import',
   'product:recycle',
   'order:cancel',
+  'refund:review',
+  'coupon:manage',
 ])
-const readOnly = new Set<Permission>(['product:read', 'order:read', 'movement:read', 'product:erp'])
+const readOnly = new Set<Permission>([
+  'product:read',
+  'order:read',
+  'refund:read',
+  'movement:read',
+  'product:erp',
+])
 
 function effectivePermissions(scope: Scope, subscription: Subscription) {
   const { plan, role, grants, revocations } = subscription
@@ -41,8 +58,10 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
   const permissions = new Set<Permission>(plans[plan])
   for (const key of grants ?? []) permissions.add(key)
   for (const key of revocations ?? []) permissions.delete(key)
-  if (scope === 'admin') permissions.delete('movement:receive')
-  else for (const key of adminOnly) permissions.delete(key)
+  if (scope === 'admin') {
+    permissions.delete('movement:receive')
+    permissions.delete('coupon:redeem')
+  } else for (const key of adminOnly) permissions.delete(key)
   if (role === '只读') {
     for (const key of permissions) {
       if (!readOnly.has(key)) permissions.delete(key)
@@ -50,7 +69,12 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
   }
 
   // 关闭一个入口时，同时收回依赖它的动作。单独撤回改价不影响接单和发货。
-  if (!permissions.has('order:read')) permissions.delete('order:write')
+  if (!permissions.has('order:read')) {
+    permissions.delete('order:write')
+    permissions.delete('refund:read')
+  }
+  if (!permissions.has('refund:read') || !permissions.has('order:write'))
+    permissions.delete('refund:review')
   if (!permissions.has('order:write')) {
     permissions.delete('order:price')
     permissions.delete('order:cancel')
@@ -61,6 +85,8 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('movement:cancel')
   }
   if (!permissions.has('product:read')) {
+    permissions.delete('coupon:manage')
+    permissions.delete('coupon:redeem')
     permissions.delete('product:write')
     permissions.delete('product:erp')
     permissions.delete('product:authorize')
@@ -103,7 +129,20 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
       key: 'orderGroup',
       title: '订单管理',
       icon: 'orders',
-      children: [{ key: 'orders', title: admin ? '全部订单' : '本店订单', path: '/orders' }],
+      children: [
+        { key: 'orders', title: admin ? '全部订单' : '本店订单', path: '/orders' },
+        ...(access.has('refund:read')
+          ? [{ key: 'refunds', title: admin ? '退款审核' : '本店售后', path: '/refunds' }]
+          : []),
+      ],
+    })
+  }
+  if (access.has(admin ? 'coupon:manage' : 'coupon:redeem')) {
+    menus.push({
+      key: 'coupons',
+      title: admin ? '优惠券管理' : '优惠券核销',
+      icon: 'coupons',
+      path: '/coupons',
     })
   }
   if (access.has('movement:read')) {

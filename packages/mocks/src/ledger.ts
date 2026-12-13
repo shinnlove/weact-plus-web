@@ -1,9 +1,11 @@
+import { seedCoupons } from './coupons'
+import { upgradeRefunds } from './refunds'
 import { photoReference, resolvePhoto } from './images'
 import { seedLedger, withSales, type Ledger } from './fixtures'
 import { fail } from './inventory'
 
-// 与旧页面并存时只向新版本写入，避免旧页面保存后丢掉商城订单和商品新字段。
-const ledgerKey = 'weact:demo:stock:v3'
+// 与旧页面并存时只向新版本写入，避免旧页面保存后覆盖领券、核销或售后记录。
+const ledgerKey = 'weact:demo:stock:v4'
 
 export function sharedLedger(storage: Storage) {
   function persist(db: Ledger) {
@@ -21,9 +23,9 @@ export function sharedLedger(storage: Storage) {
   function snapshot(): Ledger {
     const stored = storage.getItem(ledgerKey)
     if (stored) return withSales(JSON.parse(stored, resolvePhoto))
-    const v2 = storage.getItem('weact:demo:stock:v2')
-    const db: Ledger = v2 ? JSON.parse(v2) : seedLedger()
-    const v1 = !v2 && storage.getItem('weact:demo:stock:v1')
+    const previous = storage.getItem('weact:demo:stock:v3') ?? storage.getItem('weact:demo:stock:v2')
+    const db: Ledger = previous ? JSON.parse(previous, resolvePhoto) : seedLedger()
+    const v1 = !previous && storage.getItem('weact:demo:stock:v1')
     if (v1) {
       const { catalog, documents, sequence } = JSON.parse(v1) as Ledger
       Object.assign(db, { catalog, documents, sequence })
@@ -42,6 +44,8 @@ export function sharedLedger(storage: Storage) {
       )
     }
     // 老账本没有提成、限自提等约定，不能把新版的演示规则套在用户已修改的商品上。
+    db.coupons ??= seedCoupons()
+    upgradeRefunds(db.orders)
     persist(db)
     return withSales(db)
   }
