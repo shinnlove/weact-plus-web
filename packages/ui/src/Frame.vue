@@ -90,8 +90,7 @@ async function command(action: string) {
           <MenuIcon :size="20" />
         </button>
         <div class="crumb">
-          <span>{{ section }}</span
-          ><ChevronRight :size="15" /><template v-if="group"
+          <span>{{ section }}</span><ChevronRight :size="15" /><template v-if="group"
             ><span>{{ group.title }}</span
             ><ChevronRight :size="15" /></template
           >{{ active?.title }}
@@ -102,8 +101,8 @@ async function command(action: string) {
         </div>
         <el-dropdown @command="command" trigger="click">
           <button class="plain user" aria-label="账号菜单">
-            <b>{{ profile.name.slice(0, 1) }}</b
-            ><span>{{ profile.name }} &nbsp;/&nbsp; {{ profile.role }}</span
+            <b>{{ profile.name.slice(0, 1) }}</b><span
+              >{{ profile.name }} &nbsp;/&nbsp; {{ profile.role }}</span
             ><ChevronDown :size="15" />
           </button>
           <template #dropdown
