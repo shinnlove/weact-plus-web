@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { visibleCategories } from '@weact/api'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, ArrowUp, MapPin, Search, ChevronDown, X, Heart } from '@lucide/vue'
@@ -14,7 +15,14 @@ const selected = ref(typeof route.query.category === 'string' ? route.query.cate
 const order = ref<'default' | 'asc' | 'desc'>('default')
 const inStock = ref(false)
 const favorites = computed(() => route.query.favorite === '1')
-const categories = computed(() => Array.from(new Set(shop.products.map((p) => p.category))))
+const categories = computed(() => visibleCategories(shop.products))
+watch(
+  categories,
+  (available) => {
+    if (shop.ready && selected.value && !available.includes(selected.value)) selected.value = ''
+  },
+  { immediate: true },
+)
 const result = computed(() => {
   const term = keyword.value.toLowerCase().trim()
   const list = shop.products.filter(

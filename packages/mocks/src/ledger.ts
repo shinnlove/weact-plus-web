@@ -7,7 +7,9 @@ import { seedLedger, withSales, type Ledger } from './fixtures'
 import { fail } from './inventory'
 
 // 与旧页面并存时只向新版本写入，避免旧页面保存后覆盖领券、核销或售后记录。
-const ledgerKey = 'weact:demo:stock:v6'
+const version = 7
+const keyFor = (n: number) => 'weact:demo:stock:v' + n
+export const ledgerKey = keyFor(version)
 
 export function sharedLedger(storage: Storage) {
   function persist(db: Ledger) {
@@ -25,11 +27,9 @@ export function sharedLedger(storage: Storage) {
   function snapshot(): Ledger {
     const stored = storage.getItem(ledgerKey)
     if (stored) return withSales(JSON.parse(stored, resolvePhoto))
-    const previous =
-      storage.getItem('weact:demo:stock:v5') ??
-      storage.getItem('weact:demo:stock:v4') ??
-      storage.getItem('weact:demo:stock:v3') ??
-      storage.getItem('weact:demo:stock:v2')
+    let previous: string | null = null
+    // 不改写更早版本的存储。切回旧演示时，旧页面不会把本轮新增的字段覆盖掉。
+    for (let i = version - 1; i >= 2 && !previous; i--) previous = storage.getItem(keyFor(i))
     const db: Ledger = previous ? JSON.parse(previous, resolvePhoto) : seedLedger()
     const v1 = !previous && storage.getItem('weact:demo:stock:v1')
     if (v1) {

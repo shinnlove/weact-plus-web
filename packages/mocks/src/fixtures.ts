@@ -3,6 +3,7 @@ import { seedReviews, type ReviewState } from './reviews'
 import type { DeliveryAddress } from '@weact/api'
 import { seedGuides, seedGuideOrders, type GuideState } from './guides'
 import { seedMembers, type MemberState } from './members'
+import { categoryRows } from './categories'
 import { productCategories, type Order } from '@weact/api'
 import { seedCoupons, type CouponState } from './coupons'
 import { seedOrders } from './orders'
@@ -114,6 +115,7 @@ export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
 }
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
 export type Ledger = {
+  categories?: import('./categories').CategoryRow[]
   redemptions?: RedemptionState
   reviews?: ReviewState
   guides?: GuideState
@@ -306,6 +308,13 @@ export function seedLedger(): Ledger {
 
 // 同一 SKU 在云总库、线上和各分店的销量分别计算。退款审核中保留，退款成功后扣除。
 export function withSales(ledger: Ledger): Ledger {
+  const categories = categoryRows(ledger)
+  for (const p of ledger.catalog) {
+    const row = categories.find((r) =>
+      p.categoryId ? r.id === p.categoryId : r.kind === (p.kind ?? 'apparel') && r.name === p.category,
+    )
+    if (row) p.categoryOrder = row.sortOrder
+  }
   const products = new Map(ledger.catalog.map((product) => [product.id, product]))
   for (const product of products.values()) {
     for (const rows of Object.values(product.byStore)) {

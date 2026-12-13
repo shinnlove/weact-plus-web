@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { visibleCategories } from '@weact/api'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -32,7 +33,7 @@ const detailId = ref('')
 const focused = computed(() => products.value.find((p) => p.id === detailId.value))
 const writable = computed(() => props.profile.permissions.includes('product:write'))
 const transferable = computed(() => props.profile.permissions.includes('movement:create'))
-const categories = computed(() => [...new Set(products.value.map((p) => p.category))])
+const categories = computed(() => visibleCategories(products.value))
 const tabs = computed(() =>
   ['全部商品', '在售', '缺货', '已下架'].map((label, index) => ({
     label,

@@ -13,6 +13,7 @@ void start('admin', App, {
   '/points': () => import('./pages/Points.vue'),
   '/points-products': () => import('./pages/PointsProducts.vue'),
   '/products': () => import('./pages/Products.vue'),
+  '/categories': () => import('./pages/Categories.vue'),
   '/erp': () => import('./pages/Erp.vue'),
   '/import': () => import('./pages/Import.vue'),
   '/recycle': () => import('./pages/Recycle.vue'),

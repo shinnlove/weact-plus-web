@@ -21,6 +21,7 @@ import type { Account, MerchantApi, Profile, Scope } from '@weact/api'
 import { demoPassword, loginChoices, profileFor, seedLedger, users } from './fixtures'
 import type { Ledger } from './fixtures'
 import { actOnOrder, orderDetail, visibleOrders } from './orders'
+import { categories, createCategory, updateCategory, deleteCategory } from './categories'
 import { batchProducts, importProducts, recycledProducts, erpProducts, receiveStock } from './catalog'
 import {
   authorize,
@@ -84,6 +85,19 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     async dashboard() {
       const actor = current('product:read')
       return dashboard(snapshot(), actor)
+    },
+    async categories() {
+      const actor = current('product:read')
+      return categories(snapshot(), actor)
+    },
+    async createCategory(data) {
+      return change('category:write', (db, actor) => createCategory(db, actor, data))
+    },
+    async updateCategory(id, data) {
+      return change('category:write', (db, actor) => updateCategory(db, actor, id, data))
+    },
+    async deleteCategory(id, data) {
+      return change('category:write', (db, actor) => deleteCategory(db, actor, id, data))
     },
     async products() {
       const actor = current('product:read')

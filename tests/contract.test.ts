@@ -127,6 +127,31 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
   }
   const admin = await connect('admin', 'suchuan.ops')
   const branch = await connect('subbranch', 'jinhua.chen')
+  const draftCategory = { kind: 'apparel' as const, name: '成衣新品', description: '四季', sortOrder: 8 }
+  const added = await admin.createCategory(draftCategory)
+  assert.ok((await admin.categories()).find((c) => c.id === added.id))
+  const withCategory = {
+    ...spec.components.schemas.ProductInput.example,
+    categoryId: added.id,
+    category: added.name,
+  }
+  const productSchema = paths['/api/{scope}/products'].post.requestBody
+  checkBody(productSchema, withCategory, '新增服装分类')
+  assert.throws(() =>
+    checkBody(
+      productSchema,
+      { ...withCategory, categoryId: added.id.replace('apparel-', 'general-') },
+      '动态分类不可跨类型',
+    ),
+  )
+
+  const changed = await admin.updateCategory(added.id, {
+    ...draftCategory,
+    sortOrder: 0,
+    version: added.version,
+  })
+  await admin.deleteCategory(changed.id, { version: changed.version })
+  assert.ok(!(await admin.categories()).some((c) => c.id === added.id))
   const [product] = await admin.products()
   const [sku] = product.skus
   await admin.stores()

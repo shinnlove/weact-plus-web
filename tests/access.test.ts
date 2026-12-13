@@ -39,7 +39,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
     ])
     assert.deepEqual(paths(full), [
       ...paths('plus'),
-      ...(admin ? ['/erp', '/import', '/recycle', '/allocate'] : ['/transfer']),
+      ...(admin ? ['/categories', '/erp', '/import', '/recycle', '/allocate'] : ['/transfer']),
       '/orders',
       '/refunds',
       '/coupons',
@@ -50,6 +50,7 @@ for (const scope of ['admin', 'subbranch'] as const) {
       '/reviews',
       '/movements',
     ])
+    assert.equal(as(full).permissions.includes('category:write'), admin)
     assert.equal(as(full).permissions.includes('order:cancel'), admin)
     assert.equal(as(full).permissions.includes('coupon:manage'), admin)
     assert.equal(as(full).permissions.includes('coupon:redeem'), !admin)

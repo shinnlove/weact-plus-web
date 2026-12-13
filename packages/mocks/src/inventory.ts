@@ -1,3 +1,4 @@
+import { categoryRows } from './categories'
 import { hasOpenRedemption } from './redemptions'
 import type { MoveInput, Movement, Order, Product, ProductInput, Profile, Sku } from '@weact/api'
 import { branches, cloud, documentId, storeName } from './fixtures'
@@ -193,12 +194,17 @@ function reconcileSkus(
   return byStore
 }
 
-export function saveProduct(db: Ledger, data: ProductInput, original?: StockedProduct) {
+export function saveProduct(
+  db: Ledger,
+  data: ProductInput,
+  original?: StockedProduct,
+  source: 'editor' | 'csv' = 'editor',
+) {
   const code = field(data?.code, '货号', 40)
   if (db.catalog.some((p) => p.id !== original?.id && p.code.toUpperCase() === code.toUpperCase())) {
     fail(409, '货号已存在，请更换货号')
   }
-  const fields = productFields(data, original)
+  const fields = productFields(categoryRows(db), data, original, source)
   const result: StockedProduct = {
     ...fields,
     code,

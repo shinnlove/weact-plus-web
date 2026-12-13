@@ -61,6 +61,7 @@ function presentProduct(p: StockedProduct, storeId: string): MallProduct {
     name,
     category,
     categoryId,
+    categoryOrder: p.categoryOrder,
     price,
     originalPrice,
     material,

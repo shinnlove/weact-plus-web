@@ -90,6 +90,8 @@ export type ProductBatch = { ids: string[] } & (
   | { type: 'warning'; threshold: number }
   | { type: 'recycle' | 'restore' }
 )
+import type { Category, CategoryDraft, CategoryUpdate } from './categories'
+export * from './categories'
 export type ProductKind = 'apparel' | 'general'
 export type ProductBlock = { type: 'heading' | 'text' | 'image'; value: string }
 export type ExchangeRule = { level: 1 | 2 | 3; enabled: boolean; points: number }
@@ -100,7 +102,7 @@ export type ProductCategory = {
   children: { value: string; label: string }[]
 }
 
-/** 演示分类树。前端选择器与 Mock 校验共用末级编号，不依赖中文标签做关联。 */
+/** 初始分类。末级分类可在总店维护，实际数据由接口返回。 */
 export const productCategories: ProductCategory[] = [
   {
     value: 'apparel',
@@ -114,6 +116,7 @@ export const productCategories: ProductCategory[] = [
       { value: 'tee', label: '短袖' },
       { value: 'dress', label: '连衣裙' },
       { value: 'outerwear', label: '外套' },
+      { value: 'tops', label: '上衣' },
     ],
   },
   {
@@ -156,6 +159,7 @@ export interface Product extends Attributes {
   code: string
   name: string
   category: string
+  categoryOrder?: number
   price: number
   active: boolean
   image: string
@@ -232,6 +236,10 @@ export interface MerchantApi {
   order(id: string): Promise<Order>
   acceptOrders(items: { id: string; version: number }[]): Promise<Order[]>
   actOnOrder(id: string, data: OrderAction): Promise<Order>
+  categories(): Promise<Category[]>
+  createCategory(data: CategoryDraft): Promise<Category>
+  updateCategory(id: string, data: CategoryUpdate): Promise<Category>
+  deleteCategory(id: string, data: { version: number }): Promise<void>
   products(): Promise<Product[]>
   recycledProducts(): Promise<Product[]>
   batchProducts(data: ProductBatch): Promise<Product[]>

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.5.0
+  version: 1.6.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
@@ -18,6 +18,122 @@ info:
 security:
   - bearerAuth: []
 paths:
+  /api/{scope}/categories:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: categories
+      summary: 总店商品编辑与分类管理的末级分类
+      description: 需总店 product:read。先服装后普通商品，各类型内按排序值升序，同值按名称排列。引用数包含回收站。
+      responses:
+        '200':
+          description: 按商品类型和顺序排列的分类
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Category' } }
+              example:
+                - {
+                    id: coat,
+                    kind: apparel,
+                    name: 大衣,
+                    description: 秋冬,
+                    sortOrder: 10,
+                    version: 1,
+                    references: 3,
+                    recycled: 0,
+                  }
+                - {
+                    id: home,
+                    kind: general,
+                    name: 家居用品,
+                    description: '',
+                    sortOrder: 10,
+                    version: 1,
+                    references: 0,
+                    recycled: 0,
+                  }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createCategory
+      summary: 总店新增末级分类
+      description: 需总店 category:write 和 product:write。品牌内名称唯一，首尾空白忽略，保留全部、未分类和父级名。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryDraft' }
+      responses:
+        '200':
+          description: 新增分类
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/categories/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - { in: path, name: id, required: true, schema: { type: string, example: coat } }
+    put:
+      operationId: updateCategory
+      summary: 总店编辑末级分类的名称、说明和排序
+      description: 需总店 category:write 和 product:write。不可跨类型。同步在库和回收站商品，不改历史订单。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryUpdate' }
+      responses:
+        '200':
+          description: 已更新的分类
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+              example:
+                {
+                  id: coat,
+                  kind: apparel,
+                  name: 羊毛大衣,
+                  description: 秋冬,
+                  sortOrder: 5,
+                  version: 2,
+                  references: 3,
+                  recycled: 0,
+                }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/categories/{id}/delete:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - { in: path, name: id, required: true, schema: { type: string, example: home } }
+    post:
+      operationId: deleteCategory
+      summary: 总店删除无引用的末级分类
+      description: 需总店 category:write 和 product:write。版本过期、仍有商品关联均返回冲突。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+              example: { version: 1 }
+      responses:
+        '204': { description: 已删除 }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/wemall/stores:
     get:
       operationId: mallStores
@@ -1984,6 +2100,51 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
           example: { message: 数据已发生变化，请刷新后重试 }
   schemas:
+    CategoryDraft:
+      type: object
+      additionalProperties: false
+      required: [kind, name, description, sortOrder]
+      properties:
+        kind: { type: string, enum: [apparel, general] }
+        name: { type: string, minLength: 1, maxLength: 32, pattern: '^(?!.*[\x00-\x1F])(?=.*\S).+$' }
+        description: { type: string, maxLength: 250 }
+        sortOrder: { type: integer, minimum: 0, maximum: 999999 }
+      example: { kind: apparel, name: 风衣, description: 春秋, sortOrder: 50 }
+    CategoryUpdate:
+      type: object
+      additionalProperties: false
+      required: [kind, name, description, sortOrder, version]
+      properties:
+        kind: { type: string, enum: [apparel, general] }
+        name: { type: string, minLength: 1, maxLength: 32, pattern: '^(?!.*[\x00-\x1F])(?=.*\S).+$' }
+        description: { type: string, maxLength: 250 }
+        sortOrder: { type: integer, minimum: 0, maximum: 999999 }
+        version: { type: integer, minimum: 1 }
+      example: { kind: apparel, name: 羊毛大衣, description: 秋冬, sortOrder: 5, version: 1 }
+    Category:
+      type: object
+      additionalProperties: false
+      required: [kind, name, description, sortOrder, id, version, references, recycled]
+      properties:
+        kind: { type: string, enum: [apparel, general] }
+        name: { type: string, minLength: 1, maxLength: 32, pattern: '^(?!.*[\x00-\x1F])(?=.*\S).+$' }
+        description: { type: string, maxLength: 250 }
+        sortOrder: { type: integer, minimum: 0, maximum: 999999 }
+        id: { type: string, minLength: 1 }
+        version: { type: integer, minimum: 1 }
+        references: { type: integer, minimum: 0 }
+        recycled: { type: integer, minimum: 0 }
+      example:
+        {
+          kind: apparel,
+          name: 风衣,
+          description: 春秋,
+          sortOrder: 50,
+          id: apparel-d4cf6f5a-5dab-4db0-8ee5-021033ece72c,
+          version: 1,
+          references: 0,
+          recycled: 0,
+        }
     Scope:
       type: string
       enum: [admin, subbranch]
@@ -2243,7 +2404,7 @@ components:
         description: { type: string, maxLength: 500 }
     ProductInput:
       description: |
-        兼容不传 kind 的旧版录入。按类型创建商品时选择末级分类，补齐图集、重量、吊牌价和单位。
+        兼容不传 kind 的旧版录入。按类型创建商品时按 /categories 的有效编号、名称和类型核对末级分类，补齐图集、重量、吊牌价和单位。
         服装须提供适用性别，普通商品颜色为“默认”。删除规格时，其余已有规格都要携带原 id。
       oneOf:
         - not: { required: [kind] }
@@ -2253,10 +2414,17 @@ components:
             - properties:
                 kind: { type: string, enum: [apparel] }
                 categoryId:
-                  { type: string, enum: [coat, jeans, knit, jacket, trousers, tee, dress, outerwear] }
+                  {
+                    type: string,
+                    pattern: '^(coat|jeans|knit|jacket|trousers|tee|dress|outerwear|tops|apparel-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$',
+                  }
             - properties:
                 kind: { type: string, enum: [general] }
-                categoryId: { type: string, enum: [home, care, accessories, bags, lifestyle] }
+                categoryId:
+                  {
+                    type: string,
+                    pattern: '^(home|care|accessories|bags|lifestyle|general-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$',
+                  }
                 skus:
                   type: array
                   items:
@@ -2339,6 +2507,7 @@ components:
         - type: object
           required: [id, skus, tags, warningThreshold]
           properties:
+            categoryOrder: { type: integer, minimum: 0, maximum: 999999 }
             tags:
               type: array
               items: { $ref: '#/components/schemas/ProductTag' }
@@ -3832,6 +4001,7 @@ components:
         name: { type: string }
         category: { type: string }
         categoryId: { type: string }
+        categoryOrder: { type: integer, minimum: 0, maximum: 999999 }
         price: { type: number, minimum: 0.01 }
         originalPrice: { type: number, minimum: 0 }
         sex: { type: string, enum: [男, 女, 通用] }
@@ -4100,6 +4270,7 @@ components:
             'member:points',
             'member:program',
             'guide:write',
+            'category:write',
             'product:import',
             'product:recycle',
             'order:cancel',
@@ -4113,6 +4284,7 @@ components:
             icon: products
             children:
               - { key: products, title: 商品列表, path: /products }
+              - { key: categories, title: 商品分类, path: /categories }
               - { key: erp, title: ERP 商品台账, path: /erp }
               - { key: import, title: 批量导入, path: /import }
               - { key: recycle, title: 商品回收站, path: /recycle }

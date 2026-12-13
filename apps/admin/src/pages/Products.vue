@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { visibleCategories } from '@weact/api'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
@@ -57,7 +58,10 @@ function batchSaved(changes: Product[]) {
   task.value = undefined
   table.value?.clearSelection()
 }
-const categories = computed(() => [...new Set(products.value.map((p) => p.category))])
+const categories = computed(() => visibleCategories(products.value))
+watch(categories, (options) => {
+  if (category.value && !options.includes(category.value)) category.value = ''
+})
 const totalStock = (p: Product) => p.skus.reduce((sum, sku) => sum + sku.stock, 0)
 const price = (value: number) => '¥ ' + value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 const message = (e: unknown) => (e instanceof Error ? e.message : '请求失败，请稍后再试')
