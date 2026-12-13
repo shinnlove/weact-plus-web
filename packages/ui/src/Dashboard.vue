@@ -12,11 +12,21 @@ import {
   ShoppingBag,
   Store,
 } from '@lucide/vue'
-import type { Dashboard, Menu, MerchantApi, Profile } from '@weact/api'
+import type { Dashboard, Menu, MerchantApi, Profile, Product } from '@weact/api'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const isAdmin = computed(() => props.profile.scope === 'admin')
 const data = ref<Dashboard>()
+const canViewOrders = computed(() => props.profile.permissions.includes('order:read'))
+const preview = ref<Product[]>([])
+const highlights = computed(() =>
+  canViewOrders.value
+    ? (data.value?.bestsellers ?? [])
+    : preview.value.map((p) => ({
+        ...p,
+        count: p.skus.reduce((n, sku) => n + sku.stock, 0),
+      })),
+)
 const busy = ref(false)
 const failed = ref(false)
 const refreshed = ref('')
@@ -41,8 +51,12 @@ async function refresh() {
   failed.value = false
   activeDay.value = null
   try {
-    const result = await props.api.dashboard()
+    const [result, catalog] = await Promise.all([
+      props.api.dashboard(),
+      canViewOrders.value ? [] : props.api.products(),
+    ])
     if (id !== requestId) return
+    preview.value = catalog.slice(0, 3)
     data.value = result
     refreshed.value = clock.format(new Date())
   } catch {
@@ -155,7 +169,6 @@ function todoIcon(label: string) {
           <h2>{{ metric.label }}</h2>
           <strong>{{ metric.value }}</strong>
           <div class="comparison">
-            <span>较昨日同期</span>
             <b :class="{ caution: /^[-−]/.test(metric.comparison) || /待/.test(metric.label) }">
               {{ metric.comparison }}
             </b>
@@ -167,8 +180,8 @@ function todoIcon(label: string) {
         </article>
       </section>
 
-      <div class="overview">
-        <section class="panel trend">
+      <div class="overview" :class="{ compact: !canViewOrders }">
+        <section v-if="canViewOrders" class="panel trend">
           <div class="section-head">
             <h2>{{ isAdmin ? '品牌销售趋势' : '门店实收趋势' }}</h2>
             <span>近 7 天　/　元</span>
@@ -250,11 +263,11 @@ function todoIcon(label: string) {
 
       <section class="panel bestsellers">
         <div class="section-head">
-          <h2>{{ isAdmin ? '全渠道畅销商品' : '本店畅销商品' }}</h2>
-          <span>今日销量　/　件</span>
+          <h2>{{ !canViewOrders ? '商品库存' : isAdmin ? '全渠道畅销商品' : '本店畅销商品' }}</h2>
+          <span>{{ canViewOrders ? '近 7 天销量' : '可用库存' }}　/　件</span>
         </div>
-        <div v-if="data.bestsellers.length" class="product-list">
-          <article v-for="product in data.bestsellers" :key="product.id" class="product">
+        <div v-if="highlights.length" class="product-list">
+          <article v-for="product in highlights" :key="product.id" class="product">
             <el-image class="thumb" :src="product.image" fit="cover" :alt="product.name">
               <template #error
                 ><span class="placeholder"><ShoppingBag :size="22" /></span
@@ -275,7 +288,11 @@ function todoIcon(label: string) {
             </div>
           </article>
         </div>
-        <el-empty v-else :image-size="64" description="今天还没有商品销量" />
+        <el-empty
+          v-else
+          :image-size="64"
+          :description="canViewOrders ? '近 7 天还没有商品销量' : '没有可查看的商品'"
+        />
       </section>
     </template>
   </div>
@@ -725,5 +742,8 @@ h3 {
   .sample:nth-of-type(even):not(.selected) .date {
     display: none;
   }
+}
+.overview.compact {
+  grid-template-columns: 1fr;
 }
 </style>

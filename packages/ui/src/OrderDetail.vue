@@ -1,0 +1,208 @@
+<script setup lang="ts">
+import type { Order } from '@weact/api'
+import {
+  type ActionType,
+  actionLabel,
+  orderCurrency as money,
+  orderTime,
+  orderState,
+  statusTone,
+} from './OrderList'
+defineProps<{ order: Order; actions: ActionType[]; editing: boolean }>()
+defineEmits<{ close: []; edit: [action: ActionType] }>()
+</script>
+<template>
+  <el-drawer
+    title="订单详情"
+    :model-value="true"
+    size="min(690px, 100vw)"
+    :close-on-press-escape="!editing"
+    :close-on-click-modal="!editing"
+    @close="$emit('close')"
+  >
+    <section class="summary">
+      <div>
+        <strong>{{ order.number }}</strong>
+        <p>{{ order.storeName }}　·　{{ orderTime(order.createdAt) }}</p>
+      </div>
+      <el-tag :type="statusTone[order.status]">{{ orderState(order) }}</el-tag>
+    </section>
+    <h3>商品明细</h3>
+    <div v-for="item in order.items" :key="item.skuId" class="line">
+      <img :src="item.image" alt="" />
+      <div class="name">
+        <b>{{ item.name }}</b><small>{{ item.code }}　·　{{ item.color }} / {{ item.size }}</small>
+      </div>
+      <span>{{ money(item.unitPrice) }} × {{ item.quantity }}</span>
+      <b>{{ money((Math.round(item.unitPrice * 100) * item.quantity) / 100) }}</b>
+    </div>
+    <div class="totals">
+      <span>商品额 {{ money(order.subtotal) }}</span>
+      <span>运费 {{ money(order.freight) }}</span>
+      <span>调价 {{ money(order.adjustment) }}</span>
+      <b>应付 {{ money(order.payable) }}</b>
+    </div>
+    <div class="payment">
+      实付 <b>{{ money(order.paidAmount) }}</b>
+      <span v-if="order.paymentMethod"> · {{ order.paymentMethod }}</span>
+    </div>
+    <h3>收件与配送</h3>
+    <dl>
+      <dt>下单人</dt>
+      <dd>{{ order.customer }}　·　{{ order.accepted ? '已接单' : '未接单' }}</dd>
+      <dt>收货人</dt>
+      <dd>{{ order.receiver }}　{{ order.phone }}</dd>
+      <template v-if="order.deliveryMethod === 'pickup'">
+        <dt>到店自提</dt>
+        <dd>{{ order.storeName }}</dd>
+      </template>
+      <template v-else>
+        <dt>收货地址</dt>
+        <dd>{{ order.address }}</dd>
+        <dt>物流信息</dt>
+        <dd v-if="order.logistics">
+          {{ order.logistics.carrier }}　{{ order.logistics.trackingNo }}
+          <small>发货时间　{{ orderTime(order.logistics.shippedAt) }}</small>
+        </dd>
+        <dd v-else>暂无物流信息</dd>
+      </template>
+      <dt>商家备注</dt>
+      <dd>{{ order.remark || '无' }}</dd>
+      <template v-if="order.cancelReason"
+        ><dt>操作原因</dt>
+        <dd>{{ order.cancelReason }}</dd></template
+      >
+    </dl>
+    <h3>订单记录</h3>
+    <ol>
+      <li v-for="(entry, index) in order.history" :key="index">
+        {{ entry.message }}
+        <small>{{ orderTime(entry.at) }}　{{ entry.operator }}</small>
+      </li>
+    </ol>
+    <template #footer>
+      <div class="actions">
+        <el-button
+          v-for="(action, index) in actions"
+          :key="action"
+          :type="action === 'cancel' ? 'danger' : index === 0 ? 'primary' : 'default'"
+          :plain="action === 'cancel'"
+          @click="$emit('edit', action)"
+          >{{ actionLabel(action, order) }}</el-button
+        >
+        <el-button @click="$emit('close')">关闭</el-button>
+      </div>
+    </template>
+  </el-drawer>
+</template>
+<style scoped>
+.summary,
+.line,
+.totals,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.summary {
+  border-radius: 10px;
+  background: var(--soft);
+  padding: 17px;
+  justify-content: space-between;
+}
+strong {
+  font-size: 17px;
+  color: var(--shade);
+}
+small,
+.summary p {
+  color: #657790;
+  font-size: 13px;
+  margin-top: 5px;
+  display: block;
+}
+h3 {
+  font-size: 15px;
+  margin: 23px 0 14px;
+}
+.line {
+  padding: 13px 0;
+  border-bottom: 1px solid #e5eaf2;
+}
+.line img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.name {
+  flex: 1;
+  min-width: 145px;
+}
+.line > b {
+  min-width: 87px;
+  text-align: right;
+}
+.totals,
+.payment {
+  color: #586c86;
+  font-size: 13px;
+  margin-top: 12px;
+  justify-content: end;
+  text-align: right;
+}
+.payment b {
+  font-size: 18px;
+  color: var(--accent);
+}
+dl {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  margin: 0;
+  gap: 9px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+dt {
+  color: #657790;
+}
+dd,
+li {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+ol {
+  list-style: none;
+  margin: 0 0 0 5px;
+  padding: 0;
+}
+li {
+  padding: 0 0 18px 20px;
+  border-left: 1px solid #e0e6ef;
+  position: relative;
+  line-height: 1.5;
+}
+li:last-child {
+  border-left-color: transparent;
+}
+li::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 6px;
+  width: 9px;
+  height: 9px;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--soft);
+  border-radius: 50%;
+}
+.actions {
+  justify-content: end;
+  gap: 8px;
+}
+.actions .el-button {
+  margin: 0;
+}
+</style>

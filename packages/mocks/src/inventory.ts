@@ -7,7 +7,7 @@ export function fail(status: number, message: string): never {
   throw Object.assign(new Error(message), { status })
 }
 
-function field(value: string, label: string, limit: number, required = true) {
+export function field(value: string, label: string, limit: number, required = true) {
   if (typeof value !== 'string' || (required && !value.trim())) fail(400, '请填写' + label)
   if (value.trim().length > limit) fail(400, label + '不能超过 ' + limit + ' 个字符')
   return value.trim()
@@ -20,7 +20,7 @@ export function destinations({ scope, storeId }: Profile) {
 }
 
 export function lookup(db: Ledger, id: string) {
-  return db.catalog.find((p) => p.id === id) ?? fail(404, '未找到该商品，请刷新列表')
+  return db.catalog.find((p) => p.id === id && !p.recycledAt) ?? fail(404, '未找到该商品，请刷新列表')
 }
 
 export function presentProduct(p: StockedProduct, actor: Profile): Product {
@@ -39,11 +39,24 @@ export function presentProduct(p: StockedProduct, actor: Profile): Product {
 }
 
 export function visibleProducts(db: Ledger, actor: Profile) {
-  return db.catalog.filter((p) => p.byStore[actor.storeId]).map((p) => presentProduct(p, actor))
+  return db.catalog
+    .filter((p) => !p.recycledAt && p.byStore[actor.storeId])
+    .map((p) => presentProduct(p, actor))
 }
 
 function emptyRow(sku: Sku): Sku {
-  return { ...sku, stock: 0, transit: 0 }
+  const { lastReceipt, ...identity } = sku
+  return { ...identity, stock: 0, transit: 0 }
+}
+
+// 取消待付款订单时须按最初的门店和 SKU 回补，已发货订单也保留售后关联。
+export function hasOpenOrder(db: Ledger, productId: string, storeId?: string) {
+  return db.orders.some(
+    (order) =>
+      (!storeId || order.storeId === storeId) &&
+      ['unpaid', 'paid', 'shipped', 'refund_pending'].includes(order.status) &&
+      order.items.some((item) => item.productId === productId),
+  )
 }
 
 export function authorize(db: Ledger, product: StockedProduct, storeIds: string[]) {
@@ -70,6 +83,7 @@ export function authorize(db: Ledger, product: StockedProduct, storeIds: string[
           doc.status === 'pending' &&
           (doc.targetId === store.id || doc.sourceId === store.id),
       )
+      if (hasOpenOrder(db, product.id, store.id)) fail(409, store.name + '有未完结订单，暂不能收回授权')
       if (pending || rows.some((row) => row.stock || row.transit)) {
         fail(409, store.name + '还有库存或待收货单据，暂不能收回授权')
       }
@@ -89,18 +103,35 @@ function cover(value: string, fallback: string) {
   return value
 }
 
+function decimal(value: number, name: string, min = 0) {
+  if (!Number.isFinite(value) || value < min || value > 999999.99 || Number(value.toFixed(2)) !== value)
+    fail(400, name + '须在 ' + min + ' 到 999999.99 之间，最多保留两位小数')
+  return value
+}
+
+function attributes(data: ProductInput) {
+  const attrs: Partial<ProductInput> = {}
+  if (data.sex !== undefined) {
+    if (!['男', '女', '通用'].includes(data.sex)) fail(400, '请选择适用性别')
+    attrs.sex = data.sex
+  }
+  if (data.weight !== undefined) attrs.weight = decimal(data.weight, '重量')
+  if (data.originalPrice !== undefined) attrs.originalPrice = decimal(data.originalPrice, '吊牌价')
+  if (data.unit !== undefined) attrs.unit = field(data.unit, '单位', 10, false)
+  if (data.material !== undefined) attrs.material = field(data.material, '质地', 80, false)
+  return attrs
+}
+
 export function saveProduct(db: Ledger, data: ProductInput, original?: StockedProduct) {
   const code = field(data?.code, '货号', 40)
   if (db.catalog.some((p) => p.id !== original?.id && p.code.toUpperCase() === code.toUpperCase())) {
     fail(409, '货号已存在，请更换货号')
   }
-  if (!Number.isFinite(data.price) || data.price <= 0 || Number(data.price.toFixed(2)) !== data.price) {
-    fail(400, '零售价必须大于零，最多保留两位小数')
-  }
+  decimal(data.price, '零售价', 0.01)
   if (typeof data.active !== 'boolean') fail(400, '请选择商品状态')
   if (!Array.isArray(data.skus) || !data.skus.length) fail(400, '至少添加一个商品规格')
 
-  const byStore = original?.byStore ?? { [cloud]: [] as Sku[] }
+  const byStore = original?.byStore ?? { [cloud]: [] as Sku[], online: [] as Sku[] }
   const existing = byStore[cloud]
   const additions: Sku[] = []
   const keys = new Set<string>()
@@ -110,13 +141,22 @@ export function saveProduct(db: Ledger, data: ProductInput, original?: StockedPr
     const key = JSON.stringify([color, size]).toUpperCase()
     if (keys.has(key)) fail(400, '颜色和尺码组合不能重复')
     if (!Number.isSafeInteger(line.stock) || line.stock < 0) fail(400, '初始库存须为非负整数')
+    const barcode = field(line.barcode ?? '', '条形码', 40, false)
     keys.add(key)
     const old = existing.find((row) => row.color === color && row.size === size)
     if (old) {
+      if (line.barcode !== undefined && (old.barcode ?? '') !== barcode)
+        fail(409, '既有规格条码不可直接覆盖')
       if (line.stock !== old.stock) fail(409, '既有库存不可直接修改，请刷新后核对最新库存')
     } else {
       const suffix = String(existing.length + additions.length + 1).padStart(3, '0')
-      additions.push({ id: code + '-' + suffix, color, size, stock: line.stock, transit: 0 })
+      if (line.stock > 999999) fail(400, '单个规格初始库存最多 999999 件')
+      // 编辑货号后，原 SKU 编号仍被历史订单和调拨单引用。
+      const suggestedId = code + '-' + suffix
+      const id = db.catalog.some((product) => product.byStore[cloud].some((s) => s.id === suggestedId))
+        ? 'SKU-' + crypto.randomUUID()
+        : suggestedId
+      additions.push({ id, color, size, stock: line.stock, transit: 0, barcode })
     }
   }
   if (existing.length + additions.length !== data.skus.length) {
@@ -126,6 +166,9 @@ export function saveProduct(db: Ledger, data: ProductInput, original?: StockedPr
     skus.push(...(id === cloud ? additions : additions.map(emptyRow)))
   }
   const result: StockedProduct = {
+    ...attributes(data),
+    tags: original?.tags ?? [],
+    warningThreshold: original?.warningThreshold ?? 0,
     id: original?.id ?? 'P-' + crypto.randomUUID(),
     name: field(data.name, '商品名称', 80),
     category: field(data.category, '分类', 32),
@@ -137,8 +180,8 @@ export function saveProduct(db: Ledger, data: ProductInput, original?: StockedPr
     image: cover(data.image, original?.image ?? productImage(0)),
     description: field(data.description ?? '', '商品说明', 500, false),
   }
-  if (original) Object.assign(original, result)
-  else db.catalog.unshift(result)
+  if (original) return Object.assign(original, result)
+  db.catalog.unshift(result)
   return result
 }
 

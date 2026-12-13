@@ -1,0 +1,677 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Boxes, Download, PackageCheck, RefreshCw, Search, Truck, Upload, Warehouse } from '@lucide/vue'
+import type { MerchantApi, Product, ProductTag, Profile, Sku, Store } from '@weact/api'
+import StockReceipt from './StockReceipt.vue'
+import { downloadCsv } from './importCsv'
+
+const props = defineProps<{ api: MerchantApi; profile: Profile }>()
+const allowed = computed(
+  () => props.profile.scope === 'admin' && props.profile.permissions.includes('product:erp'),
+)
+const canImport = computed(() => props.profile.permissions.includes('product:import'))
+const canAuthorize = computed(() => props.profile.permissions.includes('product:authorize'))
+const canMove = computed(() => props.profile.permissions.includes('movement:create'))
+const stores = ref<Store[]>([])
+const locations = computed(() => [
+  { id: 'cloud', name: '云总库' },
+  { id: 'online', name: '线上商城' },
+  ...stores.value,
+])
+const storeId = ref('cloud')
+const storeName = computed(() => locations.value.find((item) => item.id === storeId.value)?.name ?? '')
+const isBranch = computed(() => !['cloud', 'online'].includes(storeId.value))
+const canReceive = computed(() => !isBranch.value && props.profile.permissions.includes('product:write'))
+const receipt = ref<Product>()
+function receiptSaved() {
+  receipt.value = undefined
+  load()
+}
+const scopeHint = computed(() => {
+  if (isBranch.value) return '仅显示该分店已获授权的商品及本店库存'
+  if (storeId.value === 'online') return '线上商城独立记账，可用数量不含云总库及各分店库存'
+  return '显示全品牌商品，可用数量不含各分店库存'
+})
+const loading = ref(false)
+const exporting = ref(false)
+const error = ref('')
+const catalog = ref<Product[]>([])
+const keyword = ref('')
+const stockFilter = ref('')
+const tag = ref<ProductTag | ''>('')
+const tags: Record<ProductTag, string> = { feature: '精选', new: '新品', preferential: '折扣' }
+const page = ref(1)
+const pageSize = 8
+const format = (n: number) => n.toLocaleString('zh-CN')
+const message = (e: unknown) => (e instanceof Error ? e.message : '暂时无法加载商品，请重试')
+const stock = (p: Product) => p.skus.reduce((sum, s) => sum + s.stock, 0)
+const transit = (p: Product) => p.skus.reduce((sum, s) => sum + s.transit, 0)
+const warned = (p: Product, s: Sku) => p.warningThreshold > 0 && s.stock <= p.warningThreshold
+const warningCount = (p: Product) => p.skus.filter((s) => warned(p, s)).length
+const matching = computed(() => {
+  const query = keyword.value.trim().toUpperCase()
+  return catalog.value.filter((p) => {
+    if (tag.value && !p.tags.includes(tag.value)) return false
+    if (stockFilter.value === 'warning' && !warningCount(p)) return false
+    if (stockFilter.value === 'empty' && stock(p)) return false
+    if (stockFilter.value === 'transit' && !transit(p)) return false
+    if (!query) return true
+    return [p.name, p.code, ...p.skus.flatMap((s) => [s.id, s.barcode ?? ''])].some((s) =>
+      s.toUpperCase().includes(query),
+    )
+  })
+})
+const visible = computed(() => matching.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+function summarize(products: Product[]) {
+  return products.reduce(
+    (total, p) => {
+      total.skus += p.skus.length
+      total.available += stock(p)
+      total.transit += transit(p)
+      total.warnings += warningCount(p)
+      return total
+    },
+    { skus: 0, available: 0, transit: 0, warnings: 0 },
+  )
+}
+const totals = computed(() => summarize(matching.value))
+const metrics = computed(() => [
+  { label: '商品款数', value: matching.value.length, icon: Boxes },
+  { label: 'SKU 数量', value: totals.value.skus, icon: Warehouse },
+  { label: '可用数量', value: totals.value.available, icon: PackageCheck },
+  { label: '在途数量', value: totals.value.transit, icon: Truck },
+])
+function reset() {
+  keyword.value = ''
+  stockFilter.value = ''
+  tag.value = ''
+  page.value = 1
+}
+watch([keyword, tag, stockFilter], () => (page.value = 1))
+watch(storeId, () => {
+  reset()
+  load()
+})
+let requestId = 0
+async function load() {
+  if (!allowed.value) return
+  const id = ++requestId
+  loading.value = true
+  error.value = ''
+  catalog.value = []
+  try {
+    const [products, branches] = await Promise.all([
+      props.api.erpProducts(storeId.value),
+      props.api.stores(),
+    ])
+    if (id !== requestId) return
+    catalog.value = products
+    stores.value = branches
+    page.value = Math.max(1, Math.min(page.value, Math.ceil(matching.value.length / pageSize)))
+  } catch (e) {
+    if (id === requestId) error.value = message(e)
+  } finally {
+    if (id === requestId) loading.value = false
+  }
+}
+onMounted(load)
+
+const authorizing = ref<Product>()
+const selected = ref<string[]>([])
+const saving = ref(false)
+const authError = ref('')
+function authorize(product: Product) {
+  if (!canAuthorize.value || saving.value) return
+  authError.value = ''
+  selected.value = [...(product.authorizedStoreIds ?? [])]
+  authorizing.value = product
+}
+async function save() {
+  if (!authorizing.value || !canAuthorize.value || saving.value) return
+  saving.value = true
+  authError.value = ''
+  try {
+    await props.api.authorize(authorizing.value.id, [...selected.value])
+    authorizing.value = undefined
+    ElMessage.success('分店销售授权已更新')
+    // Authorization may remove this row entirely from the current store's catalog.
+    await load()
+  } catch (e) {
+    authError.value = message(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+function exportDetails() {
+  if (!allowed.value || !matching.value.length) return
+  const rows: (string | number)[][] = [
+    [
+      '库存范围',
+      '商品编号',
+      '商品名称',
+      '商品分类',
+      '状态',
+      '标签',
+      '性别',
+      '质地',
+      '重量（kg）',
+      '吊牌价',
+      '现售价',
+      '单位',
+      'SKU 编号',
+      'SKU颜色',
+      'SKU尺码',
+      '条形码',
+      '可用库存',
+      '在途数量',
+      'SKU 预警值',
+      '预警状态',
+      '授权分店',
+    ],
+  ]
+  for (const p of matching.value) {
+    const names = stores.value.filter((s) => p.authorizedStoreIds?.includes(s.id)).map((s) => s.name)
+    for (const s of p.skus) {
+      rows.push([
+        storeName.value,
+        p.code,
+        p.name,
+        p.category,
+        p.active ? '在售' : '已下架',
+        p.tags.map((t) => tags[t]).join('、'),
+        p.sex ?? '',
+        p.material ?? '',
+        p.weight ?? '',
+        p.originalPrice ?? '',
+        p.price,
+        p.unit ?? '',
+        s.id,
+        s.color,
+        s.size,
+        s.barcode ?? '',
+        s.stock,
+        s.transit,
+        p.warningThreshold,
+        !p.warningThreshold ? '未开启' : warned(p, s) ? '预警' : '正常',
+        names.join('、'),
+      ])
+    }
+  }
+  downloadCsv(storeName.value + '-SKU明细.csv', rows)
+}
+async function exportStores() {
+  if (!allowed.value || exporting.value) return
+  exporting.value = true
+  try {
+    const rows = await Promise.all(
+      locations.value.map(async (item) => {
+        const products = await props.api.erpProducts(item.id)
+        const stats = summarize(products)
+        return [item.name, products.length, stats.skus, stats.available, stats.transit, stats.warnings]
+      }),
+    )
+    downloadCsv('全部库存点-库存汇总.csv', [
+      ['库存范围', '商品款数', 'SKU 数量', '可用数量', '在途数量', '预警 SKU 数量'],
+      ...rows,
+    ])
+  } catch (e) {
+    ElMessage.error(message(e))
+  } finally {
+    exporting.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="erp">
+    <header class="page-head">
+      <div>
+        <h1>ERP 商品台账</h1>
+        <p>按库存范围核对商品、规格与在途数量</p>
+      </div>
+      <div v-if="allowed" class="actions">
+        <el-button
+          :loading="exporting"
+          :disabled="loading || !!error"
+          title="按云总库、线上商城和各分店汇总全部商品"
+          @click="exportStores"
+        >
+          <Download :size="15" />导出门店汇总
+        </el-button>
+        <el-button
+          :disabled="!matching.length || loading"
+          title="按当前筛选范围导出全部 SKU"
+          @click="exportDetails"
+        >
+          <Download :size="15" />导出 SKU 明细
+        </el-button>
+        <el-button v-if="canImport" type="primary" @click="$router.push('/import')"
+          ><Upload :size="15" />批量导入</el-button
+        >
+      </div>
+    </header>
+    <el-alert
+      v-if="!allowed"
+      type="warning"
+      title="当前账号没有 ERP 商品台账权限"
+      :closable="false"
+      show-icon
+    />
+    <template v-else>
+      <article class="panel summary">
+        <div class="location">
+          <strong>库存范围</strong>
+          <el-select v-model="storeId" aria-label="库存范围" :disabled="loading" class="scope-select">
+            <el-option v-for="item in locations" :key="item.id" :value="item.id" :label="item.name" />
+          </el-select>
+          <span>{{ scopeHint }}</span>
+          <el-button link type="primary" :disabled="loading" @click="load"
+            ><RefreshCw :size="15" />刷新</el-button
+          >
+        </div>
+        <div class="metrics">
+          <div v-for="item in metrics" :key="item.label" class="metric">
+            <span class="icon"><component :is="item.icon" :size="20" /></span>
+            <div>
+              <span>{{ item.label }}</span><strong>{{
+                loading || error ? '—' : format(item.value)
+              }}</strong>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article v-loading="loading" class="panel ledger">
+        <el-alert v-if="error" :title="error" type="error" show-icon :closable="false">
+          <el-button type="primary" link @click="load">重新加载</el-button>
+        </el-alert>
+        <template v-else>
+          <div class="filters">
+            <el-input
+              v-model="keyword"
+              :prefix-icon="Search"
+              clearable
+              placeholder="商品名称、货号、SKU 或条形码"
+              aria-label="检索商品"
+            />
+            <el-select v-model="tag" placeholder="全部标签" aria-label="商品标签" clearable>
+              <el-option v-for="(label, key) in tags" :key="key" :label="label" :value="key" />
+            </el-select>
+            <el-select v-model="stockFilter" placeholder="全部库存状态" aria-label="库存状态" clearable>
+              <el-option value="warning" label="库存预警" />
+              <el-option value="empty" label="零库存" />
+              <el-option value="transit" label="有在途库存" />
+            </el-select>
+            <el-button @click="reset">重置</el-button>
+          </div>
+          <div class="caption">
+            <span>展开商品查看各 SKU 明细</span>
+            <span v-if="totals.warnings" class="warning">{{ totals.warnings }} 个 SKU 达到预警值</span>
+          </div>
+          <el-table :data="visible" row-key="id" empty-text="当前范围没有符合条件的商品">
+            <el-table-column type="expand" width="40">
+              <template #default="{ row }">
+                <div class="detail">
+                  <h3>
+                    {{ storeName }} · {{ row.name }} <span>共 {{ row.skus.length }} 个 SKU</span>
+                  </h3>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>SKU 编号</th>
+                        <th>颜色</th>
+                        <th>尺码</th>
+                        <th>条形码</th>
+                        <th>可用</th>
+                        <th>在途</th>
+                        <th>预警值</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="sku in row.skus" :key="sku.id">
+                        <td>{{ sku.id }}</td>
+                        <td>{{ sku.color }}</td>
+                        <td>{{ sku.size }}</td>
+                        <td>{{ sku.barcode || '—' }}</td>
+                        <td :class="{ warning: warned(row, sku) }">{{ sku.stock }} {{ row.unit }}</td>
+                        <td>{{ sku.transit }}</td>
+                        <td>{{ row.warningThreshold || '未开启' }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="商品 / 货号" min-width="216">
+              <template #default="{ row }">
+                <RouterLink
+                  class="product"
+                  :to="{ path: '/products', query: { productId: row.id } }"
+                  title="查看云总库商品详情"
+                >
+                  <img :src="row.image" alt="" />
+                  <span
+                    ><strong>{{ row.name }}</strong
+                    ><small>{{ row.code }}</small></span
+                  >
+                </RouterLink>
+              </template>
+            </el-table-column>
+            <el-table-column label="现售价" align="right" width="113">
+              <template #default="{ row }">¥ {{ row.price.toFixed(2) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="86" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.active ? 'success' : 'info'" size="small" effect="light">{{
+                  row.active ? '在售' : '已下架'
+                }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="SKU" align="right" width="72">
+              <template #default="{ row }">{{ row.skus.length }}</template>
+            </el-table-column>
+            <el-table-column label="可用" align="right" width="106">
+              <template #default="{ row }">
+                <strong>{{ format(stock(row)) }}</strong>
+                <small v-if="warningCount(row)" class="warning">{{ warningCount(row) }} 项预警</small>
+              </template>
+            </el-table-column>
+            <el-table-column label="在途" align="right" width="85">
+              <template #default="{ row }">{{ format(transit(row)) }}</template>
+            </el-table-column>
+            <el-table-column label="授权分店" width="100" align="center">
+              <template #default="{ row }">{{ row.authorizedStoreIds?.length ?? 0 }} 家</template>
+            </el-table-column>
+            <el-table-column
+              v-if="canAuthorize || canMove || canReceive"
+              label="操作"
+              :width="canReceive ? 201 : 155"
+            >
+              <template #default="{ row }">
+                <el-button v-if="canReceive" type="primary" link @click="receipt = row">入库</el-button>
+                <el-button v-if="canAuthorize" type="primary" link @click="authorize(row)"
+                  >授权分店</el-button
+                >
+                <el-button
+                  v-if="canMove"
+                  type="primary"
+                  link
+                  :disabled="!row.authorizedStoreIds?.length"
+                  :title="row.authorizedStoreIds?.length ? '从云总库分拨' : '请先授权分店'"
+                  @click="$router.push({ path: '/allocate', query: { productId: row.id } })"
+                  >分拨</el-button
+                >
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="pagination">
+            <span>共 {{ matching.length }} 款商品</span>
+            <el-pagination
+              v-model:current-page="page"
+              layout="prev, pager, next"
+              :pager-count="5"
+              :total="matching.length"
+              :page-size="pageSize"
+            />
+          </div>
+        </template>
+      </article>
+      <StockReceipt
+        v-if="receipt && canReceive"
+        :api="api"
+        :product="receipt"
+        :store-id="storeId"
+        @close="receipt = undefined"
+        @saved="receiptSaved"
+      />
+      <el-dialog
+        :model-value="!!authorizing"
+        title="授权分店"
+        width="480px"
+        :close-on-click-modal="false"
+        :show-close="!saving"
+        :close-on-press-escape="!saving"
+        @close="authorizing = undefined"
+      >
+        <template v-if="authorizing">
+          <h3>{{ authorizing.name }} · {{ authorizing.code }}</h3>
+          <p class="hint">
+            新授权分店的库存从零开始，请通过云库分拨补货。有库存、在途单据或未完结订单时无法收回授权。
+          </p>
+          <el-checkbox-group v-model="selected" :disabled="saving" aria-label="允许销售的分店">
+            <el-checkbox v-for="branch in stores" :key="branch.id" :value="branch.id">{{
+              branch.name
+            }}</el-checkbox>
+          </el-checkbox-group>
+          <el-alert v-if="authError" type="error" :title="authError" :closable="false" show-icon />
+        </template>
+        <template #footer>
+          <el-button :disabled="saving" @click="authorizing = undefined">取消</el-button>
+          <el-button type="primary" :loading="saving" @click="save">保存授权</el-button>
+        </template>
+      </el-dialog>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.erp {
+  container: ledger / inline-size;
+}
+.summary,
+.ledger {
+  padding: 20px 22px;
+}
+.summary {
+  margin-bottom: 18px;
+}
+.actions,
+.location,
+.metric,
+.caption,
+.pagination,
+.product {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.actions,
+.location,
+.pagination,
+.caption {
+  flex-wrap: wrap;
+}
+.actions .el-button {
+  margin: 0;
+}
+.location {
+  padding-bottom: 16px;
+  border-bottom: 1px solid #edf0f5;
+}
+.location .scope-select {
+  width: 185px;
+}
+.location .el-button {
+  margin-left: auto;
+}
+.location span,
+.metric span,
+.caption,
+.pagination span,
+.hint,
+h3 span {
+  color: #63738c;
+  font-size: 13px;
+  font-weight: 400;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 16px;
+  margin-top: 20px;
+}
+.metric {
+  padding-left: 12%;
+  min-width: 0;
+}
+.metric + .metric {
+  border-left: 1px solid #e5eaf2;
+}
+.metric:first-child {
+  padding-left: 4px;
+}
+.metric .icon {
+  width: 42px;
+  height: 42px;
+  color: var(--accent);
+  background: var(--soft);
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  flex: none;
+}
+.metric strong {
+  display: block;
+  font-size: 24px;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+.filters {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) minmax(120px, 160px) minmax(150px, 175px) max-content;
+  gap: 12px;
+}
+.caption,
+.pagination {
+  justify-content: space-between;
+  margin-top: 16px;
+}
+.caption {
+  margin-bottom: 12px;
+}
+.product {
+  text-decoration: none;
+  color: inherit;
+  padding: 5px 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.product:hover {
+  color: var(--accent);
+}
+.product img {
+  width: 46px;
+  height: 48px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 7px;
+  background: #f0f3f9;
+}
+small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #63738c;
+}
+.warning {
+  color: #bd540b;
+}
+.detail {
+  background: #f7f9fc;
+  padding: 16px 24px;
+  font-size: 13px;
+}
+.detail table {
+  background: #fff;
+  border-collapse: collapse;
+  text-align: left;
+  width: 100%;
+}
+.detail th,
+.detail td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #edf0f5;
+  overflow-wrap: anywhere;
+  max-width: 180px;
+}
+.detail th {
+  color: #586985;
+  font-weight: 500;
+}
+.ledger :deep(.el-table__expanded-cell) {
+  padding: 0;
+}
+h3 {
+  font-size: 15px;
+  margin-bottom: 12px;
+  color: #203049;
+}
+h3 span {
+  margin-left: 8px;
+}
+.hint {
+  line-height: 1.7;
+  margin-bottom: 12px;
+}
+.el-checkbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+@container ledger (max-width:810px) {
+  .metric {
+    padding-left: 8%;
+    gap: 8px;
+  }
+  .metric strong {
+    font-size: 20px;
+  }
+  .metric .icon {
+    width: 32px;
+    height: 32px;
+  }
+  .filters {
+    grid-template-columns: minmax(120px, 1fr) minmax(135px, 1fr) max-content;
+  }
+  .filters .el-input {
+    grid-column: 1/-1;
+  }
+  .location span {
+    order: 4;
+    width: 100%;
+  }
+}
+@container ledger (max-width:600px) {
+  .panel {
+    padding: 15px 12px;
+  }
+  .metrics,
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .actions {
+    gap: 8px;
+  }
+  .actions .el-button {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .metric:nth-child(odd) {
+    padding-left: 0;
+    border: none;
+  }
+  .filters .el-button {
+    grid-column: 1/-1;
+  }
+  .location .scope-select {
+    width: 145px;
+  }
+  .metric strong {
+    font-size: 18px;
+  }
+}
+</style>

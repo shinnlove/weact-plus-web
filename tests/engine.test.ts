@@ -2,28 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { MerchantApi, ProductInput, Scope } from '@weact/api'
 import { createMockApi } from '../packages/mocks/src/engine'
-
-class MemoryStorage implements Storage {
-  private readonly data = new Map<string, string>()
-  get length() {
-    return this.data.size
-  }
-  getItem(key: string) {
-    return this.data.get(key) ?? null
-  }
-  setItem(key: string, value: string) {
-    this.data.set(key, value)
-  }
-  key(index: number) {
-    return Array.from(this.data.keys())[index] ?? null
-  }
-  clear() {
-    this.data.clear()
-  }
-  removeItem(key: string) {
-    this.data.delete(key)
-  }
-}
+import { MemoryStorage } from './memory'
 
 async function signIn(storage: Storage, scope: Scope, username: string) {
   let token = ''

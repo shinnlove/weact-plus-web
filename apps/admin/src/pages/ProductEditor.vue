@@ -14,18 +14,26 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; saved: [product: Product] }>()
 const original = props.product
 const initialCount = original?.skus.length ?? 0
-const blankSku = () => ({ color: '', size: '', stock: '0' })
+const blankSku = () => ({ color: '', size: '', stock: '0', barcode: '' })
 const draft = reactive({
   name: original?.name ?? '',
   category: original?.category ?? '',
   code: original?.code ?? '',
   price: original ? String(original.price) : '',
   active: original?.active ?? false,
+  sex: original?.sex,
+  material: original?.material ?? '',
+  unit: original?.unit ?? '件',
+  originalPrice: original?.originalPrice == null ? '' : String(original.originalPrice),
+  weight: original?.weight == null ? '' : String(original.weight),
   description: original?.description ?? '',
   image: original?.image ?? '',
-  skus: original?.skus.map(({ color, size, stock }) => ({ color, size, stock: String(stock) })) ?? [
-    blankSku(),
-  ],
+  skus: original?.skus.map(({ color, size, stock, barcode }) => ({
+    color,
+    size,
+    stock: String(stock),
+    barcode: barcode ?? '',
+  })) ?? [blankSku()],
 })
 const fileInput = ref<HTMLInputElement>()
 const previewing = ref(false)
@@ -65,9 +73,18 @@ function validate(data: ProductInput) {
   if (
     !/^\d+(?:\.\d{1,2})?$/.test(draft.price.trim()) ||
     !Number.isFinite(data.price) ||
-    data.price <= 0
+    data.price <= 0 ||
+    data.price > 999999.99
   ) {
-    return '零售价必须大于 0 元，最多保留两位小数'
+    return '零售价须在 0.01 到 999999.99 元之间，最多保留两位小数'
+  }
+  for (const [name, raw] of [
+    ['吊牌价', draft.originalPrice],
+    ['重量', draft.weight],
+  ]) {
+    if (raw.trim() && (!/^\d+(?:\.\d{1,2})?$/.test(raw.trim()) || Number(raw) > 999999.99)) {
+      return name + '须在 0 到 999999.99 之间，最多保留两位小数'
+    }
   }
   if (!data.skus.length) return '商品至少需要一种规格'
   const keys = new Set<string>()
@@ -75,6 +92,7 @@ function validate(data: ProductInput) {
     const prefix = '第 ' + (index + 1) + ' 行规格'
     if (!sku.color || !sku.size) return prefix + '缺少颜色或尺码'
     if (!Number.isSafeInteger(sku.stock) || sku.stock < 0) return prefix + '的库存必须为非负整数'
+    if (index >= initialCount && sku.stock > 999999) return prefix + '初始库存最多为 999999'
     const key = JSON.stringify([sku.color.toUpperCase(), sku.size.toUpperCase()])
     if (keys.has(key)) return prefix + '与已有规格重复，请检查颜色和尺码'
     keys.add(key)
@@ -86,11 +104,16 @@ async function save() {
   const data: ProductInput = {
     ...draft,
     price: Number(draft.price),
+    originalPrice: draft.originalPrice.trim() ? Number(draft.originalPrice) : original?.originalPrice,
+    weight: draft.weight.trim() ? Number(draft.weight) : original?.weight,
+    material: draft.material.trim(),
+    unit: draft.unit.trim(),
     name: draft.name.trim(),
     code: draft.code.trim(),
     category: draft.category?.trim() ?? '',
     description: draft.description.trim(),
-    skus: draft.skus.map(({ color, size, stock }) => ({
+    skus: draft.skus.map(({ color, size, stock, barcode }) => ({
+      barcode: barcode.trim(),
       color: color.trim(),
       size: size.trim(),
       stock: /^\d+$/.test(stock.trim()) ? Number(stock) : NaN,
@@ -152,6 +175,43 @@ async function save() {
           <el-input v-model="draft.price" inputmode="decimal" placeholder="请输入零售价" />
         </el-form-item>
       </div>
+      <details class="attributes">
+        <summary>更多商品属性</summary>
+        <div class="basic">
+          <el-form-item label="适用性别">
+            <el-select v-model="draft.sex" placeholder="选择适用性别" aria-label="适用性别">
+              <el-option
+                v-for="value in ['通用', '男', '女']"
+                :key="value"
+                :value="value"
+                :label="value"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="材质">
+            <el-input v-model="draft.material" :maxlength="80" placeholder="请输入材质" />
+          </el-form-item>
+          <el-form-item label="吊牌价（元）">
+            <el-input
+              v-model="draft.originalPrice"
+              inputmode="decimal"
+              :placeholder="original?.originalPrice != null ? '留空保留原值' : '请输入吊牌价'"
+              aria-label="吊牌价"
+            />
+          </el-form-item>
+          <el-form-item label="重量（kg）">
+            <el-input
+              v-model="draft.weight"
+              inputmode="decimal"
+              :placeholder="original?.weight != null ? '留空保留原值' : '请输入重量'"
+              aria-label="重量"
+            />
+          </el-form-item>
+          <el-form-item label="计量单位">
+            <el-input v-model="draft.unit" :maxlength="10" placeholder="件、套、双" />
+          </el-form-item>
+        </div>
+      </details>
       <el-form-item label="商品封面">
         <div class="cover">
           <button
@@ -201,8 +261,10 @@ async function save() {
           ><Plus :size="15" />添加规格</el-button
         >
       </div>
-      <p v-if="original">既有规格的颜色、尺码和云库库存只读。新增规格可填写初始库存。</p>
-      <div class="sku-grid labels"><span>颜色</span><span>尺码</span><span>云库库存（件）</span></div>
+      <p v-if="original">既有规格的颜色、尺码、条形码及云库库存只读。新增规格可填写初始库存。</p>
+      <div class="sku-grid labels">
+        <span>颜色</span><span>尺码</span><span>云库库存</span><span>条形码</span>
+      </div>
       <div v-for="(sku, index) in draft.skus" :key="index" class="sku-grid">
         <el-input
           v-model="sku.color"
@@ -224,6 +286,13 @@ async function save() {
           inputmode="numeric"
           :aria-label="'规格 ' + (index + 1) + ' 库存'"
         />
+        <el-input
+          v-model="sku.barcode"
+          :disabled="index < initialCount"
+          :maxlength="40"
+          placeholder="选填"
+          :aria-label="'规格 ' + (index + 1) + ' 条形码'"
+        />
         <el-button
           v-if="index >= initialCount"
           :disabled="draft.skus.length === 1"
@@ -236,7 +305,10 @@ async function save() {
         </el-button>
       </div>
       <div class="section-head">
-        <span>共 {{ draft.skus.length }} 个规格，合计 {{ stock.toLocaleString() }} 件</span>
+        <span
+          >共 {{ draft.skus.length }} 个规格，合计 {{ stock.toLocaleString() }}
+          {{ draft.unit || '件' }}</span
+        >
         <el-switch v-model="draft.active" aria-label="是否上架" active-text="上架" />
       </div>
     </el-form>
@@ -312,9 +384,16 @@ async function save() {
   margin: 18px 0 10px;
   border-top: 1px solid var(--el-border-color-lighter);
 }
+.attributes {
+  margin-bottom: 16px;
+}
+.attributes summary {
+  cursor: pointer;
+  color: var(--el-color-primary);
+}
 .sku-grid {
   display: grid;
-  grid-template-columns: 1fr 0.8fr 1fr 26px;
+  grid-template-columns: 1fr 0.8fr 1fr 1.3fr 23px;
   gap: 10px;
   align-items: center;
   margin-top: 10px;

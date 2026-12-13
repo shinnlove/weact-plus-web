@@ -53,7 +53,7 @@ async function command(action: string) {
   }
   try {
     await ElMessageBox.confirm(
-      '将恢复此浏览器中云总店和所有分店的初始商品、库存和单据。确定继续吗？',
+      '将恢复此浏览器中云总店和所有分店的初始商品、库存、订单和调拨记录。确定继续吗？',
       '重置演示数据',
       { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
     )
@@ -108,7 +108,11 @@ async function command(action: string) {
           <template #dropdown
             ><el-dropdown-menu>
               <el-dropdown-item
-                v-if="session.accounts.length && profile.permissions.includes('movement:create')"
+                v-if="
+                  session.accounts.length &&
+                  profile.plan === 'Ultra' &&
+                  profile.permissions.includes('movement:create')
+                "
                 command="reset"
                 ><RotateCcw :size="15" />重置演示数据</el-dropdown-item
               >

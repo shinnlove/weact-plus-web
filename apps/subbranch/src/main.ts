@@ -5,6 +5,7 @@ import App from './App.vue'
 // 本应用只编译自身拥有的业务页面。服务端菜单只能启用已登记的路由。
 void start('subbranch', App, {
   '/dashboard': Dashboard,
+  '/orders': () => import('./pages/Orders.vue'),
   '/products': () => import('./pages/Products.vue'),
   '/transfer': () => import('./pages/Transfer.vue'),
   '/movements': () => import('./pages/Movements.vue'),

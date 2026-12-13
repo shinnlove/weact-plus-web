@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { Menu } from '@weact/api'
-import { LayoutDashboard, Package, ClipboardList, Layers } from '@lucide/vue'
+import { LayoutDashboard, Package, ClipboardList, ShoppingBag, Layers } from '@lucide/vue'
 defineProps<{ items: Menu[]; child?: boolean }>()
 const icons: Record<string, typeof Package> = {
   dashboard: LayoutDashboard,
   products: Package,
   movements: ClipboardList,
+  orders: ShoppingBag,
 }
 </script>
 <template>

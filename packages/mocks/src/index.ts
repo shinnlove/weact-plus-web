@@ -25,6 +25,16 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
       return api.stores()
     case 'GET /products':
       return api.products()
+    case 'GET /products/recycled':
+      return api.recycledProducts()
+    case 'POST /products/batch':
+      return api.batchProducts(data)
+    case 'POST /products/import':
+      return api.importProducts(data.rows)
+    case 'POST /orders/accept':
+      return api.acceptOrders(data.items)
+    case 'GET /orders':
+      return api.orders()
     case 'POST /products':
       return api.createProduct(data)
     case 'GET /movements':
@@ -34,11 +44,19 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
     case 'POST /reset':
       return api.reset()
   }
-  const match = path.match(/^\/(products|movements)\/([^/]+)(?:\/(\w+))?$/)
+  const erp = path.match(/^\/erp\/([^/]+)\/products$/)
+  if (method.toUpperCase() === 'GET' && erp) return api.erpProducts(decodeURIComponent(erp[1]))
+  const match = path.match(/^\/(products|movements|orders)\/([^/]+)(?:\/(\w+))?$/)
   if (match) {
     const [, resource, rawId, op] = match
     const id = decodeURIComponent(rawId)
     switch ([method.toUpperCase(), resource, op].join('/')) {
+      case 'GET/orders/':
+        return api.order(id)
+      case 'POST/orders/actions':
+        return api.actOnOrder(id, data)
+      case 'POST/products/receipts':
+        return api.receiveStock(id, data)
       case 'PUT/products/':
         return api.updateProduct(id, data)
       case 'PATCH/products/active':

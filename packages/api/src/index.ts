@@ -32,6 +32,7 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
   const get = async (path: string) => (await http.get(path)).data
   const post = async (path: string, data?: unknown) => (await http.post(path, data)).data
   const item = (id: string) => '/products/' + encodeURIComponent(id)
+  const order = (id: string) => '/orders/' + encodeURIComponent(id)
   const move = (id: string) => '/movements/' + encodeURIComponent(id)
   return {
     login: (username, password) => post('/login', { username, password }),
@@ -39,6 +40,15 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     logout: () => post('/logout'),
     dashboard: () => get('/dashboard'),
     products: () => get('/products'),
+    recycledProducts: () => get('/products/recycled'),
+    batchProducts: (data) => post('/products/batch', data),
+    importProducts: (rows) => post('/products/import', { rows }),
+    receiveStock: (id, data) => post(item(id) + '/receipts', data),
+    erpProducts: (storeId) => get('/erp/' + encodeURIComponent(storeId) + '/products'),
+    orders: () => get('/orders'),
+    order: (id) => get(order(id)),
+    acceptOrders: (items) => post('/orders/accept', { items }),
+    actOnOrder: (id, data) => post(order(id) + '/actions', data),
     createProduct: (data) => post('/products', data),
     updateProduct: async (id, data) => (await http.put(item(id), data)).data,
     setActive: async (id, active) => (await http.patch(item(id) + '/active', { active })).data,

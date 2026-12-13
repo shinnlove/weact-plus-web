@@ -2,14 +2,17 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
-import { ChevronDown, Download, Plus, Search } from '@lucide/vue'
+import { ChevronDown, Download, Plus, Search, Upload, X } from '@lucide/vue'
 import type { MerchantApi, Product, Profile, Store } from '@weact/api'
+import CatalogBatch, { tags, isLow, lowSkus, type CatalogTask } from './CatalogBatch.vue'
 import ProductEditor from './ProductEditor.vue'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const route = useRoute()
 const router = useRouter()
 const canWrite = computed(() => props.profile.permissions.includes('product:write'))
+const canRecycle = computed(() => props.profile.permissions.includes('product:recycle'))
+const canImport = computed(() => props.profile.permissions.includes('product:import'))
 const canAuthorize = computed(() => props.profile.permissions.includes('product:authorize'))
 const canAllocate = computed(() => props.profile.permissions.includes('movement:create'))
 
@@ -25,7 +28,34 @@ const keyword = ref('')
 const category = ref('')
 const stockFilter = ref('')
 const status = ref('all')
-const lowLimit = 10
+const tagFilter = ref('')
+const task = ref<CatalogTask>()
+const labels = (p: Product) => p.tags.map((key) => ({ key, name: tags[key] }))
+function batch(
+  action: CatalogTask['action'],
+  items: Product[] = selection.value,
+  removeTag?: CatalogTask['removeTag'],
+) {
+  if (action === 'recycle' ? !canRecycle.value : !canWrite.value) return
+  if (!items.length || items.length > 10) {
+    ElMessage.warning('每次可操作 1 至 10 款商品')
+    return
+  }
+  task.value = { action, items: [...items], removeTag }
+}
+function batchSaved(changes: Product[]) {
+  const updates = new Map(changes.map((p) => [p.id, p]))
+  if (task.value?.action === 'recycle') {
+    const ids = new Set(task.value.items.map((item) => item.id))
+    products.value = products.value.filter((p) => !ids.has(p.id))
+    if (detail.value && ids.has(detail.value.id)) closeDetail()
+  } else {
+    products.value = products.value.map((p) => updates.get(p.id) ?? p)
+    if (detail.value) detail.value = updates.get(detail.value.id) ?? detail.value
+  }
+  task.value = undefined
+  table.value?.clearSelection()
+}
 const categories = computed(() => [...new Set(products.value.map((p) => p.category))])
 const totalStock = (p: Product) => p.skus.reduce((sum, sku) => sum + sku.stock, 0)
 const price = (value: number) => '¥ ' + value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
@@ -36,10 +66,11 @@ const matching = computed(() => {
   return products.value.filter((p) => {
     if (query && ![p.name, p.code].some((s) => s.toLowerCase().includes(query))) return false
     if (category.value && category.value !== p.category) return false
-    const stock = totalStock(p)
-    if (stockFilter.value === 'low') return stock <= lowLimit
-    if (stockFilter.value === 'normal') return stock > lowLimit
-    if (stockFilter.value === 'empty') return stock === 0
+    if (tagFilter.value && !p.tags.some((key) => key === tagFilter.value)) return false
+    if (stockFilter.value === 'low') return lowSkus(p).length > 0
+    if (stockFilter.value === 'normal') return p.warningThreshold > 0 && !lowSkus(p).length
+    if (stockFilter.value === 'off') return !p.warningThreshold
+    if (stockFilter.value === 'empty') return totalStock(p) === 0
     return true
   })
 })
@@ -63,7 +94,7 @@ function firstPage() {
   page.value = 1
   table.value?.clearSelection()
 }
-watch([category, stockFilter, keyword, status, pageSize], firstPage)
+watch([category, tagFilter, stockFilter, keyword, status, pageSize], firstPage)
 watch(
   () => filtered.value.length,
   (count) => {
@@ -75,6 +106,7 @@ function search() {
   firstPage()
 }
 function reset() {
+  tagFilter.value = ''
   searchText.value = keyword.value = category.value = stockFilter.value = ''
   status.value = 'all'
   firstPage()
@@ -238,6 +270,15 @@ function exportCsv() {
       '尺码',
       '云库可用',
       '在途数量',
+      '条形码',
+      '标签',
+      '规格预警值',
+      '预警状态',
+      '适用性别',
+      '材质',
+      '吊牌价',
+      '重量（kg）',
+      '单位',
     ],
   ]
   for (const p of items) {
@@ -254,6 +295,15 @@ function exportCsv() {
         sku.size,
         sku.stock,
         sku.transit,
+        sku.barcode ?? '',
+        p.tags.map((t) => tags[t]).join('、'),
+        p.warningThreshold,
+        p.warningThreshold ? (isLow(sku.stock, p.warningThreshold) ? '预警' : '正常') : '未开启',
+        p.sex ?? '',
+        p.material ?? '',
+        p.originalPrice ?? '',
+        p.weight ?? '',
+        p.unit || '件',
       ])
     }
   }
@@ -279,6 +329,9 @@ function exportCsv() {
         <p>全品牌商品与云总库库存</p>
       </div>
       <div class="actions">
+        <el-button v-if="canImport" @click="router.push('/import')"
+          ><Upload :size="16" />批量导入</el-button
+        >
         <el-button :disabled="!filtered.length" @click="exportCsv">
           <Download :size="16" />{{
             selection.length ? '导出选中 (' + selection.length + ')' : '导出 CSV'
@@ -316,9 +369,13 @@ function exportCsv() {
           <el-select v-model="category" clearable placeholder="全部分类" aria-label="商品分类">
             <el-option v-for="name in categories" :key="name" :value="name" :label="name" />
           </el-select>
+          <el-select v-model="tagFilter" clearable placeholder="全部标签" aria-label="商品标签">
+            <el-option v-for="(name, key) in tags" :key="key" :label="name" :value="key" />
+          </el-select>
           <el-select v-model="stockFilter" clearable placeholder="全部库存状态" aria-label="库存状态">
-            <el-option value="normal" label="库存充足" />
-            <el-option value="low" :label="'低库存（≤ ' + lowLimit + ' 件）'" />
+            <el-option value="low" label="规格库存预警" />
+            <el-option value="normal" label="已开启 · 未触发" />
+            <el-option value="off" label="预警未开启" />
             <el-option value="empty" label="已售罄" />
           </el-select>
           <div class="actions">
@@ -327,17 +384,50 @@ function exportCsv() {
           </div>
         </form>
 
+        <div v-if="selection.length" class="selection-bar" role="group" aria-label="处理选中商品">
+          <b>已选 {{ selection.length }} 款</b>
+          <el-button type="primary" link @click="table?.clearSelection()">清空选择</el-button>
+          <template v-if="selection.length > 10 && (canWrite || canRecycle)">
+            <span>每批最多处理 10 款，导出不限数量</span>
+          </template>
+          <template v-else>
+            <template v-if="canWrite">
+              <el-button size="small" @click="batch('activate')">批量上架</el-button>
+              <el-button size="small" @click="batch('deactivate')">批量下架</el-button>
+              <el-button size="small" @click="batch('tag')">设置标签</el-button>
+              <el-button size="small" @click="batch('warning')">库存预警</el-button>
+            </template>
+            <el-button v-if="canRecycle" size="small" type="danger" plain @click="batch('recycle')"
+              >移入回收站</el-button
+            >
+          </template>
+        </div>
         <el-table ref="table" row-key="id" :data="visibleRows" @selection-change="selection = $event">
           <el-table-column type="selection" :reserve-selection="true" width="42" />
           <el-table-column label="商品 / 货号" min-width="202">
             <template #default="{ row }">
-              <button class="product-identity" @click="detail = row">
+              <div class="product-identity">
                 <img :src="row.image" alt="" />
-                <span
-                  ><strong>{{ row.name }}</strong
-                  ><small>{{ row.code }}</small></span
-                >
-              </button>
+                <div class="labelled-product">
+                  <button class="product-link" @click="detail = row">
+                    <strong>{{ row.name }}</strong><small>{{ row.code }}</small>
+                  </button>
+                  <div v-if="row.tags.length" class="marks">
+                    <template v-for="label in labels(row)" :key="label.key">
+                      <button
+                        v-if="canWrite"
+                        :class="label.key"
+                        :aria-label="'移除' + label.name + '标签'"
+                        :title="'移除' + label.name + '标签'"
+                        @click="batch('tag', [row], label.key)"
+                      >
+                        {{ label.name }}<X :size="10" />
+                      </button>
+                      <span v-else :class="label.key">{{ label.name }}</span>
+                    </template>
+                  </div>
+                </div>
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="分类" prop="category" min-width="88" show-overflow-tooltip />
@@ -346,9 +436,12 @@ function exportCsv() {
               ><b>{{ price(row.price) }}</b></template
             >
           </el-table-column>
-          <el-table-column label="云库可用" min-width="92">
+          <el-table-column label="云库可用" min-width="108">
             <template #default="{ row }">
-              <b :class="{ low: totalStock(row) <= lowLimit }">{{ totalStock(row).toLocaleString() }}</b>
+              <b :class="{ low: lowSkus(row).length }">{{ totalStock(row).toLocaleString() }}</b>
+              <button v-if="lowSkus(row).length" class="low-link" @click="detail = row">
+                {{ lowSkus(row).length }} 个规格预警
+              </button>
             </template>
           </el-table-column>
           <el-table-column label="已授权分店" min-width="100">
@@ -366,7 +459,11 @@ function exportCsv() {
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" fixed="right" :width="canAllocate ? 178 : 130">
+          <el-table-column
+            label="操作"
+            fixed="right"
+            :width="canAllocate ? 164 : canWrite || canAuthorize || canRecycle ? 120 : 76"
+          >
             <template #default="{ row }">
               <div class="row-actions">
                 <el-button
@@ -379,13 +476,23 @@ function exportCsv() {
                 >
                 <el-button v-else type="primary" link @click="detail = row">详情</el-button>
                 <el-button v-if="canAllocate" type="primary" link @click="allocate(row)">分拨</el-button>
-                <el-dropdown v-if="canWrite || canAuthorize" trigger="click" placement="bottom-end">
+                <el-dropdown
+                  v-if="canWrite || canAuthorize || canRecycle"
+                  trigger="click"
+                  placement="bottom-end"
+                >
                   <el-button type="primary" link :loading="changingId === row.id"
                     >更多<ChevronDown :size="14"
                   /></el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item v-if="canWrite" @click="detail = row">商品详情</el-dropdown-item>
+                      <el-dropdown-item v-if="canWrite" @click="batch('tag', [row])"
+                        >商品标签</el-dropdown-item
+                      >
+                      <el-dropdown-item v-if="canWrite" @click="batch('warning', [row])"
+                        >库存预警</el-dropdown-item
+                      >
                       <el-dropdown-item
                         v-if="canAuthorize"
                         :disabled="storesLoading"
@@ -400,6 +507,9 @@ function exportCsv() {
                         @click="toggleActive(row)"
                       >
                         {{ row.active ? '下架' : '上架' }}
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRecycle" @click="batch('recycle', [row])">
+                        <span class="danger">移入回收站</span>
                       </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
@@ -432,7 +542,8 @@ function exportCsv() {
       </template>
     </div>
 
-    <el-drawer :model-value="!!detail" title="商品详情" size="min(580px, 100vw)" @close="closeDetail">
+    <CatalogBatch v-if="task" :api="api" :task="task" @saved="batchSaved" @close="task = undefined" />
+    <el-drawer :model-value="!!detail" title="商品详情" size="min(680px, 100vw)" @close="closeDetail">
       <template v-if="detail">
         <div class="summary">
           <img :src="detail.image" alt="" />
@@ -440,23 +551,60 @@ function exportCsv() {
             <h3>{{ detail.name }}</h3>
             <p>{{ detail.code }} · {{ detail.category }} · {{ detail.active ? '在售' : '已下架' }}</p>
             <b>{{ price(detail.price) }}</b>
+            <span v-if="detail.originalPrice != null" class="ticket"
+              >吊牌价 {{ price(detail.originalPrice) }}</span
+            >
+            <div v-if="detail.tags.length" class="marks">
+              <span v-for="label in labels(detail)" :key="label.key" :class="label.key">{{
+                label.name
+              }}</span>
+            </div>
           </div>
+        </div>
+        <div v-if="detail.sex || detail.material || detail.weight != null" class="attributes">
+          <span v-if="detail.sex">适用性别 · {{ detail.sex }}</span>
+          <span v-if="detail.material">材质 · {{ detail.material }}</span>
+          <span v-if="detail.weight != null">重量 · {{ detail.weight }} kg</span>
         </div>
         <p v-if="detail.description" class="description">{{ detail.description }}</p>
         <div class="metrics">
           <span
-            >云库可用 <b>{{ totalStock(detail) }}</b> 件</span
+            >云库可用 <b>{{ totalStock(detail) }}</b> {{ detail.unit || '件' }}</span
           >
           <span
             >已授权 <b>{{ detail.authorizedStoreIds?.length ?? 0 }}</b> 家分店</span
+          >
+        </div>
+        <div class="warning-line">
+          <strong>规格明细</strong>
+          <span>{{
+            detail.warningThreshold
+              ? '预警值 ≤ ' + detail.warningThreshold + '，已触发 ' + lowSkus(detail).length + ' 个规格'
+              : '库存预警未开启'
+          }}</span>
+          <el-button v-if="canWrite" link type="primary" @click="batch('warning', [detail])"
+            >设置预警</el-button
           >
         </div>
         <el-table :data="detail.skus">
           <el-table-column label="规格编码" prop="id" min-width="145" />
           <el-table-column label="颜色" prop="color" min-width="90" />
           <el-table-column label="尺码" prop="size" min-width="68" />
-          <el-table-column label="云库可用" prop="stock" min-width="95" align="right" />
+          <el-table-column label="云库可用" min-width="106" align="right">
+            <template #default="{ row }">
+              <span v-if="isLow(row.stock, detail.warningThreshold)" class="low"
+                >预警 · {{ row.stock }}</span
+              >
+              <span v-else>{{ row.stock }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="在途" prop="transit" width="70" align="right" />
+          <el-table-column
+            v-if="detail.skus.some((s) => s.barcode)"
+            label="条形码"
+            prop="barcode"
+            min-width="132"
+          />
         </el-table>
       </template>
       <template #footer>
@@ -579,7 +727,7 @@ function exportCsv() {
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .tabs button,
-.product-identity {
+.product-link {
   padding: 0;
   background: transparent;
   color: inherit;
@@ -597,7 +745,7 @@ function exportCsv() {
 }
 .tabs button[aria-pressed='true'],
 .tabs button:hover,
-.product-identity:hover strong {
+.product-link:hover strong {
   color: var(--el-color-primary);
 }
 .tabs button[aria-pressed='true'] {
@@ -618,7 +766,9 @@ function exportCsv() {
 }
 .filters {
   display: grid;
-  grid-template-columns: minmax(230px, 320px) minmax(145px, 180px) minmax(166px, 190px) max-content;
+  grid-template-columns:
+    minmax(185px, 306px) minmax(110px, 152px) minmax(110px, 145px) minmax(146px, 178px)
+    max-content;
   gap: 12px;
   padding: 18px 0;
 }
@@ -638,7 +788,7 @@ function exportCsv() {
   width: 48px;
   height: 48px;
 }
-.product-identity span {
+.labelled-product {
   min-width: 0;
 }
 .product-identity strong,
@@ -659,7 +809,7 @@ function exportCsv() {
   color: var(--el-text-color-primary);
   font-weight: 600;
 }
-.list-panel .low {
+.low {
   color: #be6405;
 }
 .list-panel :deep(.el-table .el-table__cell) {
@@ -675,7 +825,7 @@ function exportCsv() {
   border-color: transparent;
 }
 .row-actions {
-  gap: 13px;
+  gap: 9px;
   white-space: nowrap;
 }
 .row-actions .el-button {
@@ -742,11 +892,104 @@ function exportCsv() {
 .authorization small {
   margin-left: 8px;
 }
+.product-link {
+  width: 100%;
+  display: block;
+  text-align: left;
+}
+.marks,
+.attributes,
+.selection-bar,
+.warning-line {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.selection-bar {
+  background: var(--el-color-primary-light-9);
+  padding: 10px 12px;
+  border-radius: 6px;
+  margin-bottom: 14px;
+}
+.selection-bar .el-button {
+  margin: 0;
+}
+.marks {
+  gap: 4px;
+  margin-top: 3px;
+}
+.marks > * {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  line-height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 0;
+  gap: 2px;
+}
+.marks .feature {
+  color: #82521c;
+  background: #fff1d8;
+}
+.marks .new {
+  color: #106a60;
+  background: #daf5ed;
+}
+.marks .preferential {
+  color: #ac3e41;
+  background: #fee8e6;
+}
+.marks button:hover {
+  outline: 1px solid currentColor;
+}
+.danger {
+  color: var(--el-color-danger);
+}
+.low-link {
+  display: block;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 12px;
+  color: #b05700;
+}
+.low-link:hover {
+  text-decoration: underline;
+}
+.attributes {
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.ticket,
+.warning-line span {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.ticket {
+  margin-left: 14px;
+}
+.warning-line {
+  margin: 16px 0;
+}
+.warning-line .el-button {
+  margin-left: auto;
+}
+.description {
+  margin-top: 14px;
+}
+.actions,
+.metrics {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
 @media (max-width: 1120px) {
   .filters {
     grid-template-columns: 1fr 1fr;
   }
   .filters .actions {
+    grid-column: 1 / -1;
     justify-content: flex-start;
   }
 }
@@ -766,9 +1009,19 @@ function exportCsv() {
   .filters {
     gap: 10px;
   }
-  .filters > .el-input,
-  .filters .actions {
+  .filters > .el-input {
     grid-column: 1 / -1;
+  }
+  .filters .actions {
+    grid-column: auto;
+  }
+  .page-head .actions {
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .page-head .actions .el-button {
+    margin: 0;
+    padding-inline: 9px;
   }
   /* A pinned action column would cover the product name on narrow screens. */
   .list-panel :deep(.el-table .el-table-fixed-column--right) {

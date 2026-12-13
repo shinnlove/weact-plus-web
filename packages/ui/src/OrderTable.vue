@@ -1,0 +1,378 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { ChevronDown, Search } from '@lucide/vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { MerchantApi, Order, OrderStatus } from '@weact/api'
+import {
+  type ActionType,
+  actionLabel,
+  failureText,
+  orderCurrency,
+  orderTime,
+  orderState,
+  statusText,
+  statusTone,
+} from './OrderList'
+import OrderDetail from './OrderDetail.vue'
+import OrderEditor from './OrderEditor.vue'
+
+const props = defineProps<{
+  api: MerchantApi
+  rows: Order[]
+  actions: (row: Order) => ActionType[]
+  visible: (row: Order) => boolean
+  tabs: OrderStatus[]
+  status: string
+  counts: Record<string, number>
+  loading: boolean
+  error: string
+  batch: boolean
+  filterKey: string
+}>()
+const emit = defineEmits<{ reset: []; load: []; updated: [order: Order]; status: [key: string] }>()
+const term = defineModel<string>('term', { required: true })
+const period = defineModel<string[] | null>('period', { required: true })
+const page = ref(1)
+const pageSize = ref(8)
+const detail = ref<Order>()
+const pending = ref(false)
+const selected = ref<Order[]>([])
+const editing = ref<{ order: Order; action: ActionType }>()
+const busy = computed(() => props.loading || pending.value)
+const shown = computed(() =>
+  props.rows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+)
+const canAccept = (row: Order) => props.actions(row).includes('accept')
+const quantity = (row: Order) => row.items.reduce((n, item) => n + item.quantity, 0)
+
+watch([pageSize, term, period, () => props.status, () => props.filterKey], () => {
+  page.value = 1
+})
+watch(
+  () => props.rows,
+  (rows) => {
+    page.value = Math.max(1, Math.min(page.value, Math.ceil(rows.length / pageSize.value)))
+  },
+)
+
+async function open(row: Order) {
+  if (busy.value || !props.visible(row)) return
+  pending.value = true
+  try {
+    const found = await props.api.order(row.id)
+    if (found.id !== row.id || !props.visible(found)) throw new Error('未找到权限范围内的订单')
+    detail.value = found
+    if (found.version !== row.version) emit('updated', found)
+  } catch (e) {
+    ElMessage.error(failureText(e))
+  } finally {
+    pending.value = false
+  }
+}
+function edit(row: Order, action: ActionType) {
+  if (!busy.value && props.visible(row) && props.actions(row).includes(action))
+    editing.value = { order: row, action }
+}
+function editDetail(action: ActionType) {
+  if (detail.value) edit(detail.value, action)
+}
+function clearFilters() {
+  page.value = 1
+  emit('reset')
+}
+function refresh() {
+  editing.value = undefined
+  detail.value = undefined
+  emit('load')
+}
+function saved(order: Order) {
+  if (!props.visible(order) || editing.value?.order.id !== order.id) {
+    refresh()
+    return
+  }
+  editing.value = undefined
+  if (detail.value) detail.value = order
+  emit('updated', order)
+  ElMessage.success(order.status === 'refund_pending' ? '订单已更新，等待退款审核' : '订单已更新')
+}
+async function acceptSelected() {
+  const orders = selected.value.filter((row) => props.visible(row) && canAccept(row))
+  if (busy.value || !orders.length) return
+  if (orders.length > 10) return ElMessage.warning('每次最多接收 10 笔订单')
+  pending.value = true
+  try {
+    try {
+      await ElMessageBox.confirm('确认接收所选的 ' + orders.length + ' 笔订单并开始备货？', '批量接单', {
+        confirmButtonText: '确认接单',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
+    const updated = await props.api.acceptOrders(orders.map(({ id, version }) => ({ id, version })))
+    if (
+      updated.length !== orders.length ||
+      updated.some((o) => !props.visible(o) || !orders.some((row) => row.id === o.id))
+    )
+      throw new Error('请核对最新接单状态')
+    updated.forEach((o) => emit('updated', o))
+    ElMessage.success('已接收 ' + orders.length + ' 笔订单')
+  } catch (e) {
+    emit('load')
+    ElMessage.error(failureText(e))
+  } finally {
+    pending.value = false
+  }
+}
+</script>
+<template>
+  <div class="panel orders" v-loading="busy">
+    <el-alert v-if="error" type="error" :title="error" show-icon :closable="false">
+      <el-button size="small" @click="emit('load')">重新加载</el-button>
+    </el-alert>
+    <template v-else>
+      <el-tabs :model-value="status" @update:model-value="emit('status', String($event))">
+        <el-tab-pane v-for="key in ['all', ...tabs]" :key="key" :name="key">
+          <template #label
+            >{{ key === 'all' ? '全部' : statusText[key as OrderStatus] }}
+            <span class="count">{{ counts[key] || 0 }}</span>
+          </template>
+        </el-tab-pane>
+      </el-tabs>
+      <div class="filters">
+        <el-input
+          v-model="term"
+          :prefix-icon="Search"
+          clearable
+          aria-label="搜索订单"
+          placeholder="订单号、姓名、电话、商品或快递单号"
+        />
+        <slot name="filters" />
+        <el-date-picker
+          v-model="period"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="下单起始日"
+          end-placeholder="结束日"
+          range-separator="至"
+        />
+        <el-button @click="clearFilters">重置</el-button>
+        <el-button v-if="batch" :disabled="!selected.length" type="primary" plain @click="acceptSelected"
+          >批量接单{{ selected.length ? ' (' + selected.length + ')' : '' }}</el-button
+        >
+      </div>
+      <el-table
+        :data="shown"
+        row-key="id"
+        empty-text="没有符合条件的订单"
+        @selection-change="selected = $event"
+      >
+        <el-table-column v-if="batch" type="selection" width="38" :selectable="canAccept" />
+        <el-table-column label="订单编号 / 下单时间" min-width="151">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="open(row)">{{ row.number }}</el-button>
+            <small>{{ orderTime(row.createdAt) }}</small>
+          </template>
+        </el-table-column>
+        <el-table-column label="商品 / 规格" min-width="164">
+          <template #default="{ row }">
+            <div v-if="row.items.length" class="item">
+              <img :src="row.items[0].image" alt="" />
+              <div>
+                <b>{{ row.items[0].name }}</b>
+                <small
+                  >{{
+                    row.items.length > 1
+                      ? row.items.length + ' 个规格'
+                      : row.items[0].color + ' / ' + row.items[0].size
+                  }}
+                  · {{ quantity(row) }} 件</small
+                >
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+        <slot name="ownership" />
+        <el-table-column label="收货人 / 电话" min-width="111">
+          <template #default="{ row }"
+            >{{ row.receiver }}<small>{{ row.phone }}</small></template
+          >
+        </el-table-column>
+        <el-table-column label="应付 / 实付" min-width="101">
+          <template #default="{ row }"
+            ><b>{{ orderCurrency(row.payable) }}</b
+            ><small>{{ orderCurrency(row.paidAmount) }}</small></template
+          >
+        </el-table-column>
+        <el-table-column label="订单状态" min-width="98">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusTone[row.status as OrderStatus]">{{
+              orderState(row)
+            }}</el-tag>
+            <small v-if="row.status === 'paid'">{{ row.accepted ? '已接单' : '待接单' }}</small>
+            <small v-else-if="row.logistics">{{ row.logistics.carrier }}</small>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" fixed="right" width="171">
+          <template #default="{ row }">
+            <div class="controls">
+              <el-button link type="primary" @click="open(row)">详情</el-button>
+              <el-button
+                v-if="actions(row).length"
+                link
+                type="primary"
+                @click="edit(row, actions(row)[0])"
+                >{{ actionLabel(actions(row)[0], row) }}</el-button
+              >
+              <el-dropdown
+                v-if="actions(row).length > 1"
+                trigger="click"
+                @command="(type: ActionType) => edit(row, type)"
+              >
+                <el-button link type="primary">更多<ChevronDown :size="13" /></el-button>
+                <template #dropdown
+                  ><el-dropdown-menu>
+                    <el-dropdown-item
+                      v-for="action in actions(row).slice(1)"
+                      :key="action"
+                      :command="action"
+                      :divided="action === 'cancel'"
+                      ><span :class="{ danger: action === 'cancel' }">{{
+                        actionLabel(action, row)
+                      }}</span></el-dropdown-item
+                    >
+                  </el-dropdown-menu></template
+                >
+              </el-dropdown>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+      <footer>
+        <span>共 {{ rows.length }} 笔订单</span>
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :total="rows.length"
+          :page-sizes="[8, 16, 32]"
+          layout="sizes, prev, pager, next"
+          :pager-count="5"
+        />
+      </footer>
+    </template>
+  </div>
+  <OrderDetail
+    v-if="detail"
+    :order="detail"
+    :actions="actions(detail)"
+    :editing="!!editing"
+    @close="detail = undefined"
+    @edit="editDetail"
+  />
+  <OrderEditor
+    v-if="editing"
+    :api="api"
+    :order="editing.order"
+    :action="editing.action"
+    @close="editing = undefined"
+    @refresh="refresh"
+    @saved="saved"
+  />
+</template>
+<style scoped>
+.orders {
+  padding: 0 20px;
+  min-height: 170px;
+}
+.orders :deep(.el-tabs__header) {
+  margin: 0;
+}
+.orders :deep(.el-tabs__item) {
+  height: 51px;
+  padding-inline: 16px;
+}
+.orders :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+}
+.orders :deep(.el-table__cell) {
+  padding: 11px 0;
+}
+.orders :deep(.el-table .cell) {
+  padding-inline: 8px;
+}
+.count {
+  margin-left: 7px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+.filters,
+.controls,
+footer,
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.filters,
+footer {
+  flex-wrap: wrap;
+  padding: 17px 0;
+}
+.filters > .el-input {
+  width: 286px;
+  max-width: 100%;
+}
+.filters :deep(.el-select) {
+  width: 146px;
+}
+.filters :deep(.el-date-editor) {
+  width: 253px;
+  max-width: 100%;
+  flex: none;
+}
+.controls .el-button,
+.filters .el-button {
+  margin: 0;
+}
+.item img {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 7px;
+  flex: none;
+}
+.item b {
+  font-weight: 600;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item div {
+  min-width: 0;
+}
+small {
+  display: block;
+  color: #65768e;
+  font-size: 12px;
+  margin-top: 3px;
+  line-height: 1.4;
+}
+.danger {
+  color: var(--el-color-danger);
+}
+footer {
+  justify-content: space-between;
+  overflow: auto;
+  color: #687991;
+  font-size: 13px;
+}
+@media (max-width: 660px) {
+  .orders {
+    padding: 0 10px;
+  }
+  .filters > .el-input {
+    width: 100%;
+  }
+}
+</style>

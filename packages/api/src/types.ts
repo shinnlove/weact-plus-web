@@ -1,3 +1,6 @@
+import type { Order, OrderAction } from './orders'
+export type * from './orders'
+
 export type Scope = 'admin' | 'subbranch'
 export type Account = { username: string; password: string; label: string; plan: string }
 export type Menu = { key: string; title: string; icon?: string; path?: string; children?: Menu[] }
@@ -17,9 +20,52 @@ export interface Session {
   token: string
   profile: Profile
 }
-export type Sku = { id: string; color: string; size: string; stock: number; transit: number }
+export interface StockReceipt {
+  storeId: 'cloud' | 'online'
+  skuId: string
+  quantity: number
+  expectedStock: number
+  reason: string
+}
+export type Sku = {
+  lastReceipt?: { at: string; operator: string; reason: string; quantity: number }
+  id: string
+  barcode?: string
+  color: string
+  size: string
+  stock: number
+  transit: number
+}
 export type Store = { id: string; name: string; region: string }
-export interface Product {
+export type ProductTag = 'feature' | 'preferential' | 'new'
+
+/** 保留原服装模板的 12 个字段。货号与条码全程按字符串处理。 */
+export interface ImportRow {
+  code: string
+  name: string
+  sex: '男' | '女' | '通用'
+  material: string
+  weight: number
+  originalPrice: number
+  price: number
+  color: string
+  size: string
+  stock: number
+  barcode: string
+  unit: string
+}
+export type ProductBatch = { ids: string[] } & (
+  | { type: 'tag'; tag: ProductTag; enabled: boolean }
+  | { type: 'active'; active: boolean }
+  | { type: 'warning'; threshold: number }
+  | { type: 'recycle' | 'restore' }
+)
+type Attributes = Partial<Pick<ImportRow, 'sex' | 'material' | 'weight' | 'originalPrice' | 'unit'>>
+export interface Product extends Attributes {
+  tags: ProductTag[]
+  /** 云库中任何一个规格的可用量小于等于此值即报警。0 表示关闭。 */
+  warningThreshold: number
+  recycledAt?: string
   id: string
   code: string
   name: string
@@ -34,9 +80,10 @@ export interface Product {
 export type ProductInput = Pick<
   Product,
   'name' | 'code' | 'category' | 'price' | 'active' | 'description' | 'image'
-> & {
-  skus: Pick<Sku, 'color' | 'size' | 'stock'>[]
-}
+> &
+  Attributes & {
+    skus: Pick<Sku, 'color' | 'size' | 'stock' | 'barcode'>[]
+  }
 export type MoveInput = {
   productId: string
   targetId: string
@@ -66,7 +113,16 @@ export interface MerchantApi {
   me(): Promise<Profile>
   logout(): Promise<void>
   dashboard(): Promise<Dashboard>
+  orders(): Promise<Order[]>
+  order(id: string): Promise<Order>
+  acceptOrders(items: { id: string; version: number }[]): Promise<Order[]>
+  actOnOrder(id: string, data: OrderAction): Promise<Order>
   products(): Promise<Product[]>
+  recycledProducts(): Promise<Product[]>
+  batchProducts(data: ProductBatch): Promise<Product[]>
+  importProducts(rows: ImportRow[]): Promise<{ created: number; skuCount: number }>
+  receiveStock(id: string, data: StockReceipt): Promise<Product>
+  erpProducts(storeId: string): Promise<Product[]>
   createProduct(data: ProductInput): Promise<Product>
   updateProduct(id: string, data: ProductInput): Promise<Product>
   setActive(id: string, active: boolean): Promise<Product>

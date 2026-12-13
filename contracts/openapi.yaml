@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店与分店后台
-  version: 1.0.0
+  version: 1.1.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     成功直接返回 JSON 数据，退出和重置返回空响应。库存单位为件，金额单位为元。
@@ -86,9 +86,7 @@ paths:
           description: 总店展示云库库存，分店展示本店库存
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Product' }
+              schema: { $ref: '#/components/schemas/ProductList' }
               examples:
                 admin: { $ref: '#/components/examples/AdminProducts' }
                 subbranch: { $ref: '#/components/examples/BranchProducts' }
@@ -104,6 +102,149 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/products/batch:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+    post:
+      operationId: batchProducts
+      summary: 批量设置商品标签、上下架、库存预警或回收状态
+      description: 每次提交一类操作，选择 1 至 10 款不同的商品。回收与恢复需 product:recycle。存在未完结订单或在途单据时不可回收，恢复后需手工上架。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductBatch' }
+            examples:
+              tag: { value: { ids: [SC-26103], type: tag, tag: feature, enabled: true } }
+              active: { value: { ids: [SC-26103], type: active, active: true } }
+              warning: { value: { ids: [SC-26103], type: warning, threshold: 3 } }
+              recycle: { value: { ids: [SC-26135], type: recycle } }
+              restore: { value: { ids: [SC-26135], type: restore } }
+      responses:
+        '200':
+          description: 批量操作后的商品列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductList' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminProducts' }
+                recycled: { $ref: '#/components/examples/RecycledProducts' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/products/recycled:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+    get:
+      operationId: recycledProducts
+      summary: 查询商品回收站
+      responses:
+        '200':
+          description: 已移入回收站的商品列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductList' }
+              examples:
+                recycled: { $ref: '#/components/examples/RecycledProducts' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/products/import:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+    post:
+      operationId: importProducts
+      summary: 按服装模板批量导入商品及规格
+      description: 需 product:import。每行对应一个规格，货号和条码按字符串传入，保留前导零。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rows]
+              properties:
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { $ref: '#/components/schemas/ImportRow' }
+            example:
+              rows:
+                - {
+                    code: '001234',
+                    name: 棉质衬衫,
+                    sex: 女,
+                    material: 纯棉,
+                    weight: 240,
+                    originalPrice: 349,
+                    price: 299,
+                    color: 米白,
+                    size: M,
+                    stock: 12,
+                    barcode: '0012340000001',
+                    unit: 件,
+                  }
+                - {
+                    code: '001234',
+                    name: 棉质衬衫,
+                    sex: 女,
+                    material: 纯棉,
+                    weight: 240,
+                    originalPrice: 349,
+                    price: 299,
+                    color: 米白,
+                    size: L,
+                    stock: 10,
+                    barcode: '0012340000002',
+                    unit: 件,
+                  }
+      responses:
+        '200':
+          description: 本次新增的商品数与规格数
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created, skuCount]
+                properties:
+                  created: { type: integer, minimum: 0 }
+                  skuCount: { type: integer, minimum: 0 }
+              example: { created: 1, skuCount: 2 }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/erp/{storeId}/products:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - name: storeId
+        in: path
+        required: true
+        description: 云库、线上或指定门店的台账标识
+        schema:
+          type: string
+          enum: [cloud, online, jinhua, hangzhou, shanghai]
+          example: cloud
+    get:
+      operationId: erpProducts
+      summary: 查询指定库存范围的 ERP 商品台账
+      description: 需 product:erp。云库与线上商城分别记录库存，均展示已下架商品。Prism 默认返回云库，通过 Prefer 请求头可切换为 online 或 jinhua。
+      responses:
+        '200':
+          description: 当前查询范围内的商品及规格
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductList' }
+              examples:
+                cloud: { $ref: '#/components/examples/AdminProducts' }
+                online: { $ref: '#/components/examples/OnlineProducts' }
+                jinhua: { $ref: '#/components/examples/BranchProducts' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
   /api/{scope}/products/{id}:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -114,6 +255,54 @@ paths:
       requestBody: { $ref: '#/components/requestBodies/ProductInput' }
       responses:
         '200': { $ref: '#/components/responses/Product' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/products/{id}/receipts:
+    parameters:
+      - $ref: '#/components/parameters/AdminScope'
+      - $ref: '#/components/parameters/ProductId'
+    post:
+      operationId: receiveStock
+      summary: 按规格向云库或线上商城追加库存
+      description: |
+        需同时具备 product:erp 和 product:write。提交读取时的库存 expectedStock 和本次入库量 quantity。
+        两个仓位分别记账。若库存已变化则返回 409，请重新读取对应仓位后再提交。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockReceipt' }
+            examples:
+              cloud:
+                value:
+                  {
+                    storeId: cloud,
+                    skuId: SC-26103-OT-M,
+                    expectedStock: 96,
+                    quantity: 6,
+                    reason: 秋冬补货,
+                  }
+              online:
+                value:
+                  {
+                    storeId: online,
+                    skuId: SC-26103-OT-M,
+                    expectedStock: 24,
+                    quantity: 6,
+                    reason: 秋冬补货,
+                  }
+      responses:
+        '200':
+          description: 当前仓位入库后的商品及最近入库记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+              examples:
+                cloud: { $ref: '#/components/examples/CloudReceipt' }
+                online: { $ref: '#/components/examples/OnlineReceipt' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -267,6 +456,141 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/orders:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    get:
+      operationId: orders
+      summary: 查询账号可见订单
+      description: 需 order:read。总店查看品牌订单，分店只查看本店订单。
+      responses:
+        '200':
+          description: 可见订单和按当前身份计算的可执行操作
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminOrders' }
+                subbranch: { $ref: '#/components/examples/BranchOrders' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/{scope}/orders/accept:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+    post:
+      operationId: acceptOrders
+      summary: 批量接单
+      description: 选择 1 至 10 笔可接单的不同订单，逐笔提交读取时的版本号。任一笔校验失败，整批不接单。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  uniqueItems: true
+                  items:
+                    type: object
+                    required: [id, version]
+                    properties:
+                      id: { type: string, minLength: 1 }
+                      version: { $ref: '#/components/schemas/OrderVersion' }
+            example:
+              items: [{ id: O-1001, version: 1 }]
+      responses:
+        '200':
+          description: 已接单的订单列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminAcceptedList' }
+                subbranch: { $ref: '#/components/examples/BranchAcceptedList' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      operationId: order
+      summary: 查询订单明细、最新版本和操作记录
+      responses:
+        '200':
+          description: 当前订单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminOrder' }
+                subbranch: { $ref: '#/components/examples/BranchOrder' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /api/{scope}/orders/{id}/actions:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      operationId: actOnOrder
+      summary: 按当前订单版本执行一项操作
+      description: |
+        使用当前订单的 version 和 actions 中的一种操作。并发冲突返回 409，请重新查询订单。
+        未付款订单可改价。已付款后先接单再交付。快递订单发货前可改地址，发货后可更正物流。
+        已接单的自提订单由总店确认交付，状态记为 shipped，不产生物流单号。
+        只有总店能取消订单。未付款时关闭订单并回补库存，已付款未发货时申请退款审核。
+        Prism 的成功响应以接单为例，其他操作的状态变更请在有状态 Mock 中核验。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderAction' }
+            examples:
+              accept: { value: { type: accept, version: 1 } }
+              pickup: { value: { type: pickup, version: 1, confirmed: true } }
+              ship: { value: { type: ship, version: 2, carrier: 顺丰速运, trackingNo: SF2612130001 } }
+              logistics:
+                { value: { type: logistics, version: 3, carrier: 顺丰速运, trackingNo: SF2612130002 } }
+              remark: { value: { type: remark, version: 1, remark: 工作日送货 } }
+              address:
+                {
+                  value:
+                    {
+                      type: address,
+                      version: 1,
+                      receiver: 林女士,
+                      phone: '13800000001',
+                      address: 浙江省金华市示例路 12 号,
+                    },
+                }
+              price: { value: { type: price, version: 1, amount: 1200, reason: 门店优惠 } }
+              cancel: { value: { type: cancel, version: 1, reason: 顾客取消订单 } }
+      responses:
+        '200':
+          description: 已更新的订单及下一步可执行操作
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+              examples:
+                admin: { $ref: '#/components/examples/AdminAccepted' }
+                subbranch: { $ref: '#/components/examples/BranchAccepted' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/reset:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -289,12 +613,24 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Scope' }
+    AdminScope:
+      name: scope
+      in: path
+      required: true
+      description: 仅限云总店
+      schema: { type: string, enum: [admin], example: admin }
     ProductId:
       name: id
       in: path
       required: true
       description: 商品标识
       schema: { type: string, example: SC-26103 }
+    OrderId:
+      name: id
+      in: path
+      required: true
+      description: 订单内部标识
+      schema: { type: string, example: O-1001 }
     MovementId:
       name: id
       in: path
@@ -410,9 +746,10 @@ components:
       type: object
       required: [color, size, stock]
       properties:
-        color: { type: string }
-        size: { type: string }
+        color: { type: string, minLength: 1, maxLength: 24 }
+        size: { type: string, minLength: 1, maxLength: 24 }
         stock: { type: integer, minimum: 0, description: 可用库存 }
+        barcode: { type: string, maxLength: 40, description: 规格条码，保留前导零 }
     Sku:
       allOf:
         - $ref: '#/components/schemas/SkuInput'
@@ -421,25 +758,101 @@ components:
           properties:
             id: { type: string }
             transit: { type: integer, minimum: 0, description: 在途库存 }
+            lastReceipt:
+              type: object
+              required: [at, operator, reason, quantity]
+              properties:
+                at: { type: string, format: date-time }
+                operator: { type: string }
+                reason: { type: string, minLength: 1, maxLength: 100 }
+                quantity: { type: integer, minimum: 1, maximum: 999999 }
+    StockReceipt:
+      type: object
+      required: [storeId, skuId, quantity, expectedStock, reason]
+      properties:
+        storeId: { type: string, enum: [cloud, online] }
+        skuId: { type: string, minLength: 1 }
+        quantity: { type: integer, minimum: 1, maximum: 999999 }
+        expectedStock: { type: integer, minimum: 0 }
+        reason: { type: string, minLength: 1, maxLength: 100, pattern: '\S' }
+    ProductTag:
+      type: string
+      enum: [feature, preferential, new]
+    ProductList:
+      type: array
+      items: { $ref: '#/components/schemas/Product' }
+    ProductBatch:
+      type: object
+      required: [ids, type]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+      oneOf:
+        - type: object
+          required: [tag, enabled]
+          properties:
+            type: { type: string, enum: [tag] }
+            tag: { $ref: '#/components/schemas/ProductTag' }
+            enabled: { type: boolean }
+        - type: object
+          required: [active]
+          properties:
+            type: { type: string, enum: [active] }
+            active: { type: boolean }
+        - type: object
+          required: [threshold]
+          properties:
+            type: { type: string, enum: [warning] }
+            threshold: { type: integer, minimum: 0, maximum: 999999, description: 设为 0 时关闭预警 }
+        - type: object
+          properties:
+            type: { type: string, enum: [recycle, restore] }
+    Attributes:
+      type: object
+      properties:
+        sex: { type: string, enum: [男, 女, 通用] }
+        material: { type: string, maxLength: 80 }
+        weight: { type: number, minimum: 0, maximum: 999999.99, multipleOf: 0.01 }
+        originalPrice: { type: number, minimum: 0, maximum: 999999.99, multipleOf: 0.01 }
+        unit: { type: string, maxLength: 10 }
+    ImportRow:
+      allOf:
+        - $ref: '#/components/schemas/Attributes'
+        - $ref: '#/components/schemas/SkuInput'
+        - type: object
+          required: [code, name, sex, material, weight, originalPrice, price, barcode, unit]
+          properties:
+            code: { type: string, minLength: 1, maxLength: 40 }
+            name: { type: string, minLength: 1, maxLength: 80 }
+            unit: { type: string, minLength: 1 }
+            stock: { type: integer, minimum: 0, maximum: 999999 }
+            price: { type: number, minimum: 0.01, maximum: 999999.99, multipleOf: 0.01 }
     ProductFields:
       type: object
       required: [code, name, category, price, active, image, description]
       properties:
-        code: { type: string, description: 货号 }
-        name: { type: string }
-        category: { type: string }
-        price: { type: number, description: 售价（元） }
+        code: { type: string, minLength: 1, maxLength: 40, description: 货号 }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        category: { type: string, minLength: 1, maxLength: 32 }
+        price:
+          { type: number, minimum: 0.01, maximum: 999999.99, multipleOf: 0.01, description: 售价（元） }
         active: { type: boolean }
         image: { type: string }
-        description: { type: string }
+        description: { type: string, maxLength: 500 }
     ProductInput:
       allOf:
         - $ref: '#/components/schemas/ProductFields'
+        - $ref: '#/components/schemas/Attributes'
         - type: object
           required: [skus]
           properties:
             skus:
               type: array
+              minItems: 1
               items: { $ref: '#/components/schemas/SkuInput' }
       example:
         code: SC-26103
@@ -454,15 +867,31 @@ components:
     Product:
       allOf:
         - $ref: '#/components/schemas/ProductFields'
+        - $ref: '#/components/schemas/Attributes'
         - type: object
-          required: [id, skus]
+          required: [id, skus, tags, warningThreshold]
           properties:
+            tags:
+              type: array
+              items: { $ref: '#/components/schemas/ProductTag' }
+            warningThreshold:
+              {
+                type: integer,
+                minimum: 0,
+                maximum: 999999,
+                description: 任一云库规格可用量不高于此值时预警，0 表示关闭,
+              }
+            recycledAt: { type: string, format: date-time }
             id: { type: string }
             skus:
               type: array
               items: { $ref: '#/components/schemas/Sku' }
             authorizedStoreIds: { $ref: '#/components/schemas/StoreIds' }
       example: &cloudProduct
+        tags: [feature, new]
+        warningThreshold: 3
+        sex: 通用
+        unit: 件
         id: SC-26103
         code: SC-26103
         name: 双面羊毛大衣
@@ -532,6 +961,161 @@ components:
                     properties:
                       color: { type: string }
                       size: { type: string }
+    OrderLine:
+      type: object
+      required: [productId, code, name, image, skuId, color, size, quantity, unitPrice]
+      properties:
+        productId: { type: string }
+        code: { type: string }
+        name: { type: string }
+        image: { type: string }
+        skuId: { type: string }
+        color: { type: string }
+        size: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        unitPrice: { type: number }
+    Address:
+      type: object
+      required: [receiver, phone, address]
+      properties:
+        receiver: { type: string, minLength: 1, maxLength: 30 }
+        phone: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        address: { type: string, minLength: 1, maxLength: 200 }
+    Logistics:
+      type: object
+      nullable: true
+      description: 未发货和自提订单均为 null
+      required: [carrier, trackingNo, shippedAt]
+      properties:
+        carrier: { type: string, minLength: 1, maxLength: 30 }
+        trackingNo: { type: string, pattern: '^(?=.*[A-Za-z0-9])[A-Za-z0-9-]{6,40}$' }
+        shippedAt: { type: string, format: date-time }
+    OrderVersion:
+      type: integer
+      minimum: 1
+      description: 订单版本号。提交操作时使用上次读取的值。
+    Order:
+      allOf:
+        - $ref: '#/components/schemas/Address'
+        - type: object
+          required:
+            [
+              id,
+              number,
+              version,
+              storeId,
+              storeName,
+              createdAt,
+              customer,
+              deliveryMethod,
+              status,
+              accepted,
+              items,
+              subtotal,
+              freight,
+              adjustment,
+              payable,
+              paidAmount,
+              paymentMethod,
+              remark,
+              logistics,
+              cancelReason,
+              actions,
+              history,
+            ]
+          properties:
+            id: { type: string }
+            number: { type: string, description: 业务订单号 }
+            version: { $ref: '#/components/schemas/OrderVersion' }
+            storeId: { type: string }
+            storeName: { type: string }
+            createdAt: { type: string, format: date-time }
+            customer: { type: string }
+            deliveryMethod: { type: string, enum: [express, pickup] }
+            status:
+              type: string
+              enum: [unpaid, paid, shipped, completed, cancelled, refund_pending, refunded]
+            accepted: { type: boolean, description: 是否已接单，与交易状态分开记录 }
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/OrderLine' }
+            subtotal: { type: number, description: 商品金额 }
+            freight: { type: number, description: 运费 }
+            adjustment: { type: number, description: 调整额，可为负 }
+            payable: { type: number, description: 应付金额为商品金额加运费及调整额 }
+            paidAmount: { type: number, description: 实付金额 }
+            paymentMethod: { type: string }
+            remark: { type: string }
+            logistics: { $ref: '#/components/schemas/Logistics' }
+            cancelReason: { type: string }
+            actions:
+              type: array
+              description: 当前账号在此版本可执行的操作
+              items:
+                type: string
+                enum: [accept, ship, pickup, logistics, remark, address, price, cancel]
+            history:
+              type: array
+              items:
+                type: object
+                required: [at, operator, message]
+                properties:
+                  at: { type: string, format: date-time }
+                  operator: { type: string }
+                  message: { type: string }
+    OrderReason:
+      type: string
+      minLength: 1
+      maxLength: 200
+      pattern: '\S'
+    OrderAction:
+      type: object
+      required: [type, version]
+      properties:
+        version: { $ref: '#/components/schemas/OrderVersion' }
+      oneOf:
+        - type: object
+          properties:
+            type: { type: string, enum: [accept] }
+        - type: object
+          required: [confirmed]
+          properties:
+            type: { type: string, enum: [pickup] }
+            confirmed: { type: boolean, enum: [true] }
+        - type: object
+          required: [carrier, trackingNo]
+          properties:
+            type: { type: string, enum: [ship, logistics] }
+            carrier: { type: string, minLength: 1, maxLength: 30 }
+            trackingNo: { type: string, pattern: '^(?=.*[A-Za-z0-9])[A-Za-z0-9-]{6,40}$' }
+        - type: object
+          required: [remark]
+          properties:
+            type: { type: string, enum: [remark] }
+            remark: { type: string, maxLength: 200, description: 空字符串可清除备注 }
+        - allOf:
+            - $ref: '#/components/schemas/Address'
+            - type: object
+              properties:
+                type: { type: string, enum: [address] }
+        - type: object
+          required: [amount, reason]
+          properties:
+            type: { type: string, enum: [price] }
+            amount:
+              {
+                type: number,
+                minimum: 0.01,
+                maximum: 999999.99,
+                multipleOf: 0.01,
+                description: 调整后的应付金额（元）,
+              }
+            reason: { $ref: '#/components/schemas/OrderReason' }
+        - type: object
+          required: [reason]
+          properties:
+            type: { type: string, enum: [cancel] }
+            reason: { $ref: '#/components/schemas/OrderReason' }
     Dashboard:
       type: object
       required: [metrics, sales, todos, bestsellers]
@@ -599,10 +1183,17 @@ components:
           [
             'product:read',
             'product:write',
+            'order:read',
+            'order:write',
+            'order:price',
+            'product:erp',
             'product:authorize',
             'movement:read',
             'movement:create',
             'movement:cancel',
+            'product:import',
+            'product:recycle',
+            'order:cancel',
           ]
         menus:
           - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }
@@ -611,7 +1202,15 @@ components:
             icon: products
             children:
               - { key: products, title: 商品列表, path: /products }
+              - { key: erp, title: ERP 商品台账, path: /erp }
+              - { key: import, title: 批量导入, path: /import }
+              - { key: recycle, title: 商品回收站, path: /recycle }
               - { key: allocate, title: 云库分拨, path: /allocate }
+          - key: orderGroup
+            title: 订单管理
+            icon: orders
+            children:
+              - { key: orders, title: 全部订单, path: /orders }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     BranchProfile:
       value: &branchProfile
@@ -627,10 +1226,13 @@ components:
           [
             'product:read',
             'product:write',
+            'order:read',
+            'order:write',
+            'order:price',
             'movement:read',
             'movement:create',
-            'movement:cancel',
             'movement:receive',
+            'movement:cancel',
           ]
         menus:
           - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }
@@ -640,6 +1242,11 @@ components:
             children:
               - { key: products, title: 本店商品, path: /products }
               - { key: transfer, title: 区域调拨, path: /transfer }
+          - key: orderGroup
+            title: 订单管理
+            icon: orders
+            children:
+              - { key: orders, title: 本店订单, path: /orders }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
     AdminSession:
       value:
@@ -655,6 +1262,10 @@ components:
     BranchProducts:
       value:
         - id: SC-26103
+          tags: [feature, new]
+          warningThreshold: 3
+          sex: 通用
+          unit: 件
           code: SC-26103
           name: 双面羊毛大衣
           category: 大衣
@@ -664,6 +1275,21 @@ components:
           description: 燕麦棕双面羊毛大衣
           skus:
             - { id: SC-26103-OT-M, color: 燕麦棕, size: M, stock: 8, transit: 6 }
+    RecycledProducts:
+      value:
+        - id: SC-26135
+          code: SC-26135
+          name: 通勤九分西裤
+          category: 西裤
+          price: 469
+          active: false
+          image: ''
+          description: 深灰九分西裤
+          tags: []
+          warningThreshold: 3
+          recycledAt: '2026-12-13T03:00:00Z'
+          skus:
+            - { id: SC-26135-OT-M, color: 深灰, size: M, stock: 0, transit: 0 }
     Pending:
       value: &pending
         id: FB-261213-008
@@ -728,3 +1354,204 @@ components:
         canCancel: false
         note: 门店补货
         lines: *movementLines
+    AdminOrder:
+      value: &adminOrder
+        id: O-1001
+        number: SC202612130001
+        version: 1
+        storeId: jinhua
+        storeName: 浙江金华店
+        createdAt: '2026-12-13T02:00:00Z'
+        deliveryMethod: express
+        customer: 许宁
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号 2 栋 301 室
+        status: paid
+        accepted: false
+        items: &orderItems
+          - {
+              productId: SC-26103,
+              code: SC-26103,
+              name: 双面羊毛大衣,
+              image: '',
+              skuId: SC-26103-OT-M,
+              color: 燕麦棕,
+              size: M,
+              quantity: 1,
+              unitPrice: 1299,
+            }
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 1299
+        paymentMethod: 微信支付
+        remark: ''
+        logistics: null
+        cancelReason: ''
+        actions: [accept, address, remark, cancel]
+        history:
+          - &createEvent { at: '2026-12-13T02:00:00Z', operator: 顾客, message: 提交订单 }
+          - &paymentEvent { at: '2026-12-13T02:02:00Z', operator: 支付中心, message: 微信支付收款成功 }
+    AdminAccepted:
+      value: &adminaccepted
+        id: O-1001
+        number: SC202612130001
+        version: 2
+        storeId: jinhua
+        storeName: 浙江金华店
+        createdAt: '2026-12-13T02:00:00Z'
+        deliveryMethod: express
+        customer: 许宁
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号 2 栋 301 室
+        status: paid
+        accepted: true
+        items: *orderItems
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 1299
+        paymentMethod: 微信支付
+        remark: ''
+        logistics: null
+        cancelReason: ''
+        actions: [ship, address, remark, cancel]
+        history:
+          - *createEvent
+          - *paymentEvent
+          - { at: '2026-12-13T02:10:00Z', operator: 林月 · 品牌运营, message: 确认接单 }
+    AdminOrders:
+      value:
+        - *adminOrder
+    BranchOrder:
+      value: &branchOrder
+        id: O-1001
+        number: SC202612130001
+        version: 1
+        storeId: jinhua
+        storeName: 浙江金华店
+        createdAt: '2026-12-13T02:00:00Z'
+        deliveryMethod: express
+        customer: 许宁
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号 2 栋 301 室
+        status: paid
+        accepted: false
+        items: *orderItems
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 1299
+        paymentMethod: 微信支付
+        remark: ''
+        logistics: null
+        cancelReason: ''
+        actions: [accept, address, remark]
+        history:
+          - *createEvent
+          - *paymentEvent
+    BranchAccepted:
+      value: &branchaccepted
+        id: O-1001
+        number: SC202612130001
+        version: 2
+        storeId: jinhua
+        storeName: 浙江金华店
+        createdAt: '2026-12-13T02:00:00Z'
+        deliveryMethod: express
+        customer: 许宁
+        receiver: 许宁
+        phone: '13900000001'
+        address: 浙江省金华市婺城区示例路1号 2 栋 301 室
+        status: paid
+        accepted: true
+        items: *orderItems
+        subtotal: 1299
+        freight: 0
+        adjustment: 0
+        payable: 1299
+        paidAmount: 1299
+        paymentMethod: 微信支付
+        remark: ''
+        logistics: null
+        cancelReason: ''
+        actions: [ship, address, remark]
+        history:
+          - *createEvent
+          - *paymentEvent
+          - { at: '2026-12-13T02:10:00Z', operator: 陈溪 · 店长, message: 确认接单 }
+    BranchOrders:
+      value:
+        - *branchOrder
+    AdminAcceptedList:
+      value:
+        - *adminaccepted
+    BranchAcceptedList:
+      value:
+        - *branchaccepted
+    OnlineProducts:
+      value:
+        - id: SC-26103
+          code: SC-26103
+          name: 双面羊毛大衣
+          category: 大衣
+          price: 1299
+          active: true
+          image: ''
+          description: 燕麦棕双面羊毛大衣
+          tags: [feature, new]
+          warningThreshold: 3
+          skus:
+            - { id: SC-26103-OT-M, color: 燕麦棕, size: M, stock: 24, transit: 0 }
+    CloudReceipt:
+      value:
+        id: SC-26103
+        code: SC-26103
+        name: 双面羊毛大衣
+        category: 大衣
+        price: 1299
+        active: true
+        image: ''
+        description: 燕麦棕双面羊毛大衣
+        tags: [feature, new]
+        warningThreshold: 3
+        skus:
+          - id: SC-26103-OT-M
+            color: 燕麦棕
+            size: M
+            stock: 102
+            transit: 0
+            lastReceipt:
+              at: '2026-12-13T05:00:00Z'
+              operator: 林月
+              quantity: 6
+              reason: 秋冬补货
+    OnlineReceipt:
+      value:
+        id: SC-26103
+        code: SC-26103
+        name: 双面羊毛大衣
+        category: 大衣
+        price: 1299
+        active: true
+        image: ''
+        description: 燕麦棕双面羊毛大衣
+        tags: [feature, new]
+        warningThreshold: 3
+        skus:
+          - id: SC-26103-OT-M
+            color: 燕麦棕
+            size: M
+            stock: 30
+            transit: 0
+            lastReceipt:
+              at: '2026-12-13T05:00:00Z'
+              operator: 林月
+              quantity: 6
+              reason: 秋冬补货
