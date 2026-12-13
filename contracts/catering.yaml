@@ -1,0 +1,346 @@
+openapi: 3.0.3
+info:
+  title: 微动餐饮 · 分店菜单与顾客查菜
+  version: '14'
+  description: >-
+    对读 shinnlove/weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6。
+    分店操作采用浏览器 BRANCH 会话，企业、分店身份由服务端取得，写前从 /auth/status 取令牌。
+    顾客端请求 Accept 为 application/json。菜单、详情和分店读接口直接返回各自 VO。
+    金额单位为元。餐车、扫码绑桌和下单不在本版。
+paths:
+  /auth/status:
+    get:
+      operationId: session
+      responses:
+        '200':
+          description: 当前浏览器会话。分店未登录时不发写请求。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated]
+                properties:
+                  authenticated: { type: boolean }
+                  csrfToken: { type: string, nullable: true }
+                  tenantId: { type: string, nullable: true }
+                  branchId: { type: string, nullable: true }
+                  userId: { type: string, nullable: true }
+                  role: { type: string, nullable: true }
+  /Subbranch/CateMenu/read:
+    get:
+      operationId: read
+      summary: 读取登录分店的菜单，含未上架和沽清菜品
+      responses:
+        '200':
+          description: 未开通独立菜单根时根编号、根名称为空，分类和菜品均为空数组。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BranchMenu' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: 非分店身份、归属不符、门店停业或缺少有效菜单授权 }
+        '409': { description: 已绑定的餐饮根导航无效 }
+  /Subbranch/CateMenu/open:
+    post:
+      operationId: open
+      summary: 为本店创建独立菜单根
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 50 }
+      responses:
+        '200':
+          description: 已开通。重新读取菜单以取得服务端生成的根编号。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccessVO' }
+        '400': { description: 菜单名称无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/Unsupported' }
+  /Subbranch/CateMenu/category:
+    post:
+      operationId: category
+      summary: 新增或编辑门店菜单的直属分类
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, sort, enabled]
+              properties:
+                categoryId: { type: string, maxLength: 32, description: 新建可省略，编辑传本店分类编号 }
+                name: { type: string, minLength: 1, maxLength: 50 }
+                sort: { type: integer, minimum: 0, maximum: 2147483647 }
+                enabled: { type: boolean }
+      responses:
+        '200':
+          description: 分类保存成功。重新读取菜单。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccessVO' }
+        '400': { description: 分类名称、编号、排序或启停值无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/Unsupported' }
+  /Subbranch/CateMenu/dish:
+    post:
+      operationId: dish
+      summary: 保存菜品档案，新建默认下架，已有档案保留上架和沽清状态
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [categoryId, name, dishType, unitName, price]
+              properties:
+                dishId: { type: string, maxLength: 32, description: 新建可省略，编辑传本店菜品编号 }
+                categoryId: { type: string, minLength: 1, maxLength: 32 }
+                name: { type: string, minLength: 1, maxLength: 50 }
+                dishType: { type: integer, enum: [0, 1, 2], description: 0 食品、1 饮料、2 其他 }
+                unitName: { type: string, minLength: 1, maxLength: 50 }
+                price:
+                  {
+                    type: number,
+                    minimum: 0.01,
+                    maximum: 9999999.99,
+                    description: 售价，按元提交，最多两位小数,
+                  }
+                memberPrice:
+                  {
+                    type: number,
+                    minimum: 0,
+                    maximum: 9999999.99,
+                    description: 会员价，最多两位小数，未填写按零处理,
+                  }
+                imagePath:
+                  type: string
+                  maxLength: 255
+                  pattern: '^(/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Ww][Ee][Bb][Pp]|[Gg][Ii][Ff]))?$'
+                  description: 站内已发布图片路径，编辑时留空沿用原封面。
+      responses:
+        '200':
+          description: 档案保存成功。重新读取菜单。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccessVO' }
+        '400': { description: 编号、名称、类型、单位、价格精度或封面路径无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/Unsupported' }
+  /Subbranch/CateMenu/shelf:
+    post:
+      operationId: shelf
+      summary: 只修改本店菜品上下架，不改变沽清状态
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [dishId, onShelf]
+              properties:
+                dishId: { type: string, minLength: 1, maxLength: 32 }
+                onShelf: { type: boolean }
+      responses:
+        '200':
+          description: 上下架操作成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccessVO' }
+        '400': { description: 缺少上下架状态或菜品编号无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/Unsupported' }
+  /Subbranch/CateMenu/supply:
+    post:
+      operationId: supply
+      summary: 沽清或恢复供应，保留上下架状态
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [dishId, soldOut]
+              properties:
+                dishId: { type: string, minLength: 1, maxLength: 32 }
+                soldOut: { type: boolean }
+      responses:
+        '200':
+          description: 供应状态修改成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationSuccessVO' }
+        '400': { description: 缺少沽清状态或菜品编号无效 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/Unsupported' }
+  /CateIndustry/MenuView/menu:
+    get:
+      operationId: menu
+      summary: 获取指定企业和门店的可见分类与在售菜品
+      parameters:
+        - { name: e_id, in: query, required: true, schema: { type: string } }
+        - {
+            name: nav_id,
+            in: query,
+            schema: { type: string, default: '' },
+            description: 省略时采用选定实体店的根导航,
+          }
+        - { $ref: '#/components/parameters/Branch' }
+      responses:
+        '200':
+          description: 直接返回分类和菜品两个数组，允许为空
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CateMenu' }
+        '400': { description: 缺少所属企业或门店编号格式错误 }
+        '404': { description: 所选店铺、绑定根或分类不可用，不能回退到其他店铺 }
+  /CateIndustry/CateView/cateShow2:
+    get:
+      operationId: detail
+      summary: 核实本店菜品可售状态后返回详情
+      parameters:
+        - { name: e_id, in: query, required: true, schema: { type: string } }
+        - { name: cate_id, in: query, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/Branch' }
+      responses:
+        '200':
+          description: 直接返回菜品详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CateDish' }
+        '400': { description: 缺少必需参数或门店编号格式错误 }
+        '404': { description: 菜品不可售、跨店或菜单不可用 }
+components:
+  parameters:
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string }
+    Branch:
+      name: subbranch_id
+      in: query
+      schema: { type: string, maxLength: 32, default: '' }
+      description: 新入口明确传门店编号，旧链接可按导航归属确定门店。
+  responses:
+    Unauthorized: { description: 会话未登录 }
+    Forbidden: { description: 分店身份无效或缺少有效 CSRF 令牌 }
+    Conflict: { description: 菜单重复开通、授权失效、跨店或状态变化，需刷新复核 }
+    Unsupported: { description: 写入仅接收 application/x-www-form-urlencoded }
+  schemas:
+    OperationSuccessVO:
+      type: object
+      required: [errCode, errMsg]
+      properties:
+        errCode: { type: integer, enum: [0] }
+        errMsg: { type: string, enum: ['ok'] }
+    BranchMenu:
+      type: object
+      required: [branchName, rootNavId, rootName, categories, dishes]
+      properties:
+        branchName: { type: string }
+        rootNavId: { type: string, nullable: true }
+        rootName: { type: string, nullable: true }
+        categories: { type: array, items: { $ref: '#/components/schemas/BranchCategory' } }
+        dishes: { type: array, items: { $ref: '#/components/schemas/BranchDish' } }
+    BranchCategory:
+      type: object
+      required: [categoryId, name, sort, enabled]
+      properties:
+        categoryId: { type: string }
+        name: { type: string }
+        sort: { type: integer }
+        enabled: { type: boolean }
+    BranchDish:
+      type: object
+      required:
+        [dishId, categoryId, name, dishType, unitName, price, memberPrice, imagePath, onShelf, soldOut]
+      properties:
+        dishId: { type: string }
+        categoryId: { type: string }
+        name: { type: string }
+        dishType: { type: integer }
+        unitName: { type: string }
+        price: { type: number }
+        memberPrice: { type: number, nullable: true }
+        imagePath: { type: string, nullable: true }
+        onShelf: { type: boolean }
+        soldOut: { type: boolean }
+    CateMenu:
+      type: object
+      required: [categories, dishes]
+      properties:
+        categories:
+          type: array
+          items:
+            type: object
+            required: [nav_id, nav_name, father_nav_id]
+            properties:
+              nav_id: { type: string }
+              nav_name: { type: string }
+              father_nav_id: { type: string }
+        dishes: { type: array, items: { $ref: '#/components/schemas/CateDish' } }
+    CateDish:
+      type: object
+      required:
+        [
+          dishid,
+          categoryId,
+          dName,
+          dUnitName,
+          dPrice,
+          dSpecialPrice,
+          dDescribe,
+          dIsHot,
+          dTaste,
+          dPicture,
+          dPictureBig,
+          dIsSpecial,
+          dSubCount,
+          allShopInfo,
+        ]
+      properties:
+        dishid: { type: string }
+        categoryId: { type: string }
+        dName: { type: string }
+        dUnitName: { type: string }
+        dPrice: { type: number }
+        dSpecialPrice: { type: number, nullable: true }
+        dDescribe: { type: string, nullable: true }
+        dIsHot: { type: integer, nullable: true }
+        dTaste: { type: string, nullable: true }
+        dPicture: { type: string, nullable: true }
+        dPictureBig: { type: string, nullable: true }
+        o2uNum: { type: integer, description: 仅已查餐车数量时序列化，本版两个读取接口不设置 }
+        dIsSpecial: { type: integer, enum: [0, 1] }
+        dSubCount: { type: integer, enum: [0] }
+        allShopInfo: { type: string }

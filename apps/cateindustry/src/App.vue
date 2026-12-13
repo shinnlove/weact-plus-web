@@ -1,0 +1,234 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { Loading as VanLoading, Popup as VanPopup } from 'vant'
+import { ChevronRight, Coffee, Citrus, Croissant, MapPin, RefreshCw, X, Utensils } from '@lucide/vue'
+import type { CateDish, CateMenu, cateringClient } from '@weact/api'
+import DishPicture from './DishPicture.vue'
+import DishPrice from './DishPrice.vue'
+import Scenery from './Scenery.vue'
+
+const props = defineProps<{
+  api: ReturnType<typeof cateringClient>
+  eid: string
+  branchId: string
+  navId: string
+  example: boolean
+}>()
+const menu = ref<CateMenu>()
+const loading = ref(false)
+const failure = ref('')
+const page = ref<HTMLElement>()
+const activeId = ref('')
+const positions = new Map<string, number>()
+const categoryIcon = (id: string) =>
+  props.example
+    ? ({ 'cafe-espresso': Coffee, 'cafe-special': Citrus, 'cafe-bake': Croissant }[id] ?? Utensils)
+    : Utensils
+
+const categories = computed(() => {
+  const list = menu.value?.categories ?? []
+  // 旧版菜单允许父分类直接挂菜。Java 在返回子分类之外还会返回父分类名下的菜品。
+  if (
+    props.navId &&
+    menu.value?.dishes.some((d) => d.categoryId === props.navId) &&
+    !list.some((c) => c.nav_id === props.navId)
+  )
+    return [{ nav_id: props.navId, nav_name: '本类菜品', father_nav_id: '-1' }, ...list]
+  return list
+})
+const selected = computed(() => categories.value.find((c) => c.nav_id === activeId.value))
+const dishes = computed(() => menu.value?.dishes.filter((d) => d.categoryId === activeId.value) ?? [])
+
+const show = ref(false)
+const dish = ref<CateDish>()
+const detailError = ref('')
+let requestSequence = 0
+const closeButton = ref<HTMLButtonElement>()
+let lastFocus: HTMLElement | undefined
+watch(show, (visible) => {
+  if (!visible) requestSequence++
+})
+function dismiss() {
+  show.value = false
+}
+async function select(id: string) {
+  if (page.value && activeId.value) positions.set(activeId.value, page.value.scrollTop)
+  activeId.value = id
+  await nextTick()
+  if (page.value) page.value.scrollTop = positions.get(id) ?? 0
+}
+async function refresh() {
+  if (loading.value) return
+  if (!props.eid) {
+    failure.value = '缺少菜单所属企业，请从门店入口重新打开。'
+    return
+  }
+  loading.value = true
+  failure.value = ''
+  try {
+    const result = await props.api.menu(props.eid, props.branchId, props.navId)
+    if (!Array.isArray(result.categories) || !Array.isArray(result.dishes)) throw Error('菜单数据不可用')
+    menu.value = result
+    const next = selected.value?.nav_id ?? categories.value[0]?.nav_id ?? ''
+    if (next !== activeId.value) await select(next)
+  } catch (e) {
+    menu.value = undefined
+    const status = (e as { status?: number }).status
+    failure.value =
+      status === 404
+        ? '本店菜单或分类暂不可用。'
+        : status === 400
+          ? '请核对企业和门店编号。'
+          : '菜单加载失败，请稍后重试。'
+  } finally {
+    loading.value = false
+  }
+}
+async function view(item: CateDish, event: Event) {
+  lastFocus = event.currentTarget as HTMLElement
+  const current = ++requestSequence
+  show.value = true
+  dish.value = undefined
+  detailError.value = ''
+  try {
+    const result = await props.api.detail(props.eid, props.branchId, item.dishid)
+    if (current !== requestSequence || !show.value) return
+    if (result.dishid !== item.dishid) throw Error('菜品数据不一致')
+    dish.value = result
+    // 分店可能刚改过价，回到列表也沿用最新的菜品信息。
+    if (menu.value) {
+      const index = menu.value.dishes.findIndex((d) => d.dishid === result.dishid)
+      if (index !== -1) menu.value.dishes[index] = result
+    }
+  } catch (e) {
+    if (current !== requestSequence || !show.value) return
+    const unavailable = (e as { status?: number }).status === 404
+    detailError.value = unavailable
+      ? '这道菜暂不可用，请返回菜单查看其他菜品。'
+      : '菜品详情加载失败，请稍后重试。'
+    if (unavailable) void refresh()
+  }
+}
+function returned() {
+  lastFocus?.focus({ preventScroll: true })
+}
+onMounted(() => {
+  document.title = props.example ? '山岚咖啡 · 金华店' : '门店菜单'
+  void refresh()
+})
+</script>
+<template>
+  <main class="cafe" :inert="show">
+    <header class="cafe-cover">
+      <Scenery />
+      <div class="identity">
+        <p class="wordmark">{{ example ? 'SHANLAN COFFEE' : 'MENU' }}</p>
+        <h1>{{ example ? '山岚咖啡' : '门店菜单' }}</h1>
+        <span v-if="example" class="store"><MapPin :size="14" aria-hidden="true" />金华店</span>
+      </div>
+    </header>
+    <div class="bar">
+      <h2>门店菜单</h2>
+      <button type="button" aria-label="刷新菜单" @click="refresh" :disabled="loading" class="refresh">
+        <RefreshCw :size="14" aria-hidden="true" />刷新
+      </button>
+    </div>
+    <section v-if="categories.length" class="menu">
+      <nav aria-label="菜品分类" class="category-list">
+        <button
+          type="button"
+          v-for="category in categories"
+          :key="category.nav_id"
+          :aria-pressed="activeId === category.nav_id"
+          @click="select(category.nav_id)"
+        >
+          <component
+            :is="categoryIcon(category.nav_id)"
+            aria-hidden="true"
+            :size="22"
+            :stroke-width="1.6"
+          />
+          <span>{{ category.nav_name }}</span>
+        </button>
+      </nav>
+      <section ref="page" class="dishes" aria-label="菜品列表" :aria-busy="loading">
+        <div class="dish-heading">
+          <h3>{{ selected?.nav_name }}</h3>
+          <span>{{ dishes.length }} 款</span>
+        </div>
+        <button
+          type="button"
+          class="dish"
+          v-for="item in dishes"
+          :key="item.dishid"
+          :data-dish="item.dishid"
+          :aria-label="item.dName"
+          :aria-describedby="'cost-' + item.dishid"
+          aria-haspopup="dialog"
+          @click="view(item, $event)"
+        >
+          <DishPicture :dish="item" />
+          <span class="dish-info">
+            <span class="dish-title"
+              ><b>{{ item.dName }}</b
+              ><ChevronRight :size="15" aria-hidden="true"
+            /></span>
+            <span class="dish-summary" v-if="item.dDescribe">{{ item.dDescribe }}</span>
+            <span class="dish-meta" v-if="(item.dIsHot ?? 0) > 0 || item.dSubCount">
+              <span v-if="(item.dIsHot ?? 0) > 0">人气</span>
+              <span v-if="item.dSubCount">{{ item.dSubCount }} 人点过</span>
+            </span>
+            <DishPrice :id="'cost-' + item.dishid" :dish="item" />
+          </span>
+        </button>
+        <p class="empty" v-if="!dishes.length">本分类暂无可点菜品</p>
+      </section>
+    </section>
+    <div class="notice" v-else-if="failure" role="alert">
+      <Utensils :size="27" aria-hidden="true" />
+      <p>{{ failure }}</p>
+      <button type="button" @click="refresh" v-if="eid">重试</button>
+    </div>
+    <div class="notice" v-else-if="!loading" role="status">
+      <Utensils :size="27" aria-hidden="true" />
+      <p>当前没有可点的菜品</p>
+    </div>
+    <div v-if="loading" class="notice" :class="{ updating: menu }" role="status">
+      <VanLoading color="#35634e" size="21px" />正在更新菜单…
+    </div>
+  </main>
+  <VanPopup
+    v-model:show="show"
+    teleport="body"
+    class="dish-detail"
+    position="bottom"
+    round
+    :duration="0.22"
+    aria-modal="true"
+    aria-label="菜品详情"
+    @opened="closeButton?.focus({ preventScroll: true })"
+    @closed="returned"
+    @keydown.esc="dismiss"
+  >
+    <button type="button" class="close" ref="closeButton" aria-label="关闭详情" @click="dismiss">
+      <X :size="19" aria-hidden="true" />
+    </button>
+    <template v-if="dish">
+      <DishPicture :dish="dish" large />
+      <div class="details">
+        <h2>{{ dish.dName }}</h2>
+        <DishPrice :dish="dish" />
+        <p class="dish-meta" v-if="dish.dTaste || (dish.dIsHot ?? 0) > 0 || dish.dSubCount">
+          <span v-if="dish.dTaste">口味 · {{ dish.dTaste }}</span>
+          <span v-if="(dish.dIsHot ?? 0) > 0">人气</span>
+          <span v-if="dish.dSubCount">{{ dish.dSubCount }} 人点过</span>
+        </p>
+        <p v-if="dish.dDescribe" class="description">{{ dish.dDescribe }}</p>
+      </div>
+    </template>
+    <div v-else-if="detailError" class="notice" role="alert">{{ detailError }}</div>
+    <div v-else class="notice" role="status">
+      <VanLoading color="#35634e" size="24px" />正在加载详情…
+    </div>
+  </VanPopup>
+</template>

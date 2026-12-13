@@ -32,12 +32,15 @@ import { wallet, claimCoupon, discountCoupon, lockCoupon, useCoupon } from './co
 import { fail } from './inventory'
 
 // 只在 Mock 分发器中识别此演示身份，商户会话和请求体中的顾客编号均不能用于访问。
-const customerId = 'demo-customer'
+import { directory, openShop } from './directory'
+import { freightFor } from './postage'
+export const customerId = 'demo-customer'
 function branch(id: string) {
   return mallStores.find((store) => store.id === id) ?? fail(404, '未找到该门店')
 }
 
-function findProduct(db: Ledger, storeId: string, id: string) {
+export function findProduct(db: Ledger, storeId: string, id: string) {
+  if (!openShop(db, storeId)) fail(404, '该门店已停业')
   return (
     db.catalog.find((p) => p.id === id && onShelf(p, storeId)) ?? fail(404, '该商品已下架或不在本店销售')
   )
@@ -186,63 +189,6 @@ function text(value: unknown, label: string, max: number, allowEmpty = false) {
   return value.trim()
 }
 
-const commonKeys = ['storeId', 'guideId', 'deliveryMethod', 'items', 'couponId']
-function selection(input: Record<string, unknown>): MallSelection {
-  const { items, deliveryMethod } = input
-  if (deliveryMethod !== 'express' && deliveryMethod !== 'pickup') fail(400, '请选择配送方式')
-  if (!Array.isArray(items) || !items.length || items.length > 50)
-    fail(400, '每笔订单请选择 1 至 50 个规格')
-  const seen = new Set<string>()
-  return {
-    storeId: text(input.storeId, '门店', 80),
-    ...(input.couponId !== undefined && { couponId: text(input.couponId, '优惠券', 80) }),
-    guideId: text(input.guideId, '导购', 80, true),
-    deliveryMethod,
-    items: Array.from(items, (raw) => {
-      const item = fields(raw, ['productId', 'skuId', 'quantity'])
-      const productId = text(item.productId, '商品', 80)
-      const skuId = text(item.skuId, '规格', 80)
-      const quantity = item.quantity
-      if (
-        typeof quantity !== 'number' ||
-        !Number.isSafeInteger(quantity) ||
-        quantity < 1 ||
-        quantity > 99
-      )
-        fail(400, '每个规格限购 1 至 99 件')
-      if (seen.has(skuId)) fail(400, '相同规格请合并购买')
-      seen.add(skuId)
-      return { productId, skuId, quantity }
-    }),
-  }
-}
-
-function checkout(raw: unknown): MallCheckout {
-  const input = fields(raw, [
-    ...commonKeys,
-    'receiver',
-    'phone',
-    'address',
-    'buyerNote',
-    'quoteKey',
-    'requestId',
-  ])
-  const selected = selection(input)
-  const phone = text(input.phone, '手机号码', 11)
-  if (!/^1[3-9]\d{9}$/.test(phone)) fail(400, '请填写 11 位手机号码')
-  const requestId = text(input.requestId, '下单请求编号', 80)
-  if (!/^[A-Za-z0-9_-]{8,80}$/.test(requestId)) fail(400, '下单请求编号无效')
-  return {
-    ...selected,
-    requestId,
-    phone,
-    quoteKey: text(input.quoteKey, '报价信息', 20000),
-    receiver: text(input.receiver, '收件人', 40),
-    address: text(input.address, '收货地址', 180, selected.deliveryMethod === 'pickup'),
-    buyerNote: input.buyerNote === undefined ? '' : text(input.buyerNote, '买家留言', 200, true),
-  }
-}
-
 // PHP calcCutProfit 按商品现价计算。百分比以基点参与运算，行合计四舍五入到分。
 function commissionCents(p: StockedProduct, quantity: number) {
   const rule = p.commission
@@ -252,7 +198,7 @@ function commissionCents(p: StockedProduct, quantity: number) {
 }
 
 /** 报价和最终提交走同一条只读路径，完整校验后才能扣减实际门店 SKU。 */
-function calculate(db: Ledger, selection: MallSelection) {
+export function calculate(db: Ledger, selection: MallSelection & { province?: string }) {
   const { storeId, guideId, deliveryMethod } = selection
   const store = branch(storeId)
   if (storeId === 'online' && deliveryMethod === 'pickup') fail(400, '线上云总店仅支持快递配送')
@@ -266,7 +212,8 @@ function calculate(db: Ledger, selection: MallSelection) {
   let subtotalCents = 0,
     totalCommission = 0,
     rewardPoints = 0,
-    freight = 0
+    grams = 0,
+    chargeable = false
   const items: OrderLine[] = selection.items.map(({ productId, skuId, quantity }) => {
     const p = findProduct(db, storeId, productId)
     const sku = p.byStore[storeId].find((row) => row.id === skuId) ?? fail(400, '商品与规格不匹配')
@@ -279,7 +226,10 @@ function calculate(db: Ledger, selection: MallSelection) {
     subtotalCents += Math.round(p.price * 100) * quantity
     totalCommission += commission
     rewardPoints += points
-    if (p.postage === 'template' && deliveryMethod === 'express') freight = 8
+    if (p.postage === 'template' && deliveryMethod === 'express') {
+      chargeable = true
+      grams += Math.round((p.weight ?? 0) * 1000) * quantity
+    }
     return {
       productId,
       skuId,
@@ -301,49 +251,20 @@ function calculate(db: Ledger, selection: MallSelection) {
     : undefined
   // OrderRequest::orderConfirm 按结算门店查绑定关系。允许本单不计提成，不能指定未绑定的同店导购。
   if (guide && !guide.selected) fail(409, '本店专属导购已变更，请重新选择')
+  const freight = chargeable ? freightFor(db, selection.province ?? '', grams) : 0
   const discountCents = Math.round((coupon?.amount ?? 0) * 100)
-  // 只对顾客可见的成交条件做快照。该值仅用于发现报价变化，不作为定价、验权或扣款依据。
-  const quoteKey = JSON.stringify([
-    storeId,
-    guideId,
-    choices.find((g) => g.selected)?.id ?? '',
-    guide?.version ?? 0,
-    deliveryMethod,
-    freight,
-    items.map((i) => [i.productId, i.skuId, i.quantity, i.unitPrice, i.rewardPoints]),
-    ...(coupon ? [[coupon.id, discountCents]] : []),
-  ])
   const quote: MallQuote = {
     items: items.map(presentLine),
     subtotal: subtotalCents / 100,
     freight,
-    payable: (subtotalCents + freight * 100 - discountCents) / 100,
+    payable: (subtotalCents + Math.round(freight * 100) - discountCents) / 100,
     ...(coupon && { coupon }),
     rewardPoints,
-    quoteKey,
   }
   return { store, guideName, items, reservations, quote, commission: totalCommission / 100 }
 }
 
-// 试算一次带回可选券及不适用原因，避免结算页按券逐次发请求。提交时只复核所选券。
-function quoteOrder(db: Ledger, selected: MallSelection) {
-  const { quote, items } = calculate(db, selected)
-  const { storeId } = selected
-  const available = wallet(db, customerId, storeId).tickets.filter((t) => t.status === 'available')
-  if (available.length) {
-    quote.couponOptions = available.map(({ id }) => {
-      try {
-        return { id, amount: discountCoupon(db, customerId, storeId, id, items).amount }
-      } catch (error) {
-        if (!(error instanceof Error) || !('status' in error)) throw error
-        return { id, unavailable: error.message }
-      }
-    })
-  }
-  return quote
-}
-
-function submit(db: Ledger, data: MallCheckout): MallOrder {
+export function submit(db: Ledger, data: MallCheckout): MallOrder {
   const payload = JSON.stringify(data)
   const { requestId, receiver, phone, deliveryMethod, guideId, buyerNote } = data
   // 先查重再检查库存。最后一件卖出、改价、取消之后的超时重试仍应返回原单。
@@ -356,7 +277,8 @@ function submit(db: Ledger, data: MallCheckout): MallOrder {
   }
   const customer = requireActiveMember(db, customerId)
   const { store, guideName, items, reservations, quote, commission } = calculate(db, data)
-  if (data.quoteKey !== quote.quoteKey) fail(409, '商品报价已更新，请重新确认订单')
+  if (data.payment !== quote.payable || quote.payable <= 0)
+    fail(409, '价格、运费或优惠已变更，请核对后重新下单')
   const createdAt = new Date().toISOString()
   const number = 'WM' + Date.now() + String(db.orders.length + 1).padStart(4, '0')
   const order: Order = {
@@ -455,7 +377,13 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (path === '/gifts') return giftWallet(db, customerId)
     if (path === '/member-center') return memberCenter(db, customerId)
     if (path === '/addresses') return addresses(db, customerId)
-    if (path === '/stores') return structuredClone(mallStores)
+    if (path === '/stores')
+      return mallStores
+        .filter((s) => openShop(db, s.id))
+        .map((s) => ({
+          ...s,
+          name: directory(db).find((b) => b.subbranch_id === s.id)?.subbranch_name ?? s.name,
+        }))
     if (path === '/redemptions') return mallRedemptions(db, customerId)
     if (path === '/support') return customerSupport(db, customerId)
     const scores = path.match(/^\/orders\/([^/]+)\/reviews$/)
@@ -475,6 +403,7 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
       if (route[2] === 'coupons' && !route[3]) return wallet(db, customerId, storeId)
       if (route[2] === 'guides' && !route[3]) return mallGuides(db, customerId, storeId)
       if (route[2] === 'products') {
+        if (!openShop(db, storeId)) fail(404, '该门店已停业')
         if (route[3]) return presentProduct(findProduct(db, storeId, decode(route[3])), storeId)
         return db.catalog.filter((p) => onShelf(p, storeId)).map((p) => presentProduct(p, storeId))
       }
@@ -506,8 +435,6 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
       requireActiveMember(db, customerId)
       return claimCoupon(db, customerId, decode(claim[1]), branch(text(storeId, '门店', 80)).id)
     }
-    if (path === '/quote') return quoteOrder(db, selection(fields(data, commonKeys)))
-    if (path === '/orders') return submit(db, checkout(data))
     const action = path.match(/^\/orders\/([^/]+)\/(mock-pay|receive|cancel|refund|claim-refund)$/)
     if (action) {
       const order = ownOrder(db, decode(action[1]))

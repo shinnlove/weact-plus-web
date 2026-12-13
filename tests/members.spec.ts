@@ -127,7 +127,7 @@ test('签收返分与整单退款冲回各记一次，积分流水可打开关�
   for (const action of ['立即购买', 'M', '确定', '到店自提', '填入演示地址'])
     await button(mall, action).click()
   const created = mall.waitForResponse(
-    (r) => r.url().endsWith('/api/wemall/orders') && r.request().method() === 'POST',
+    (r) => r.request().method() === 'GET' && /\/api\/wemall\/orders\/WM\d+$/.test(r.url()),
   )
   await button(mall, '提交订单').click()
   const order = await (await created).json()

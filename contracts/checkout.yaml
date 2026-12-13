@@ -1,0 +1,458 @@
+openapi: 3.0.3
+info:
+  title: 微动购物车、结算与邮费模板
+  version: '11'
+  description: weact-plus beece37。使用浏览器会话，写请求附带 auth/status 返回的 csrfToken。金额为元，重量为 kg。仅列本次页面使用的入参组合。
+paths:
+  /auth/status:
+    get:
+      operationId: session
+      responses:
+        '200':
+          description: 当前身份及防伪令牌
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated]
+                properties:
+                  authenticated: { type: boolean }
+                  csrfToken: { type: string, nullable: true }
+                  role: { type: string, nullable: true }
+                  userId: { type: string, nullable: true }
+                  tenantId: { type: string, nullable: true }
+                  branchId: { type: string, nullable: true }
+  /{mall}/Cart/cartView:
+    get:
+      operationId: cart
+      parameters:
+        - &mall { in: path, name: mall, required: true, schema: { type: string, enum: [WeMall, Home] } }
+        - { in: query, name: sid, allowEmptyValue: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 当前顾客购物车
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - &reply { $ref: '#/components/schemas/Reply' }
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            [
+                              cart_id,
+                              product_id,
+                              sku_id,
+                              amount,
+                              subbranch_id,
+                              product_name,
+                              product_size,
+                              product_color,
+                              current_price,
+                              macro_path,
+                            ]
+                          properties:
+                            cart_id: &id { type: string, minLength: 1 }
+                            product_id: *id
+                            sku_id: *id
+                            subbranch_id: *id
+                            amount: &amount { type: integer, minimum: 1 }
+                            product_name: *id
+                            product_size: &text { type: string }
+                            product_color: *text
+                            macro_path: *text
+                            current_price: &money { type: number, minimum: 0 }
+  /{mall}/CartRequest/addCart:
+    post:
+      operationId: add
+      parameters:
+        &customer [*mall, &token { in: header, name: X-CSRF-Token, required: true, schema: *id }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pid, skuid, count]
+              properties: { sid: *text, pid: *id, skuid: *id, count: *amount }
+      responses:
+        '200':
+          description: 同规格累计数量
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - *reply
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [cart_id, amount, product_name, current_price]
+                        properties:
+                          { cart_id: *id, amount: *amount, product_name: *id, current_price: *money }
+  /{mall}/CartRequest/updateCart:
+    post:
+      operationId: update
+      parameters: *customer
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cid, amount]
+              properties: { cid: *id, amount: *amount }
+      responses: &cid
+        '200':
+          description: 操作的购物车编号
+          content:
+            application/json:
+              schema:
+                allOf: [*reply, { type: object, properties: { data: *id } }]
+  /{mall}/CartRequest/deleteCart:
+    post:
+      operationId: remove
+      parameters: *customer
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              { type: object, additionalProperties: false, required: [cid], properties: { cid: *id } }
+      responses: *cid
+  /WeMall/CustomerCenter/queryDelivery:
+    post:
+      operationId: delivery
+      parameters: &session [*token]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { type: object, properties: { nextstart: { type: integer, minimum: 0 } } }
+      responses:
+        '200':
+          description: 顾客地址分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - *reply
+                  - type: object
+                    properties:
+                      nextstart: { type: integer }
+                      totalcount: { type: integer }
+                      data:
+                        type: object
+                        required: [deliverylist]
+                        properties:
+                          deliverylist:
+                            type: array
+                            items:
+                              type: object
+                              required:
+                                [
+                                  deliveryinfo_id,
+                                  receive_person,
+                                  contact_number,
+                                  province,
+                                  city,
+                                  region,
+                                  receive_address,
+                                  default_selected,
+                                ]
+  /{mall}/OrderRequest/quote:
+    post:
+      operationId: quote
+      parameters: *customer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Quote' }
+            example:
+              { items: [{ cartid: cart1, amount: 2 }], deliveryType: 0, customerAddressId: address1 }
+      responses:
+        '200':
+          description: 商品小计、邮费及实付。业务失败只有 errCode 与 errMsg
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - *reply
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [total_price, express_fee, pay_indeed]
+                        properties: { total_price: *money, express_fee: *money, pay_indeed: *money }
+              examples:
+                changed: { value: { errCode: 10010, errMsg: 购物车数量已变更，请刷新 } }
+                success:
+                  {
+                    value:
+                      {
+                        errCode: 0,
+                        errMsg: ok,
+                        data: { total_price: 998, express_fee: 8, pay_indeed: 1006 },
+                      },
+                  }
+  /WeMall/OrderRequest/orderConfirm:
+    post:
+      operationId: confirm
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Confirm' }
+      responses: &receipt
+        '200':
+          description: 成交结果或业务错误
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - *reply
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [order_id, oid, pay_indeed]
+                        properties: { order_id: *id, oid: *id, pay_indeed: *money }
+  /Home/OrderRequest/orderConfirm:
+    post:
+      operationId: confirmHome
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [requestId, shoppingListJson, sendType, deliveryId, payment]
+              additionalProperties: false
+              properties:
+                requestId: *id
+                shoppingListJson:
+                  type: string
+                  example: '[{"cartId":"cart1","amount":2}]'
+                sendType: { type: integer, enum: [0, 1] }
+                deliveryId: *text
+                receiveName: *text
+                receiveCellphone: *text
+                payment: *money
+                useCouponId: *text
+                payType: { type: integer, default: 2 }
+                specialMark: { type: string, maxLength: 255 }
+      responses: *receipt
+  /Admin/OrderManageRequest/read:
+    post:
+      operationId: list
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              { type: object, required: [page, rows], properties: { page: *amount, rows: *amount } }
+      responses:
+        '200':
+          description: 模板分页
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, rows]
+                properties:
+                  total: { type: integer }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        [
+                          mode_id,
+                          mode_name,
+                          mode_sort,
+                          exp_company,
+                          first_weight,
+                          added_weight,
+                          status,
+                          remark,
+                          add_time,
+                        ]
+  /Admin/OrderManageRequest/getModeDetail:
+    post:
+      operationId: details
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { type: object, required: [mid], properties: { mid: *id } }
+      responses:
+        '200':
+          description: 邮费地区分组
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - *reply
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [detaillist]
+                        properties:
+                          detaillist:
+                            type: array
+                            items:
+                              type: object
+                              required: [detail_id, mode_id, designated_area, first_fee, added_fee]
+  /Admin/OrderManageRequest/addPostageModeCfm:
+    post:
+      operationId: createMode
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: &mode { $ref: '#/components/schemas/Mode' }
+      responses: &saved
+        '200':
+          description: 已保存模板
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [errCode, errMsg, mode_id]
+                properties: { errCode: { type: integer }, errMsg: *text, mode_id: *id }
+        '400': &invalid { description: 非法表单或重复省份 }
+        '404': &missing { description: 当前商户无该记录 }
+        '409': &conflict { description: 模板或明细状态已变更 }
+  /Admin/OrderManageRequest/editPostageModeCfm:
+    post:
+      operationId: editMode
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              allOf: [*mode, { type: object, required: [mid] }]
+      responses: *saved
+  /Admin/OrderManageRequest/changeStatus:
+    post:
+      operationId: toggle
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              {
+                type: object,
+                required: [rowdata, type],
+                properties: { rowdata: *id, type: { type: string, enum: ['on', 'off'] } },
+              }
+      responses: &status
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  required: [errCode, errMsg],
+                  properties: { errCode: { type: integer }, errMsg: *text },
+                }
+        '400': *invalid
+        '404': *missing
+        '409': *conflict
+  /Admin/OrderManageRequest/delPostageMode:
+    post:
+      operationId: deleteMode
+      parameters: *session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { type: object, required: [rowdata], properties: { rowdata: *id } }
+      responses: *status
+components:
+  schemas:
+    Reply:
+      type: object
+      required: [errCode, errMsg]
+      properties: { errCode: { type: integer }, errMsg: *text }
+      oneOf:
+        - { properties: { errCode: { enum: [0] } }, required: [data] }
+        - { properties: { errCode: { minimum: 1 } }, not: { required: [data] } }
+    Quote:
+      type: object
+      additionalProperties: false
+      required: [items, deliveryType]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [cartid, amount]
+            additionalProperties: false
+            properties: { cartid: *id, amount: *amount }
+        deliveryType: { type: integer, enum: [0, 1] }
+        customerAddressId: *id
+        receivePersonName: { type: string, minLength: 1, maxLength: 50 }
+        receiveMobile: { type: string, pattern: '^[+0-9 ()-]{6,18}$' }
+        useCouponId: *id
+      oneOf: &delivery
+        - { properties: { deliveryType: { enum: [0] } }, required: [customerAddressId] }
+        - { properties: { deliveryType: { enum: [1] } }, required: [receivePersonName, receiveMobile] }
+    Confirm:
+      type: object
+      additionalProperties: false
+      required: [items, deliveryType, payment, requestId]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [cartid, amount]
+            additionalProperties: false
+            properties: { cartid: *id, amount: *amount }
+        deliveryType: { type: integer, enum: [0, 1] }
+        customerAddressId: *id
+        receivePersonName: { type: string, minLength: 1, maxLength: 50 }
+        receiveMobile: { type: string, pattern: '^[+0-9 ()-]{6,18}$' }
+        useCouponId: *id
+        requestId: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,64}$' }
+        payment: *money
+        payType: { type: integer, default: 2 }
+        specialMark: { type: string, maxLength: 255 }
+      oneOf: *delivery
+    Mode:
+      type: object
+      required: [mna, cuc, fwe, awe, vallist, deflist, inclist]
+      properties:
+        mid: *id
+        mna: { type: string, minLength: 1, maxLength: 50 }
+        cuc: { type: string, minLength: 1, maxLength: 50 }
+        fwe: *money
+        awe: { type: number, minimum: 0.01 }
+        status: { type: integer, enum: [0, 1] }
+        mso: { type: integer }
+        mre: { type: string, maxLength: 300 }
+        vallist: { type: string, maxLength: 8000 }
+        deflist: { type: string, maxLength: 3000 }
+        inclist: { type: string, maxLength: 3000 }
+        detailidlist: *text

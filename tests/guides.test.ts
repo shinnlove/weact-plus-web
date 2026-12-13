@@ -14,7 +14,7 @@ import {
 import { dispatch } from '../packages/mocks/src'
 import { sharedLedger } from '../packages/mocks/src/ledger'
 import { MemoryStorage } from './memory'
-import { handleMall } from '../packages/mocks/src/mall'
+import { handleMall } from './domain'
 import { actOnOrder, seedOrders } from '../packages/mocks/src/orders'
 import { reviewRefund } from '../packages/mocks/src/refunds'
 
@@ -53,7 +53,7 @@ function checkout(db: Ledger, guideId = 'jinhua-1') {
   const quote = handleMall(db, 'POST', '/quote', selection, 'wemall-demo') as MallQuote
   return {
     ...selection,
-    quoteKey: quote.quoteKey,
+    payment: quote.payable,
     requestId: 'guide-request-01',
     receiver: '顾客甲',
     phone: '13900000000',
@@ -172,7 +172,7 @@ test('升级时保留未选状态，首次主动选择无导购后持久化该�
   assert.ok(mallGuides(db, demo, 'hangzhou').every((g) => !g.selected && !g.hasPreference))
 })
 
-test('停用同步解除所有顾客的本店绑定，复启不恢复旧关系，不得持旧报价下单', () => {
+test('停用同步解除所有顾客的本店绑定，复启不恢复旧关系，重新绑定前不能归属该导购', () => {
   const db = seedLedger()
   bind(db, 'jinhua', 'jinhua-2', 'jinhua-1')
   const input = checkout(db, 'jinhua-2')
@@ -189,8 +189,10 @@ test('停用同步解除所有顾客的本店绑定，复启不恢复旧关系�
   setGuideActive(db, admin, 'jinhua-2', { version: 2, active: true })
   assert.ok(mallGuides(db, demo, 'jinhua').every((g) => !g.selected && g.hasPreference))
   bind(db, 'jinhua', 'jinhua-2')
-  refuse(() => mall(db, '/orders', input), 409)
-  assert.equal(db.catalog[0].byStore.jinhua[1].stock, 8)
+  // 重新绑定后，Java 按成交时的有效绑定及实付金额校验。
+  const result = mall(db, '/orders', input) as MallOrder
+  assert.equal(result.guideId, 'jinhua-2')
+  assert.equal(db.catalog[0].byStore.jinhua[1].stock, 7)
 })
 
 test('换导购和改名不转移已提交的订单，业绩只计已完成交易，退款流程按状态动态冲销', () => {
@@ -289,7 +291,7 @@ test('结算只允许本店已绑定导购归属提成，禁止同店替换、�
   const old = checkout(db)
   bind(db, 'hangzhou', 'hangzhou-1')
   // 另一家店的绑定不影响金华报价。
-  assert.equal(checkout(db).quoteKey, old.quoteKey)
+  assert.equal(checkout(db).payment, old.payment)
   refuse(() => checkout(db, 'jinhua-2'), 409)
   bind(db, 'jinhua', '', 'jinhua-1')
   refuse(() => checkout(db, 'jinhua-1'), 409)

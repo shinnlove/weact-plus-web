@@ -35,6 +35,8 @@ const ultra = [
   'product:import',
   'product:recycle',
   'order:cancel',
+  'directory:manage',
+  'authority:manage',
   'carrier:manage',
   'refund:review',
   'coupon:manage',
@@ -65,6 +67,8 @@ const adminOnly = new Set<Permission>([
   'product:import',
   'product:recycle',
   'order:cancel',
+  'directory:manage',
+  'authority:manage',
   'carrier:manage',
   'refund:review',
   'coupon:manage',
@@ -191,6 +195,9 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
         ...(access.has('refund:read')
           ? [{ key: 'refunds', title: admin ? '退款审核' : '本店售后', path: '/refunds' }]
           : []),
+        ...(admin && access.has('order:write')
+          ? [{ key: 'postage', title: '邮费模板', path: '/postage' }]
+          : []),
         ...(access.has('carrier:manage')
           ? [{ key: 'carriers', title: '常用快递公司', path: '/carriers' }]
           : []),
@@ -243,5 +250,9 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
   if (access.has('movement:read')) {
     menus.push({ key: 'movements', title: '单据记录', icon: 'movements', path: '/movements' })
   }
+  if (admin && access.has('directory:manage'))
+    menus.push({ key: 'branches', icon: 'branches', title: '分店管理', path: '/branches' })
+  if (admin && access.has('authority:manage') && access.has('directory:manage'))
+    menus.push({ key: 'authority', icon: 'authority', title: '分店授权', path: '/authority' })
   return { menus, permissions: [...access] }
 }

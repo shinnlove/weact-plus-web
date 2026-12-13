@@ -20,6 +20,7 @@ import { coupons, createCoupon, stopCoupon, couponRecords, checkCoupon, redeemCo
 import { sharedLedger } from './ledger'
 import { dashboard } from './dashboard'
 import type { Account, MerchantApi, Profile, Scope } from '@weact/api'
+import { branchSession, loginBranch } from './authority'
 import { demoPassword, loginChoices, profileFor, seedLedger, users } from './fixtures'
 import type { Ledger } from './fixtures'
 import { carriers, updateCarriers } from './carriers'
@@ -39,17 +40,53 @@ import {
   visibleProducts,
 } from './inventory'
 
+// 餐饮演示使用独立企业和门店，不继承服装店的菜单、库存或套餐权限。
+const cafe: Profile = {
+  scope: 'subbranch',
+  username: 'cafe.chen',
+  name: '陆青',
+  role: '店长',
+  storeId: 'cafe-jinhua',
+  brand: '山岚咖啡',
+  storeName: '金华店',
+  plan: '餐饮门店',
+  menus: [{ key: 'catering', icon: 'catering', title: '菜单与菜品', path: '/catering' }],
+  permissions: ['cate-store-menu'],
+}
 export const accounts: Record<Scope, Account[]> = {
   admin: loginChoices('admin'),
-  subbranch: loginChoices('subbranch'),
+  subbranch: [
+    ...loginChoices('subbranch'),
+    {
+      username: cafe.username,
+      password: demoPassword,
+      plan: cafe.plan,
+      label: '山岚咖啡 · 金华店 · 陆青',
+    },
+  ],
 }
 
-export function createMockApi(scope: Scope, token: () => string, storage: Storage): MerchantApi {
+export function createMockApi(
+  scope: Scope,
+  token: () => string,
+  storage: Storage,
+): Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'> {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
   function current(permission?: string) {
     const username = storage.getItem(sessionKey(token()))
-    const user = users[scope].find((item) => item.username === username)
+    if (
+      scope === 'subbranch' &&
+      username === cafe.username &&
+      storage.getItem(sessionKey(token()) + ':version') === 'cafe'
+    ) {
+      if (permission && !cafe.permissions.includes(permission)) fail(403, '餐饮账号无此操作权限')
+      return structuredClone(cafe)
+    }
+    const user =
+      scope === 'subbranch' && username
+        ? branchSession(snapshot(), username, storage.getItem(sessionKey(token()) + ':version'))
+        : users[scope].find((item) => item.username === username)
     if (!user) fail(401, '登录已失效，请重新登录')
     if (user.plan === '已过期') fail(403, '品牌服务已过期，请联系管理员续期')
     const actor = profileFor(scope, user)
@@ -71,11 +108,21 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
   return {
     async login(username, password) {
       if (typeof username !== 'string' || !username.trim() || !password) fail(400, '请填写账号和密码')
-      const user = users[scope].find((item) => item.username === username.trim())
-      if (!user || password !== demoPassword) fail(401, '账号或密码不正确，请确认登录入口')
+      if (scope === 'subbranch' && username.trim() === cafe.username) {
+        if (password !== demoPassword) fail(401, '账号或密码不正确，请确认登录入口')
+        const id = crypto.randomUUID()
+        storage.setItem(sessionKey(id), cafe.username)
+        storage.setItem(sessionKey(id) + ':version', 'cafe')
+        return { token: id, profile: structuredClone(cafe) }
+      }
+      const branch =
+        scope === 'subbranch' ? await loginBranch(snapshot(), username.trim(), password) : undefined
+      const user = branch?.user ?? users[scope].find((item) => item.username === username.trim())
+      if (!user || (!branch && password !== demoPassword)) fail(401, '账号或密码不正确，请确认登录入口')
       if (user.plan === '已过期') fail(403, '品牌服务已过期，请联系管理员续期')
       const id = crypto.randomUUID()
       storage.setItem(sessionKey(id), user.username)
+      if (branch?.version) storage.setItem(sessionKey(id) + ':version', branch.version)
       return { token: id, profile: profileFor(scope, user) }
     },
     async me() {
@@ -83,6 +130,7 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     },
     async logout() {
       current()
+      storage.removeItem(sessionKey(token()) + ':version')
       storage.removeItem(sessionKey(token()))
     },
     async dashboard() {
@@ -342,7 +390,8 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     },
     async reset() {
       if (current('movement:create').plan !== 'Ultra') fail(403, '仅 Ultra 演示账号可重置数据')
-      persist(seedLedger())
+      // 服装品牌重置演示数据不能改变另一家企业的菜单。
+      persist({ ...seedLedger(), catering: snapshot().catering })
     },
   }
 }

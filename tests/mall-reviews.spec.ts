@@ -28,7 +28,7 @@ async function complete(page: Page, merchant: Page, online: boolean) {
   await button(page, '确定').click()
   await button(page, '填入演示地址').click()
   const created = page.waitForResponse(
-    (r) => r.url().endsWith('/api/wemall/orders') && r.request().method() === 'POST',
+    (r) => r.request().method() === 'GET' && /\/api\/wemall\/orders\/WM\d+$/.test(r.url()),
   )
   await button(page, '提交订单').click()
   const order: MallOrder = await (await created).json()

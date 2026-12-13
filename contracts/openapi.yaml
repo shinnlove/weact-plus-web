@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 微动 · 云总店、分店后台与微商城
-  version: 1.9.0
+  version: 1.10.0
   description: |
     admin 对应云总店，subbranch 对应分店。登录后使用当前入口签发的令牌。
     wemall 是顾客入口，演示顾客使用 Authorization 请求头中的 Bearer wemall-demo。
@@ -12,8 +12,8 @@ info:
     模拟支付、模拟退款不触发真实资金变动。
     券活动与顾客领取的券使用不同标识，在线结算只提交顾客的券 ID，不传抵扣金额。
     Prism 静态示例默认展示总店。有分店示例的接口可发送请求头
-    `Prefer: example=subbranch`。报价和下单接口可用 `Prefer: example=coupon` 查看优惠示例。
-    `Prefer: example=online` 可查看线上云总店的无导购报价、下单和商品评价示例。
+    `Prefer: example=subbranch`。购物车、报价、提交和邮费管理的微动契约单列于 checkout.yaml。
+    `Prefer: example=online` 可查看线上云总店的无导购商品评价示例。
     静态示例不保存写入，连续操作请使用项目内的有状态 Mock。
 security:
   - bearerAuth: []
@@ -207,35 +207,6 @@ paths:
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Missing' }
-  /api/wemall/quote:
-    post:
-      operationId: mallQuote
-      summary: 按当前商品与配送方式计算报价
-      description: 报价不占用库存或锁券。抵扣仅计算符合条件的商品金额，不抵运费。同一规格只能提交一次，不能混合仅自提与普通配送的商品。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/MallSelection' }
-            examples:
-              customer: { $ref: '#/components/examples/RegularSelection' }
-              coupon: { $ref: '#/components/examples/CouponSelection' }
-              online: { $ref: '#/components/examples/OnlineSelection' }
-      responses:
-        '200':
-          description: 按当前商品与配送方式计算报价
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/MallQuote' }
-              examples:
-                customer: { $ref: '#/components/examples/RegularQuote' }
-                coupon: { $ref: '#/components/examples/CouponQuote' }
-                online: { $ref: '#/components/examples/OnlineQuote' }
-        '400': { $ref: '#/components/responses/Invalid' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/Missing' }
-        '409': { $ref: '#/components/responses/Conflict' }
   /api/wemall/orders:
     get:
       operationId: mallOrders
@@ -251,34 +222,6 @@ paths:
               examples:
                 customer: { $ref: '#/components/examples/MallOrders' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-    post:
-      operationId: mallSubmit
-      summary: 按报价提交订单
-      description: 首次提交使用新的 requestId，并原样携带报价返回的 quoteKey。重复提交同一请求沿用原请求号。提交时重新核对券和库存。用券订单提交成功后锁券，支付后核销。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/MallCheckout' }
-            examples:
-              customer: { $ref: '#/components/examples/RegularCheckout' }
-              coupon: { $ref: '#/components/examples/CouponCheckout' }
-              online: { $ref: '#/components/examples/OnlineCheckout' }
-      responses:
-        '200':
-          description: 按报价提交订单
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/MallOrder' }
-              examples:
-                customer: { $ref: '#/components/examples/MallUnpaid' }
-                coupon: { $ref: '#/components/examples/CouponOrder' }
-                online: { $ref: '#/components/examples/OnlineOrder' }
-        '400': { $ref: '#/components/responses/Invalid' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/Missing' }
-        '409': { $ref: '#/components/responses/Conflict' }
   /api/wemall/orders/{id}:
     parameters:
       - $ref: '#/components/parameters/MallOrderId'
@@ -4619,87 +4562,6 @@ components:
         skus:
           type: array
           items: { $ref: '#/components/schemas/MallSku' }
-    MallItems:
-      type: array
-      minItems: 1
-      maxItems: 50
-      uniqueItems: true
-      description: 同一规格须合并为一行，数量按件计。金额由服务端计算。
-      items:
-        type: object
-        additionalProperties: false
-        required: [productId, skuId, quantity]
-        properties:
-          productId: { type: string, minLength: 1, maxLength: 80 }
-          skuId: { type: string, minLength: 1, maxLength: 80 }
-          quantity: { type: integer, minimum: 1, maximum: 99 }
-    MallSelection:
-      type: object
-      description: online 仅支持快递，guideId 必须为空字符串。
-      not:
-        properties: { storeId: { enum: [online] } }
-        anyOf:
-          - properties: { guideId: { minLength: 1 } }
-          - properties: { deliveryMethod: { enum: [pickup] } }
-      additionalProperties: false
-      required: [storeId, guideId, deliveryMethod, items]
-      properties:
-        storeId: { type: string, minLength: 1, maxLength: 80 }
-        guideId: { type: string, maxLength: 80, description: 无导购时传空字符串 }
-        deliveryMethod: { type: string, enum: [express, pickup] }
-        items: { $ref: '#/components/schemas/MallItems' }
-        couponId: { $ref: '#/components/schemas/TicketId' }
-      example: &regularSelection
-        storeId: jinhua
-        guideId: jinhua-1
-        deliveryMethod: express
-        items: &mallItems
-          - { productId: SC-26103, skuId: SC-26103-OT-M, quantity: 1 }
-    QuoteKey:
-      type: string
-      minLength: 1
-      maxLength: 20000
-      description: 报价返回的快照。下单时原样回传，实际金额与库存由服务端再次核对。
-    MallCheckout:
-      type: object
-      description: online 仅支持快递，guideId 必须为空字符串。
-      not:
-        properties: { storeId: { enum: [online] } }
-        anyOf:
-          - properties: { guideId: { minLength: 1 } }
-          - properties: { deliveryMethod: { enum: [pickup] } }
-      additionalProperties: false
-      required: [storeId, guideId, deliveryMethod, items, requestId, quoteKey, receiver, phone, address]
-      properties:
-        storeId: { type: string, minLength: 1, maxLength: 80 }
-        guideId: { type: string, maxLength: 80, description: 无导购时传空字符串 }
-        deliveryMethod: { type: string, enum: [express, pickup] }
-        items: { $ref: '#/components/schemas/MallItems' }
-        couponId: { $ref: '#/components/schemas/TicketId' }
-        requestId:
-          { type: string, pattern: '^[A-Za-z0-9_-]{8,80}$', description: 同一次提交的重试沿用原请求号 }
-        quoteKey: { $ref: '#/components/schemas/QuoteKey' }
-        receiver: { type: string, minLength: 1, maxLength: 40 }
-        phone: { type: string, pattern: '^1[3-9][0-9]{9}$' }
-        address: { type: string, maxLength: 180, description: 自提时可传空字符串 }
-        buyerNote: { type: string, maxLength: 200 }
-      oneOf:
-        - properties:
-            deliveryMethod: { type: string, enum: [express] }
-            address: { type: string, minLength: 1 }
-        - properties:
-            deliveryMethod: { type: string, enum: [pickup] }
-      example: &regularCheckout
-        requestId: mall-demo-0001
-        quoteKey: '["jinhua","jinhua-1","jinhua-1",1,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
-        storeId: jinhua
-        guideId: jinhua-1
-        deliveryMethod: express
-        items: *mallItems
-        receiver: 许宁
-        phone: '13900000001'
-        address: 浙江省金华市婺城区示例路1号
-        buyerNote: 工作日送货
     MallOrderLine:
       type: object
       additionalProperties: false
@@ -4715,51 +4577,6 @@ components:
         quantity: { type: integer, minimum: 1 }
         unitPrice: { type: number }
         rewardPoints: { type: integer, minimum: 0 }
-    MallQuote:
-      type: object
-      additionalProperties: false
-      required: [subtotal, freight, payable, rewardPoints, items, quoteKey]
-      properties:
-        coupon: { $ref: '#/components/schemas/CouponDiscount' }
-        couponOptions:
-          type: array
-          description: 给出每张候选券的试算抵扣额或不可用原因
-          items:
-            type: object
-            additionalProperties: false
-            required: [id]
-            properties:
-              id: { $ref: '#/components/schemas/TicketId' }
-              amount: { $ref: '#/components/schemas/PositiveAmount' }
-              unavailable: { type: string, minLength: 1 }
-            oneOf:
-              - required: [amount]
-              - required: [unavailable]
-        subtotal: { type: number }
-        freight: { type: number }
-        payable: { type: number, description: 商品金额加运费再减去优惠券抵扣额 }
-        rewardPoints: { type: integer, minimum: 0 }
-        items:
-          type: array
-          items: { $ref: '#/components/schemas/MallOrderLine' }
-        quoteKey: { $ref: '#/components/schemas/QuoteKey' }
-      example: &regularQuote
-        subtotal: 1299
-        freight: 0
-        payable: 1299
-        rewardPoints: 20
-        quoteKey: '["jinhua","jinhua-1","jinhua-1",1,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
-        items: &mallOrderItems
-          - productId: SC-26103
-            code: SC-26103
-            name: 双面羊毛大衣
-            image: *coverExample
-            skuId: SC-26103-OT-M
-            color: 燕麦棕
-            size: M
-            quantity: 1
-            unitPrice: 1299
-            rewardPoints: 20
     MallOrder:
       type: object
       not:
@@ -5070,6 +4887,8 @@ components:
             'product:import',
             'product:recycle',
             'order:cancel',
+            'directory:manage',
+            'authority:manage',
             'carrier:manage',
             'refund:review',
             'coupon:manage',
@@ -5092,6 +4911,7 @@ components:
             children:
               - { key: orders, title: 全部订单, path: /orders }
               - { key: refunds, title: 退款审核, path: /refunds }
+              - { key: postage, title: 邮费模板, path: /postage }
               - { key: carriers, title: 常用快递公司, path: /carriers }
           - { key: coupons, title: 优惠券管理, icon: coupons, path: /coupons }
           - key: membership
@@ -5107,6 +4927,8 @@ components:
           - { key: support, title: 在线客服, icon: support, path: /support }
           - { key: reviews, title: 评价管理, icon: reviews, path: /reviews }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
+          - { key: branches, title: 分店管理, icon: branches, path: /branches }
+          - { key: authority, title: 分店授权, icon: authority, path: /authority }
     BranchProfile:
       value: &branchProfile
         scope: subbranch
@@ -5549,7 +5371,17 @@ components:
         paymentMethod: 未支付
         logistics: null
         rewardPoints: 20
-        items: *mallOrderItems
+        items: &mallOrderItems
+          - productId: SC-26103
+            code: SC-26103
+            name: 双面羊毛大衣
+            image: *coverExample
+            skuId: SC-26103-OT-M
+            color: 燕麦棕
+            size: M
+            quantity: 1
+            unitPrice: 1299
+            rewardPoints: 20
     MallCancelled:
       value:
         id: WM202612130001
@@ -5870,45 +5702,6 @@ components:
         history:
           - *applicationEvent
           - { at: '2026-12-13T04:10:00Z', operator: 林月 · 品牌运营, message: 商家同意整单撤销 }
-    RegularSelection:
-      value: *regularSelection
-    RegularQuote:
-      value: *regularQuote
-    RegularCheckout:
-      value: *regularCheckout
-
-    CouponSelection:
-      value:
-        storeId: jinhua
-        guideId: jinhua-1
-        deliveryMethod: express
-        items: *mallItems
-        couponId: T-0001
-    CouponQuote:
-      value:
-        subtotal: 1299
-        freight: 0
-        coupon: &couponApplied { id: T-0001, name: 金华店冬装满减券, amount: 50 }
-        couponOptions:
-          - { id: T-0001, amount: 50 }
-          - { id: T-0002, unavailable: 此券仅限门店核销 }
-        payable: 1249
-        rewardPoints: 20
-        quoteKey: &couponKey '["jinhua","jinhua-1","jinhua-1",1,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]],["T-0001",5000]]'
-        items: *mallOrderItems
-    CouponCheckout:
-      value:
-        requestId: mall-demo-0002
-        quoteKey: *couponKey
-        storeId: jinhua
-        guideId: jinhua-1
-        deliveryMethod: express
-        items: *mallItems
-        couponId: T-0001
-        receiver: 许宁
-        phone: '13900000001'
-        address: 浙江省金华市婺城区示例路1号
-        buyerNote: 工作日送货
     CouponOrder:
       value:
         id: WM202612130002
@@ -5929,7 +5722,7 @@ components:
         subtotal: 1299
         freight: 0
         adjustment: 0
-        coupon: *couponApplied
+        coupon: { id: T-0001, name: 金华店冬装满减券, amount: 50 }
         payable: 1249
         paidAmount: 0
         paymentMethod: 未支付
@@ -6513,32 +6306,6 @@ components:
         reply: 感谢反馈，期待您再次光临。
         repliedAt: '2026-12-14T12:33:00Z'
 
-    OnlineSelection:
-      value:
-        storeId: online
-        guideId: ''
-        deliveryMethod: express
-        items: *mallItems
-    OnlineQuote:
-      value:
-        subtotal: 1299
-        freight: 0
-        payable: 1299
-        rewardPoints: 20
-        quoteKey: &onlineQuoteKey '["online","","",0,"express",0,[["SC-26103","SC-26103-OT-M",1,1299,20]]]'
-        items: *mallOrderItems
-    OnlineCheckout:
-      value:
-        requestId: mall-demo-0003
-        quoteKey: *onlineQuoteKey
-        storeId: online
-        guideId: ''
-        deliveryMethod: express
-        items: *mallItems
-        receiver: 许宁
-        phone: '13900000001'
-        address: 浙江省金华市婺城区示例路1号
-        buyerNote: 工作日送货
     OnlineOrder:
       value:
         id: WM202612130003

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue'
+import { watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { House, LayoutGrid, ShoppingBag, UserRound, X, Check, Store } from '@lucide/vue'
 import { Popup as VanPopup } from 'vant'
@@ -15,7 +15,14 @@ const tabs = [
   { name: '购物车', path: '/cart', icon: ShoppingBag },
   { name: '我的', path: '/me', icon: UserRound },
 ]
-onMounted(shop.start)
+// 门店查询可直接从品牌入口打开，无需先读旧版商品、购物车接口。
+watch(
+  () => route.meta.directory,
+  (directory) => {
+    if (!directory && !shop.ready && !shop.loading) void shop.start()
+  },
+  { immediate: true },
+)
 watch(
   () => route.path,
   () => {
@@ -24,8 +31,9 @@ watch(
 )
 </script>
 <template>
+  <RouterView v-if="route.meta.directory" :key="route.fullPath" />
   <Notice
-    v-if="!shop.ready"
+    v-else-if="!shop.ready"
     :busy="shop.loading || !shop.failure"
     title="店铺暂时无法加载"
     :hint="shop.failure"
@@ -70,6 +78,9 @@ watch(
         <Store :size="19" /><span class="stretch">{{ store.name }}</span
         ><Check v-if="shop.storeId === store.id" :size="19" />
       </button>
+      <RouterLink class="pick row" :to="{ path: '/stores', query: { eid: route.query.eid } }"
+        ><Store :size="19" /> 查看所有实体门店与地址</RouterLink
+      >
       <p v-if="shop.failure" class="failure">{{ shop.failure }}</p>
     </VanPopup>
   </template>

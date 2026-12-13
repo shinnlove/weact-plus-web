@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import type { CouponWallet, MallQuote, MallSelection } from '@weact/api'
+import { quoteBody, discount } from './pricing'
 import { api, useShop } from './shop'
 import { errorText } from './format'
 
@@ -20,13 +21,26 @@ export function useWallet(checkout?: MallSelection) {
     loading.value = true
     failure.value = ''
     try {
-      const [data, quote] = await Promise.all([
-        api.wallet(storeId),
-        checkout ? api.quote({ ...checkout, couponId: undefined }) : undefined,
-      ])
+      const data = await api.wallet(storeId)
+      const offers = checkout
+        ? await Promise.all(
+            data.tickets
+              .filter((t) => t.status === 'available')
+              .map(async ({ id }) => {
+                try {
+                  return {
+                    id,
+                    amount: discount(await api.trade.quote(storeId, quoteBody(checkout, id))),
+                  }
+                } catch (e) {
+                  return { id, unavailable: errorText(e) }
+                }
+              }),
+          )
+        : []
       if (disposed) return
       wallet.value = data
-      options.value = quote?.couponOptions || []
+      options.value = offers
       return data
     } catch (e) {
       failure.value = errorText(e)

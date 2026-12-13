@@ -36,7 +36,7 @@ const skus = computed(() => product.value?.skus || [])
 const colors = computed(() => [...new Set(skus.value.map((s) => s.color))])
 const options = computed(() => skus.value.filter((s) => s.color === color.value))
 const selected = computed(() => options.value.find((s) => s.size === size.value))
-const max = computed(() => Math.min(selected.value?.stock || 0, 99))
+const max = computed(() => selected.value?.stock || 0)
 const related = computed(() =>
   shop.products
     .filter((p) => p.id !== product.value?.id && p.category === product.value?.category)
@@ -73,16 +73,26 @@ watch(color, () => {
 watch(selected, () => {
   quantity.value = 1
 })
-function confirm() {
+const adding = ref(false)
+async function confirm() {
+  if (adding.value) return
   const p = product.value
   const sku = selected.value
   if (!p || !sku || !dialog.value || quantity.value < 1 || quantity.value > max.value) return
-  if (dialog.value === 'cart') {
-    if (!shop.add(p, sku.id, quantity.value)) return
-    showToast('已加入购物车')
-  } else {
-    shop.checkout([{ productId: p.id, skuId: sku.id, quantity: quantity.value }], false)
-    router.push('/checkout')
+  adding.value = true
+  const direct = dialog.value !== 'cart'
+  try {
+    const row = await shop.add(p, sku.id, quantity.value)
+    if (!row) return
+    if (direct) {
+      shop.checkout([row], false)
+      router.push('/checkout')
+    } else showToast('已加入购物车')
+  } catch (e) {
+    showToast(errorText(e))
+    return
+  } finally {
+    adding.value = false
   }
   quantity.value = 1
   dialog.value = ''

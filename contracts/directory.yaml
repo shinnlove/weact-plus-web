@@ -1,0 +1,482 @@
+openapi: 3.0.3
+info:
+  title: 微动分店档案与门店查询
+  version: '12'
+  description: weact-plus 0682b6a。请求携带浏览器会话，写操作先读取 auth/status。仅描述本版使用的字段。
+paths:
+  /auth/status:
+    get:
+      operationId: session
+      responses:
+        '200':
+          description: 当前会话
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  csrfToken:
+                    type: string
+                    nullable: true
+                required:
+                  - authenticated
+  /Admin/SubbranchRequest/readSubbranches:
+    post:
+      operationId: readSubbranches
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                page:
+                  type: integer
+                rows:
+                  type: integer
+                searchcondition:
+                  type: string
+                searchcontent:
+                  type: string
+                sort:
+                  type: string
+                order:
+                  type: string
+      responses:
+        '200':
+          description: 商户分店分页，包括停业档案
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  rows:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Shop'
+                required:
+                  - total
+                  - rows
+        default:
+          description: HTTP 400 入参错误，401/403 会话或授权失败，404 门店不可见，415 媒体类型错误
+  /Admin/SubbranchRequest/addSubbranchConfirm:
+    post:
+      operationId: addSubbranchConfirm
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Form'
+                - type: object
+                  properties:
+                    sn:
+                      type: string
+                  required:
+                    - sn
+      responses:
+        '200':
+          description: 新增返回 sid，编辑只返回 status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                  sid:
+                    type: string
+                required:
+                  - status
+                  - sid
+        default:
+          description: HTTP 400 入参错误，401/403 会话或授权失败，404 门店不可见，415 媒体类型错误
+  /Admin/SubbranchRequest/editSubbranchConfirm:
+    post:
+      operationId: editSubbranchConfirm
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Form'
+                - type: object
+                  properties:
+                    sid:
+                      type: string
+                  required:
+                    - sid
+      responses:
+        '200':
+          description: 新增返回 sid，编辑只返回 status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                  sid:
+                    type: string
+                required:
+                  - status
+        default:
+          description: HTTP 400 入参错误，401/403 会话或授权失败，404 门店不可见，415 媒体类型错误
+  /Admin/SubbranchRequest/closeSubbranch:
+    post:
+      operationId: closeSubbranch
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                sid:
+                  type: string
+                closed:
+                  type: integer
+                  enum:
+                    - 0
+                    - 1
+              required:
+                - sid
+      responses:
+        '200':
+          description: 0 营业，1 停业。页面明确提交目标值
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                  closed_status:
+                    type: integer
+                required:
+                  - status
+                  - closed_status
+        default:
+          description: HTTP 400 入参错误，401/403 会话或授权失败，404 门店不可见，415 媒体类型错误
+  /Admin/SubbranchRequest/subImgUpload:
+    post:
+      operationId: subImgUpload
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+                - file
+      responses:
+        '200':
+          description: 仅传一张图片，错误码 10001 时 data 为空数组
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  errCode:
+                    type: integer
+                  errMsg:
+                    type: string
+                  data:
+                    oneOf:
+                      - type: object
+                        properties:
+                          imgId:
+                            type: string
+                          uploadpath:
+                            type: string
+                          nowifipath:
+                            type: string
+                          wifipath:
+                            type: string
+                        required:
+                          - imgId
+                          - uploadpath
+                          - nowifipath
+                          - wifipath
+                      - type: array
+                        items:
+                          type: string
+                        maxItems: 0
+                required:
+                  - errCode
+                  - errMsg
+        default:
+          description: HTTP 400 入参错误，401/403 会话或授权失败，404 门店不可见，415 媒体类型错误
+  /WeMall/Store/querySubbranch:
+    get:
+      operationId: querySubbranch
+      parameters:
+        - name: eid
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: nextstart
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: longitude
+          in: query
+          required: false
+          schema:
+            type: number
+        - name: latitude
+          in: query
+          required: false
+          schema:
+            type: number
+      responses:
+        '200':
+          description: 0 成功，10002 坐标异常，10004 无可见门店。坐标成对传入，按偏移每次最多返回 50 条。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  errCode:
+                    type: integer
+                  errMsg:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Position'
+                required:
+                  - errCode
+                  - errMsg
+        default:
+          description: 会话或请求失败
+  /WeMall/Store/storeDetail:
+    get:
+      operationId: storeDetail
+      parameters:
+        - name: eid
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: sid
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 0 成功，10002 坐标异常，10004 无可见门店。坐标成对传入，按偏移每次最多返回 50 条。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  errCode:
+                    type: integer
+                  errMsg:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/Detail'
+                required:
+                  - errCode
+                  - errMsg
+        default:
+          description: 会话或请求失败
+components:
+  schemas:
+    Form:
+      type: object
+      properties:
+        sn:
+          type: string
+        sc:
+          type: string
+        ct:
+          type: string
+        sm:
+          type: string
+        sp:
+          type: string
+        prov:
+          type: string
+        city:
+          type: string
+        area:
+          type: string
+        addr:
+          type: string
+        sd:
+          type: string
+        lngx:
+          type: string
+        laty:
+          type: string
+        lop:
+          type: string
+        sip:
+          type: string
+        sid:
+          type: string
+    Shop:
+      type: object
+      properties:
+        subbranch_id:
+          type: string
+        subbranch_name:
+          type: string
+        subbranch_address:
+          type: string
+        image_path:
+          type: string
+        longitude:
+          type: string
+          nullable: true
+        latitude:
+          type: string
+          nullable: true
+        manager:
+          type: string
+        contact_number:
+          type: string
+        subbranch_code:
+          type: string
+        province:
+          type: string
+        city:
+          type: string
+        county:
+          type: string
+        signs_path:
+          type: string
+        subbranch_description:
+          type: string
+        subbranch_brand:
+          type: string
+        longtitude:
+          type: string
+        subbranch_type:
+          type: integer
+          nullable: true
+        closed_status:
+          type: integer
+          enum:
+            - 0
+            - 1
+      required:
+        - subbranch_id
+        - subbranch_name
+        - closed_status
+    Position:
+      type: object
+      properties:
+        subbranch_id:
+          type: string
+        subbranch_name:
+          type: string
+        subbranch_address:
+          type: string
+        image_path:
+          type: string
+        longitude:
+          type: string
+          nullable: true
+        latitude:
+          type: string
+          nullable: true
+        distance:
+          type: number
+          nullable: true
+          description: 米，传入有效坐标时按距离升序
+      required:
+        - subbranch_id
+        - subbranch_name
+    Detail:
+      type: object
+      properties:
+        store:
+          type: object
+          properties:
+            subbranch_id:
+              type: string
+            subbranch_name:
+              type: string
+            subbranch_address:
+              type: string
+            image_path:
+              type: string
+            subbranch_brand:
+              type: string
+            subbranch_description:
+              type: string
+          required:
+            - subbranch_id
+            - subbranch_name
+        guidelist:
+          type: array
+          items:
+            type: object
+            properties:
+              guide_id:
+                type: string
+              guide_name:
+                type: string
+              nickname:
+                type: string
+            required:
+              - guide_id
+        myguide:
+          type: array
+          items:
+            type: string
+        productlist:
+          type: array
+          items:
+            type: object
+      required:
+        - store
+        - guidelist
+        - myguide
+        - productlist

@@ -417,6 +417,9 @@
       .feature .label span.wemall {
         color: #455f9c;
       }
+      .feature .label span.cateindustry {
+        color: #86452b;
+      }
       .feature .label span:before {
         content: '';
         width: 6px;
@@ -505,6 +508,9 @@
         font-weight: 600;
       }
       @media (max-width: 1080px) {
+        .cate-name {
+          display: none;
+        }
         .grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
@@ -618,6 +624,9 @@
           font-size: 10px;
         }
         .chips {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          width: 100%;
           gap: 2px;
         }
         .chips button {
@@ -693,6 +702,9 @@
       <nav aria-label="切换演示应用">
         <button id="home" aria-pressed="true">功能总览</button>
         <button data-app="wemall">WeMall 商城</button>
+        <button data-app="cateindustry" title="CateIndustry 餐饮 H5">
+          <span class="cate-name">CateIndustry </span>餐饮 H5
+        </button>
         <button data-app="admin">云总店</button>
         <button data-app="subbranch">分店</button>
       </nav>
@@ -711,7 +723,7 @@
         <section class="hero">
           <div class="eyebrow" id="badge"></div>
           <h1>微动 · 功能总览</h1>
-          <p>从选购、履约到会员服务，切换顾客、云总店和分店，体验同一笔交易。</p>
+          <p>体验服装商城的选购与履约，或切换到咖啡店，查看顾客菜单和分店供应。</p>
           <button id="practice" class="action">
             按场景体验
             <svg
@@ -751,7 +763,9 @@
             </div>
             <div id="cards"></div>
             <div id="empty" hidden>
-              没有找到匹配的功能。试试「商品」或「积分」。<button class="action">查看全部功能</button>
+              没有找到匹配的功能。试试「商品」「积分」或「咖啡」。<button class="action">
+                查看全部功能
+              </button>
             </div>
           </div>
         </div>
@@ -764,7 +778,7 @@
         <button id="close" aria-label="关闭指南">×</button>
       </div>
       <p>
-        选一条路线，每完成一步再点「下一步」。首次进入后台用预填账号登录，默认分店为浙江金华店。顶部切换应用可保留当前页。
+        每完成一步再点「下一步」。服装店使用预填账号，山岚咖啡使用 cafe.chen。切换身份请先退出当前分店。
       </p>
       <div id="journeys"></div>
       <p>

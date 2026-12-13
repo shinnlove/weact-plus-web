@@ -5,6 +5,9 @@ import App from './App.vue'
 // 本应用只编译自身拥有的业务页面。服务端菜单只能启用已登记的路由。
 void start('admin', App, {
   '/dashboard': Dashboard,
+  '/authority': () => import('./pages/Authority.vue'),
+  '/branches': () => import('./pages/Branches.vue'),
+  '/postage': () => import('./pages/Postage.vue'),
   '/carriers': () => import('./pages/Carriers.vue'),
   '/orders': () => import('./pages/Orders.vue'),
   '/refunds': () => import('@weact/ui/RefundTable.vue'),

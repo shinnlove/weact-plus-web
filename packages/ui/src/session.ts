@@ -52,6 +52,7 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
     }
   }
   const api = createClient(scope, {
+    mock: __WEACT_BACKEND__ !== 'api',
     token: () => store.token,
     adapter,
     baseURL: __WEACT_BACKEND__ === 'api' ? import.meta.env.VITE_API_BASE_URL : undefined,

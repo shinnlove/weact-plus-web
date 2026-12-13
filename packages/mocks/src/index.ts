@@ -1,3 +1,11 @@
+import { branchMenu, customerMenu } from './catering'
+import { authority, services } from './authority'
+import { manageDirectory, customerDirectory, shopUpload } from './directory'
+import { addresses } from './addresses'
+import { customerId } from './mall'
+import { trade } from './trade'
+import { postage } from './postage'
+import { fail } from './inventory'
 import { handleMall } from './mall'
 import { sharedLedger } from './ledger'
 import { AxiosError, type AxiosAdapter } from 'axios'
@@ -5,16 +13,22 @@ import type { MerchantApi, Scope } from '@weact/api'
 import { createMockApi } from './engine'
 export { accounts } from './engine'
 
-export type MockScope = Scope | 'wemall'
+export type MockScope = Scope | 'wemall' | 'cateindustry'
 
 interface MockRequest {
   method: string
   path: string
   authorization?: string | null
+  csrf?: string
+  contentType?: string
+  form?: FormData
   body?: string
 }
 
-async function route(api: MerchantApi, { method, path, body }: MockRequest) {
+async function route(
+  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'>,
+  { method, path, body }: MockRequest,
+) {
   const data = body ? JSON.parse(body) : {}
   switch (method.toUpperCase() + ' ' + path) {
     case 'POST /login':
@@ -174,17 +188,177 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
   try {
     const token = req.authorization?.match(/^Bearer (.+)$/)?.[1] || ''
     const run = async () => {
+      const methodName = req.method.toUpperCase()
+      if (scope === 'cateindustry') {
+        const publicRoute = /^\/CateIndustry\/(MenuView\/menu|CateView\/cateShow2)(?:\?(.*))?$/.exec(
+          req.path,
+        )
+        if (!publicRoute) fail(404, '未找到餐饮入口')
+        if (methodName !== 'GET') fail(405, '请求方法不匹配')
+        return customerMenu(
+          sharedLedger(storage).snapshot(),
+          publicRoute[1].split('/')[1],
+          new URLSearchParams(publicRoute[2]),
+        )
+      }
+      const springPath = /^\/(Home|WeMall|Admin|Subbranch)\//.test(req.path)
+      if (springPath || req.path === '/auth/status') {
+        const lookup = req.path.match(/^\/WeMall\/Store\/(querySubbranch|storeDetail)\?(.*)$/)
+        if (scope === 'wemall' && methodName === 'GET' && lookup) {
+          const query = new URLSearchParams(lookup[2])
+          if (!query.has('eid') || (lookup[1] === 'storeDetail' && !query.has('sid')))
+            fail(400, '缺少企业或门店参数')
+          return customerDirectory(
+            sharedLedger(storage).snapshot(),
+            lookup[1],
+            query,
+            token === 'wemall-demo' ? customerId : '',
+          )
+        }
+        const profile =
+          scope === 'wemall' ? undefined : await createMockApi(scope, () => token, storage).me()
+        if (!profile && token !== 'wemall-demo') fail(401, '请先登录')
+        const csrfToken = 'mock-csrf-' + scope
+        if (req.path === '/auth/status' && methodName === 'GET')
+          return {
+            authenticated: true,
+            csrfToken,
+            role: profile ? (scope === 'admin' ? 'MERCHANT' : 'BRANCH') : 'CUSTOMER',
+            userId: profile?.username ?? 'demo-customer',
+            tenantId: profile?.storeId === 'cafe-jinhua' ? 'demo-cafe' : 'demo',
+            branchId: profile?.storeId ?? null,
+          }
+        if (methodName === 'POST' && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
+        const { snapshot, persist } = sharedLedger(storage)
+        const db = snapshot()
+        if (req.path.startsWith('/Subbranch/CateMenu/')) {
+          if (
+            scope !== 'subbranch' ||
+            !profile ||
+            profile.storeId !== 'cafe-jinhua' ||
+            !profile.permissions.includes('cate-store-menu')
+          )
+            fail(403, '门店未开通菜单管理')
+          const op = req.path.slice('/Subbranch/CateMenu/'.length)
+          if (!['read', 'open', 'category', 'dish', 'shelf', 'supply'].includes(op))
+            fail(404, '未找到菜单操作')
+          if (methodName !== (op === 'read' ? 'GET' : 'POST')) fail(405, '请求方法不匹配')
+          if (
+            methodName === 'POST' &&
+            req.contentType?.split(';')[0] !== 'application/x-www-form-urlencoded'
+          )
+            fail(415, '请求格式不匹配')
+          const result = branchMenu(
+            db,
+            op,
+            Object.fromEntries(new URLSearchParams(req.body)),
+            profile.storeId,
+          )
+          if (methodName === 'POST') persist(db)
+          return result
+        }
+        if (req.path === '/Admin/Enterprise/main' && methodName === 'GET') {
+          if (scope !== 'admin' || !profile) fail(403, '仅云总店可查询企业菜单')
+          return services(db, profile)
+        }
+        if (req.path.startsWith('/Admin/SubbranchAuthorizeRequest/') && methodName === 'POST') {
+          if (
+            scope !== 'admin' ||
+            !profile?.permissions.includes('authority:manage') ||
+            !profile.permissions.includes('directory:manage')
+          )
+            fail(403, '无权管理分店账号')
+          if (req.contentType?.split(';')[0] !== 'application/x-www-form-urlencoded')
+            fail(415, '请求格式不匹配')
+          const op = req.path.split('/').pop()!
+          const result = await authority(db, op, Object.fromEntries(new URLSearchParams(req.body)))
+          if ('errCode' in result && result.errCode === 0) persist(db)
+          return result
+        }
+        if (req.path.startsWith('/Admin/SubbranchRequest/') && methodName === 'POST') {
+          if (scope !== 'admin' || !profile?.permissions.includes('directory:manage'))
+            fail(403, '无权管理该品牌的分店')
+          const op = req.path.split('/').pop()!
+          if (op === 'subImgUpload') return shopUpload(req.form)
+          const json = op === 'addSubbranchConfirm' || op === 'editSubbranchConfirm'
+          if (
+            req.contentType?.split(';')[0] !==
+            (json ? 'application/json' : 'application/x-www-form-urlencoded')
+          )
+            fail(415, '请求格式不匹配')
+          const result = manageDirectory(
+            db,
+            op,
+            json ? JSON.parse(req.body || '{}') : Object.fromEntries(new URLSearchParams(req.body)),
+          )
+          if (!['readSubbranches', 'searchSubbranch'].includes(op)) persist(db)
+          return result
+        }
+        if (methodName === 'POST') {
+          const expected =
+            req.path.endsWith('/OrderRequest/quote') || req.path === '/WeMall/OrderRequest/orderConfirm'
+              ? 'application/json'
+              : 'application/x-www-form-urlencoded'
+          if (req.contentType?.split(';')[0] !== expected) fail(415, '请求格式不匹配')
+        }
+        if (req.path.startsWith('/Admin/OrderManageRequest/') && methodName === 'POST') {
+          if (scope !== 'admin' || !profile?.permissions.includes('order:write'))
+            fail(403, '当前账号无此操作权限')
+          const op = req.path.split('/').pop()!
+          const result = postage(db, op, Object.fromEntries(new URLSearchParams(req.body)))
+          if (!['read', 'getModeDetail'].includes(op)) persist(db)
+          return result
+        }
+        if (scope !== 'wemall') fail(403, '请使用顾客身份')
+        if (req.path === '/WeMall/CustomerCenter/queryDelivery' && methodName === 'POST') {
+          const start = Number(new URLSearchParams(req.body).get('nextstart') || 0)
+          const all = addresses(db, customerId)
+          const deliverylist = all.slice(start, start + 10).map((a) => ({
+            deliveryinfo_id: a.id,
+            customer_id: customerId,
+            receive_person: a.receiver,
+            contact_number: a.phone,
+            province: a.province,
+            city: a.city,
+            region: a.district,
+            receive_address: a.detail,
+            default_selected: Number(a.isDefault),
+            add_time: '',
+            latest_modify: '',
+            jsoninfo: '',
+          }))
+          return {
+            errCode: 0,
+            errMsg: 'ok',
+            nextstart: start + deliverylist.length,
+            totalcount: all.length,
+            data: { deliverylist },
+          }
+        }
+        if (!(
+          (methodName === 'GET' && /^\/(Home|WeMall)\/Cart\/cartView(\?|$)/.test(req.path)) ||
+          (methodName === 'POST' &&
+            /^\/(Home|WeMall)\/(CartRequest\/(addCart|updateCart|deleteCart)|OrderRequest\/(quote|orderConfirm))$/.test(
+              req.path,
+            ))
+        ))
+          fail(404, '未找到该接口')
+        const reply = trade(db, req.path, req.body || '')
+        if (reply.errCode === 0 && methodName === 'POST' && !req.path.endsWith('/quote')) persist(db)
+        return reply
+      }
       if (scope !== 'wemall')
         return route(
           createMockApi(scope, () => token, storage),
           req,
         )
       const method = req.method.toUpperCase()
+
       const data = req.body ? JSON.parse(req.body) : {}
       const { snapshot, persist } = sharedLedger(storage)
       const db = snapshot()
       const result = handleMall(db, method, req.path, data, token)
-      if (method !== 'GET' && req.path !== '/quote') persist(db)
+      if (method !== 'GET') persist(db)
       return result
     }
     // Serialize writers from different tabs on the joint preview origin.
@@ -208,7 +382,9 @@ export function offlineAdapter(scope: MockScope): AxiosAdapter {
         method: config.method || 'GET',
         path: config.url || '/',
         authorization: config.headers.Authorization?.toString(),
-        body: config.data,
+        csrf: config.headers.get('X-CSRF-Token')?.toString(),
+        contentType: config.headers.get('Content-Type')?.toString(),
+        ...(config.data instanceof FormData ? { form: config.data } : { body: config.data }),
       },
       localStorage,
     )

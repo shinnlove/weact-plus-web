@@ -53,11 +53,13 @@ const icons = [
   'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4z M14 6v2m0 3v2m0 3v2',
   'M5 21v-2a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0',
   'M3 4h18v14H9l-5 4v-4H3z M8 9h8 M8 13h5',
+  'M3 8h14v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z M17 9h2a3 3 0 0 1 0 6h-2 M6 3v2m4-2v2m4-2v2 M3 22h15',
 ]
 function layout() {
-  $('#resize').hidden = active !== 'wemall'
+  const mobile = active === 'wemall' || active === 'cateindustry'
+  $('#resize').hidden = !mobile
   $('#resize').textContent = narrow ? '宽屏' : '手机宽度'
-  main.classList.toggle('phone', active === 'wemall' && narrow)
+  main.classList.toggle('phone', mobile && narrow)
   $('#refresh').hidden = !active
   $('#home').setAttribute('aria-pressed', String(!active))
   for (const tab of appTabs) tab.setAttribute('aria-pressed', String(tab.dataset.app === active))
@@ -139,7 +141,7 @@ for (const [index, [title]] of sections.entries()) {
 $('aside').append(
   node(
     'div',
-    '首次进入后台请用预填账号登录。默认 Ultra 权限可浏览全部已开放菜单。切换身份时请先退出当前账号。',
+    '服装店使用预填账号。咖啡店请用 cafe.chen 登录分店后台。切换门店身份时请先退出当前账号。',
     'note',
   ),
 )
@@ -166,7 +168,7 @@ function render() {
   const visible = filtered.filter(([title]) => !area || area === title)
   // 首页优先展示本批新增入口。检索结果连续排列，避免稀疏分组。
   const flat = visible.flatMap(([, items]) => items)
-  const fresh = flat.filter((row) => row[4]).sort((a, b) => a[4].localeCompare(b[4]))
+  const fresh = flat.filter((row) => row[4]).sort((a, b) => b[4].localeCompare(a[4]))
   const display = area
     ? visible
     : input.value.trim()
