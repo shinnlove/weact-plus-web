@@ -1,3 +1,4 @@
+import { hasOpenRedemption } from './redemptions'
 import type { MoveInput, Movement, Order, Product, ProductInput, Profile, Sku } from '@weact/api'
 import { branches, cloud, documentId, storeName } from './fixtures'
 import type { DocumentRow, Ledger, StockedProduct } from './fixtures'
@@ -49,6 +50,7 @@ export function withinRefundWindow(order: Order, now = Date.now()) {
 
 // 取消待付款订单时须按最初的门店和 SKU 回补，已签收订单在售后期内也要保留仓位。
 export function hasOpenOrder(db: Ledger, productId: string, storeId?: string) {
+  if (hasOpenRedemption(db, productId, storeId)) return true
   return db.orders.some(
     (order) =>
       (!storeId || order.storeId === storeId) &&
@@ -104,6 +106,7 @@ function ensureRemovable(db: Ledger, product: StockedProduct, sku: Sku) {
   const moved = db.documents.some(
     (doc) => doc.productId === product.id && doc.lines.some((line) => line.skuId === sku.id),
   )
+  if (hasOpenRedemption(db, product.id, undefined, sku.id)) fail(409, '该规格仍有未完成的积分兑换单')
   if (ordered || moved) fail(409, '该规格关联订单或调拨单据，不能移除')
 }
 

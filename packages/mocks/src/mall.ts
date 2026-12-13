@@ -1,5 +1,8 @@
 import type {
   MallCheckout,
+  RedemptionDraft,
+  MallRedemptionAction,
+  ReviewDraft,
   GuideSelection,
   ProfileUpdate,
   MallOrder,
@@ -11,10 +14,13 @@ import type {
   OrderLine,
   Sku,
 } from '@weact/api'
-import { mallGuides, selectGuide } from './guides'
+import { mallGuides, orderGuideId, selectGuide } from './guides'
 import { memberCenter, updateProfile, syncOrderPoints, requireActiveMember } from './members'
 import { addresses, saveAddress, deleteAddress } from './addresses'
-import { branches, type Ledger, type StockedProduct } from './fixtures'
+import { mallRedemptions, redeemPoints, actOnMallRedemption } from './redemptions'
+import { orderReviews, submitReview, productReviews, guideReviews } from './reviews'
+import { onShelf } from './shelf'
+import { mallStores, type Ledger, type StockedProduct } from './fixtures'
 import { closeUnpaid } from './orders'
 import { applyRefund, claimRefund } from './refunds'
 import { wallet, claimCoupon, discountCoupon, lockCoupon, useCoupon } from './coupons'
@@ -23,11 +29,7 @@ import { fail } from './inventory'
 // 只在 Mock 分发器中识别此演示身份，商户会话和请求体中的顾客编号均不能用于访问。
 const customerId = 'demo-customer'
 function branch(id: string) {
-  return branches.find((store) => store.id === id) ?? fail(404, '未找到该门店')
-}
-
-function onShelf(p: StockedProduct, storeId: string) {
-  return !p.recycledAt && !!p.byStore[storeId] && p.branchActive[storeId] === true
+  return mallStores.find((store) => store.id === id) ?? fail(404, '未找到该门店')
 }
 
 function findProduct(db: Ledger, storeId: string, id: string) {
@@ -117,11 +119,11 @@ function presentOrder(order: Order): MallOrder {
     paidAmount,
     paymentMethod,
     logistics,
-    guideId = '',
     guideName = '',
     buyerNote = '',
     rewardPoints = 0,
   } = order
+  const guideId = orderGuideId(order)
   return {
     id,
     number,
@@ -142,9 +144,10 @@ function presentOrder(order: Order): MallOrder {
     paidAmount,
     paymentMethod,
     guideId,
-    guideName,
+    guideName: guideId ? guideName : '',
     buyerNote,
     rewardPoints,
+    ...(order.reviewed && { reviewed: true }),
     logistics: logistics
       ? { carrier: logistics.carrier, trackingNo: logistics.trackingNo, shippedAt: logistics.shippedAt }
       : null,
@@ -246,6 +249,8 @@ function commissionCents(p: StockedProduct, quantity: number) {
 function calculate(db: Ledger, selection: MallSelection) {
   const { storeId, guideId, deliveryMethod } = selection
   const store = branch(storeId)
+  if (storeId === 'online' && deliveryMethod === 'pickup') fail(400, '线上云总店仅支持快递配送')
+  if (storeId === 'online' && guideId) fail(400, '线上云总店不支持导购')
   const choices = mallGuides(db, customerId, storeId)
   const guide = choices.find((g) => g.id === guideId)
   if (guideId && !guide) fail(400, '请选择本店导购')
@@ -443,7 +448,18 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
   if (method === 'GET') {
     if (path === '/member-center') return memberCenter(db, customerId)
     if (path === '/addresses') return addresses(db, customerId)
-    if (path === '/stores') return structuredClone(branches)
+    if (path === '/stores') return structuredClone(mallStores)
+    if (path === '/redemptions') return mallRedemptions(db, customerId)
+    const scores = path.match(/^\/orders\/([^/]+)\/reviews$/)
+    if (scores) return orderReviews(db, customerId, decode(scores[1]))
+    const publicReviews = path.match(/^\/stores\/([^/]+)\/(products|guides)\/([^/]+)\/reviews$/)
+    if (publicReviews) {
+      const storeId = branch(decode(publicReviews[1])).id
+      const id = decode(publicReviews[3])
+      return publicReviews[2] === 'products'
+        ? productReviews(db, customerId, storeId, id)
+        : guideReviews(db, customerId, storeId, id)
+    }
     if (path === '/orders') return db.orders.filter((o) => o.customerId === customerId).map(presentOrder)
     const route = path.match(/^\/stores\/([^/]+)\/(guides|products|coupons)(?:\/([^/]+))?$/)
     if (route) {
@@ -459,6 +475,12 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (detail) return presentOrder(ownOrder(db, decode(detail[1])))
   }
   if (method === 'POST') {
+    if (path === '/redemptions') return redeemPoints(db, customerId, data as RedemptionDraft)
+    const redemption = path.match(/^\/redemptions\/([^/]+)\/actions$/)
+    if (redemption)
+      return actOnMallRedemption(db, customerId, decode(redemption[1]), data as MallRedemptionAction)
+    const review = path.match(/^\/orders\/([^/]+)\/reviews$/)
+    if (review) return submitReview(db, customerId, decode(review[1]), data as ReviewDraft)
     if (path === '/addresses') return saveAddress(db, customerId, data)
     const address = path.match(/^\/addresses\/([^/]+)\/delete$/)
     if (address)

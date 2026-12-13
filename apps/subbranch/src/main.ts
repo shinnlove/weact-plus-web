@@ -12,5 +12,7 @@ void start('subbranch', App, {
   '/members': () => import('@weact/ui/MemberTable.vue'),
   '/products': () => import('./pages/Products.vue'),
   '/transfer': () => import('./pages/Transfer.vue'),
+  '/redemptions': () => import('@weact/ui/Redemptions.vue'),
+  '/reviews': () => import('@weact/ui/Reviews.vue'),
   '/movements': () => import('./pages/Movements.vue'),
 })

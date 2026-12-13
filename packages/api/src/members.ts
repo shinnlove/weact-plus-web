@@ -69,7 +69,7 @@ export type PointsAdjustment = { version: number; delta: number; reason: string 
 export interface PointsEntry {
   id: string
   at: string
-  type: 'opening' | 'adjust' | 'earn' | 'refund'
+  type: 'opening' | 'adjust' | 'earn' | 'refund' | 'redeem' | 'return'
   delta: number
   balance: number
   reason: string

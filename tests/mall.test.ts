@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   createMallClient,
   type MallCheckout,
+  type CouponTicket,
+  type CouponWallet,
   type MallOrder,
   type MallProduct,
   type MallQuote,
@@ -52,7 +54,7 @@ test('顾客会话与商户隔离，仅显示所选门店已授权上架商品�
   assert.deepEqual(call(db, '/orders'), [])
   error(() => call(db, '/orders/O-1001'), 404)
   error(() => call(db, '/orders/O-1002/mock-pay', { version: 1 }), 404)
-  for (const store of ['cloud', 'online', '__proto__'])
+  for (const store of ['cloud', '__proto__'])
     error(() => call(db, '/stores/' + store + '/products'), 404)
   const path = '/stores/jinhua/products/SC-26103'
   const p = call(db, path) as MallProduct
@@ -280,4 +282,66 @@ test('API 模式默认禁止调用模拟支付，不发送任何请求', async (
   })
   await assert.rejects(api.mockPay('O-1001', 1), /仅演示环境/)
   assert.equal(calls, 0)
+})
+
+test('线上云总店只用线上仓，禁止绑定、伪传导购和到店自提，保留实体店绑定', () => {
+  const db = seedLedger()
+  const online: MallSelection = { ...selection, storeId: 'online', guideId: '' }
+  const guides = structuredClone(call(db, '/stores/jinhua/guides'))
+  assert.deepEqual(call(db, '/stores/online/guides'), [])
+  error(
+    () => call(db, '/stores/online/guides/select', { guideId: 'jinhua-1', previousGuideId: '' }),
+    400,
+  )
+  error(() => call(db, '/stores/online/products/SC-26115'), 404)
+  error(() => quote(db, { ...online, deliveryMethod: 'pickup' }), 400)
+  const input = checkout(db, online)
+  error(() => submit(db, { ...input, guideId: 'jinhua-1' }), 400)
+  const products = db.catalog[0].byStore
+  const stock = () => [products.cloud[1].stock, products.online[1].stock, products.jinhua[1].stock]
+  assert.deepEqual(stock(), [96, 24, 8])
+  const order = submit(db, input)
+  assert.deepEqual(stock(), [96, 22, 8])
+  assert.equal(order.guideId, '')
+  const detail = orderDetail(db, admin, order.id)
+  assert.equal(detail.commission, 0)
+  assert.equal(detail.items[0].commission, 0)
+  error(() => orderDetail(db, jinhua, order.id), 404)
+  const legacy = db.orders.find((o) => o.id === order.id)!
+  Object.assign(legacy, { guideId: 'jinhua-1', guideName: '陈溪', commission: 50 })
+  legacy.items[0].commission = 50
+  assert.equal((call(db, '/orders/' + order.id) as MallOrder).guideName, '')
+  assert.equal(orderDetail(db, admin, order.id).guideId, undefined)
+  assert.equal(orderDetail(db, admin, order.id).items[0].commission, 0)
+  assert.equal(legacy.commission, 50)
+  call(db, '/orders/' + order.id + '/cancel', { version: order.version })
+  assert.deepEqual(stock(), [96, 24, 8])
+  assert.deepEqual(call(db, '/stores/jinhua/guides'), guides)
+})
+
+test('线上云总店不可领到店券，通用线上折扣可用于线上仓的商品', () => {
+  const db = seedLedger()
+  const wallet = call(db, '/stores/online/coupons') as CouponWallet
+  assert.ok(!wallet.campaigns.some((c) => c.id === 'store' || c.id === 'new'))
+  error(() => call(db, '/coupons/store/claim', { storeId: 'online' }), 403)
+  const ticket = call(db, '/coupons/spring/claim', { storeId: 'online' }) as CouponTicket
+  const online = { ...selection, storeId: 'online', guideId: '', couponId: ticket.id }
+  assert.equal(quote(db, online).coupon?.amount, 259.8)
+  assert.equal(submit(db, checkout(db, online)).payable, 2338.2)
+})
+
+test('兼容旧分店订单的 -1 未绑定标记，隐藏遗留姓名与分成，保留商品返分', () => {
+  const db = seedLedger()
+  const order = submit(db)
+  const legacy = db.orders.find((o) => o.id === order.id)!
+  legacy.guideId = '-1'
+  const merchant = orderDetail(db, admin, order.id)
+  assert.equal(merchant.guideName, undefined)
+  assert.equal(merchant.commission, 0)
+  assert.equal(merchant.items[0].commission, 0)
+  assert.equal(merchant.items[0].rewardPoints, 40)
+  const mall = call(db, '/orders/' + order.id) as MallOrder
+  assert.equal(mall.guideId, '')
+  assert.equal(mall.guideName, '')
+  assert.equal(mall.rewardPoints, 40)
 })

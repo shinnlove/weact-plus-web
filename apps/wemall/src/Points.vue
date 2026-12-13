@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, ChevronRight } from '@lucide/vue'
+import { RefreshCw, ChevronRight, ReceiptText } from '@lucide/vue'
 import { useMember } from './useMember'
 import { productPath, useShop, available } from './shop'
 import { time } from './format'
@@ -22,7 +22,14 @@ function select(name: (typeof tabs)[number]) {
     query: { tab: name === '积分换购' ? 'offers' : name === '等级权益' ? 'tiers' : undefined },
   })
 }
-const labels = { opening: '期初积分', adjust: '积分调整', earn: '订单返分', refund: '退款扣回' }
+const labels = {
+  opening: '期初积分',
+  adjust: '积分调整',
+  earn: '订单返分',
+  refund: '退款扣回',
+  redeem: '积分兑换',
+  return: '取消返分',
+}
 const next = computed(() => {
   const member = center.value?.member
   if (!member?.enabled || member.manualLevel) return
@@ -85,12 +92,23 @@ function refresh() {
         </button>
       </div>
       <section v-if="tab === '积分明细'" class="content">
-        <p class="muted">品牌积分在各门店通用</p>
+        <div class="split">
+          <p class="muted">品牌积分在各门店通用</p>
+          <RouterLink class="link" to="/redemptions"
+            ><ReceiptText :size="15" />兑换记录<ChevronRight :size="14"
+          /></RouterLink>
+        </div>
         <article class="split" v-for="entry in center.entries" :key="entry.id">
           <div class="stretch">
             <h3>{{ labels[entry.type] }}</h3>
             <p class="muted">{{ time(entry.at) }}</p>
-            <p class="muted" v-if="entry.orderNumber">订单 {{ entry.orderNumber }}</p>
+            <RouterLink
+              class="link"
+              v-if="entry.orderNumber && (entry.type === 'redeem' || entry.type === 'return')"
+              :to="{ path: '/redemptions', query: { id: entry.orderNumber } }"
+              >兑换单 {{ entry.orderNumber }}<ChevronRight :size="14"
+            /></RouterLink>
+            <p class="muted" v-else-if="entry.orderNumber">订单 {{ entry.orderNumber }}</p>
             <p class="muted" v-else-if="entry.reason && entry.reason !== labels[entry.type]">
               {{ entry.reason }}
             </p>
@@ -125,28 +143,40 @@ function refresh() {
             {{ shop.store?.name }}<ChevronRight :size="15" />
           </button>
         </div>
-        <p class="muted">仅展示换购规则和积分差额，暂未开放兑换。进入商品页后为普通购买。</p>
-        <RouterLink
-          v-for="offer in offers"
-          :key="offer.product.id"
-          class="row offer"
-          :to="productPath(offer.product.id)"
-        >
-          <img :src="offer.product.image" :alt="offer.product.name" />
-          <div class="stretch">
-            <h3>{{ offer.product.name }}</h3>
-            <p class="accent">{{ offer.points }} 积分</p>
-            <p class="muted">
-              {{
-                center.member.points < offer.points
-                  ? '还差 ' + (offer.points - center.member.points) + ' 分'
-                  : '积分已达标'
-              }}
-              {{ available(offer.product) ? '' : ' · 暂无库存' }}
-            </p>
-          </div>
-          <ChevronRight :size="18" />
-        </RouterLink>
+        <p class="muted">每单可兑换一件，快递包邮。点击商品可查看详情或普通购买。</p>
+        <article v-for="offer in offers" :key="offer.product.id" class="row offer">
+          <RouterLink class="row stretch" :to="productPath(offer.product.id)">
+            <img :src="offer.product.image" alt="" />
+            <div class="stretch">
+              <h3>{{ offer.product.name }}<ChevronRight :size="13" /></h3>
+              <p class="accent">{{ offer.points }} 积分</p>
+              <p class="muted">
+                {{
+                  center.member.points < offer.points
+                    ? '还差 ' + (offer.points - center.member.points) + ' 分'
+                    : '积分已达标'
+                }}
+              </p>
+            </div>
+          </RouterLink>
+          <button
+            v-if="
+              !available(offer.product) ||
+              !center.member.enabled ||
+              center.member.points < offer.points ||
+              catalogError ||
+              failure ||
+              loading
+            "
+            class="button small outline"
+            disabled
+          >
+            {{ !available(offer.product) ? '暂无库存' : '去兑换' }}
+          </button>
+          <RouterLink v-else class="button small" :to="'/redeem/' + encodeURIComponent(offer.product.id)"
+            >去兑换</RouterLink
+          >
+        </article>
         <Notice v-if="!offers.length" title="本店暂无当前等级的换购商品" />
       </section>
     </template>
@@ -168,8 +198,7 @@ function refresh() {
   padding: 16px var(--edge);
   overflow-wrap: anywhere;
 }
-article,
-.offer {
+article {
   border-bottom: 1px solid var(--rule);
   padding: 15px 0;
 }
@@ -191,6 +220,9 @@ h3 span {
 }
 .terms {
   white-space: pre-line;
+}
+.offer .accent {
+  margin: 6px 0 2px;
 }
 .offer img {
   width: 62px;

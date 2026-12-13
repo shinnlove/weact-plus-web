@@ -13,6 +13,7 @@ import type {
   OrderLine,
   Profile,
 } from '@weact/api'
+import { onShelf } from './shelf'
 import { branches, type Ledger } from './fixtures'
 import { fail, field } from './productRules'
 
@@ -100,7 +101,8 @@ function requireBranch(actor: Profile) {
   validateStore(actor.storeId)
 }
 
-function validateStore(storeId: string) {
+function validateStore(storeId: string, allowOnline = false) {
+  if (allowOnline && storeId === 'online') return
   if (!branches.some((b) => b.id === storeId)) fail(404, '未找到该门店')
 }
 
@@ -269,14 +271,19 @@ function presentTicket(db: Ledger, t: Ticket, now: number): CouponTicket {
 }
 
 export function wallet(db: Ledger, customerId: string, storeId: string): CouponWallet {
-  validateStore(storeId)
+  validateStore(storeId, true)
   const now = Date.now()
   const rows = state(db)
   const mine = rows.tickets.filter((t) => t.customerId === customerId)
   const claimed = new Set(mine.map((t) => t.campaignId))
   return {
     campaigns: rows.campaigns
-      .filter((c) => inScope(c.storeIds, storeId) && !claimed.has(c.id))
+      .filter(
+        (c) =>
+          inScope(c.storeIds, storeId) &&
+          (storeId !== 'online' || c.channel !== 'offline') &&
+          !claimed.has(c.id),
+      )
       .map((c) => offer(db, c, now))
       .filter((c) => c.status === 'active'),
     tickets: mine.map((t) => presentTicket(db, t, now)),
@@ -288,10 +295,11 @@ function digits(size: number) {
 }
 
 export function claimCoupon(db: Ledger, customerId: string, id: string, storeId: string) {
-  validateStore(storeId)
+  validateStore(storeId, true)
   const campaign = activity(db, id)
   const now = Date.now()
   const { tickets } = state(db)
+  if (storeId === 'online' && campaign.channel === 'offline') fail(403, '到店券仅限实体分店领取')
   if (!inScope(campaign.storeIds, storeId)) fail(403, '本店不在领券范围内')
   if (tickets.some((t) => t.campaignId === id && t.customerId === customerId))
     fail(409, '每位顾客限领一张，请查看我的优惠券')
@@ -342,13 +350,7 @@ function price(
   for (const item of items) {
     if (!inScope(c.productIds, item.productId)) continue
     const p = db.catalog.find((p) => p.id === item.productId)
-    if (
-      !p ||
-      p.recycledAt ||
-      !p.byStore[storeId] ||
-      !p.branchActive[storeId] ||
-      p.price !== item.unitPrice
-    )
+    if (!p || !onShelf(p, storeId) || p.price !== item.unitPrice)
       fail(409, '商品已下架或改价，请重新确认')
     if (c.originalOnly && p.originalPrice && item.unitPrice < p.originalPrice) continue
     eligible += cents(item.unitPrice) * item.quantity
@@ -372,7 +374,7 @@ export function discountCoupon(
   couponId: string,
   items: OrderLine[],
 ) {
-  validateStore(storeId)
+  validateStore(storeId, true)
   return price(db, ownTicket(db, customerId, couponId), storeId, 'online', items)
 }
 

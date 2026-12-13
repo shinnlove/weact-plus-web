@@ -84,7 +84,10 @@ async function price() {
   failure.value = ''
   formError.value = ''
   try {
-    const [result, staff] = await Promise.all([api.quote(selection.value), api.guides(shop.storeId)])
+    const [result, staff] = await Promise.all([
+      api.quote(selection.value),
+      shop.online ? [] : api.guides(shop.storeId),
+    ])
     if (current !== revision) return
     // 另一端改绑或停用后必须由顾客确认最新选择，不能把当前订单悄悄计给其他导购。
     const active = staff.find((g) => g.storeId === shop.storeId && g.selected)
@@ -175,6 +178,7 @@ async function submit() {
             <Truck :size="17" />快递配送
           </button>
           <button
+            v-if="!shop.online"
             type="button"
             :disabled="saving"
             :aria-pressed="delivery === 'pickup'"
@@ -237,6 +241,7 @@ async function submit() {
         <div class="split heading">
           <strong>{{ shop.store?.name }}</strong>
           <button
+            v-if="!shop.online"
             type="button"
             class="link"
             :disabled="saving"

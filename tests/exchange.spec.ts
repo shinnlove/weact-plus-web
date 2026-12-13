@@ -21,14 +21,20 @@ test('积分商品展开云库存、修改门槛、关闭换购后同步到商�
   await mall.goto('/wemall/#/points')
   await mall.getByRole('button', { name: '积分换购', exact: true }).click()
   await expect(mall.getByText('280 积分', { exact: true })).toBeVisible()
-  await expect(mall.getByText('积分已达标')).toBeVisible()
+  const offer = mall.getByRole('article').filter({ hasText: '双面羊毛大衣' })
+  await expect(offer).toContainText('积分已达标')
+  await expect(offer.getByRole('link', { name: '去兑换' })).toHaveAttribute(
+    'href',
+    /#\/redeem\/SC-26103$/,
+  )
   await row.getByText('编辑规则').click()
   for (const name of ['初见', '知己', '挚友'])
     await modal.locator('.tier').filter({ hasText: name }).locator('.el-switch').click()
   await modal.getByText('确认关闭换购').click()
   await expect(row).toHaveCount(0)
   await mall.getByLabel('刷新积分').click()
-  await expect(mall.getByText('本店暂无当前等级的换购商品')).toBeVisible()
+  await expect(offer).toHaveCount(0)
+  await expect(mall.getByRole('article').filter({ hasText: '圆领羊毛打底衫' })).toBeVisible()
   await mall.goto('/wemall/#/')
   await expect(mall.getByRole('link', { name: '双面羊毛大衣', exact: true })).toBeVisible()
 })

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { Menu } from '@weact/api'
 import {
+  Gift,
+  MessageSquareText,
   LayoutDashboard,
   Package,
   ClipboardList,
@@ -17,6 +19,8 @@ const icons: Record<string, typeof Package> = {
   movements: ClipboardList,
   orders: ShoppingBag,
   coupons: TicketPercent,
+  redemptions: Gift,
+  reviews: MessageSquareText,
   members: UsersRound,
   guides: UserRoundCheck,
 }

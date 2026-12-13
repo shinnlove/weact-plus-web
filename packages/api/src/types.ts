@@ -9,6 +9,8 @@ import type {
   PointsEntry,
 } from './members'
 import type { Guide, GuideDraft, GuideEdit, GuideStatus } from './guides'
+import type { Redemption, RedemptionAction, MerchantReview, ReviewReply } from './aftercare'
+export type * from './aftercare'
 export type * from './members'
 export type * from './guides'
 export type * from './addresses'
@@ -200,6 +202,10 @@ export interface MerchantApi {
   me(): Promise<Profile>
   logout(): Promise<void>
   dashboard(): Promise<Dashboard>
+  redemptions(): Promise<Redemption[]>
+  actOnRedemption(id: string, data: RedemptionAction): Promise<Redemption>
+  reviews(): Promise<MerchantReview[]>
+  replyReview(id: string, data: ReviewReply): Promise<MerchantReview>
   members(): Promise<(Member | BranchMember)[]>
   member(id: string): Promise<Member>
   createMember(data: MemberDraft): Promise<Member>

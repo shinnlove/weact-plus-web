@@ -231,17 +231,22 @@ test('三档门槛严格递增，更新同步到会员卡与自动等级，拒�
 test('按等级展示各店在架换购规则，隔离云仓、门店库存及停用规则', () => {
   const db = seedLedger()
   const product = db.catalog[0]
-  const offers = () => memberCenter(db, customer).exchangeOffers
+  const offers = () =>
+    memberCenter(db, customer).exchangeOffers.filter((x) => x.productId === product.id)
   assert.deepEqual(
     offers(),
-    ['jinhua', 'hangzhou'].map((storeId) => ({ storeId, productId: product.id, points: 1000 })),
+    ['jinhua', 'hangzhou', 'online'].map((storeId) => ({
+      storeId,
+      productId: product.id,
+      points: 1000,
+    })),
   )
   adjustPoints(db, admin, customer, change)
   assert.equal(offers()[0].points, 800)
   product.branchActive.jinhua = false
   assert.deepEqual(
     offers().map((x) => x.storeId),
-    ['hangzhou'],
+    ['hangzhou', 'online'],
   )
   product.exchangeRules![1].enabled = false
   assert.deepEqual(offers(), [])

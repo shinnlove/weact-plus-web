@@ -8,6 +8,7 @@ import {
   Heart,
   Search,
   TicketPercent,
+  Truck,
   UserRoundCheck,
 } from '@lucide/vue'
 import { useShop } from './shop'
@@ -57,7 +58,8 @@ const collections = computed(() => {
       </div>
     </RouterLink>
     <div class="guide split">
-      <button class="row" aria-label="选择导购" @click="shop.sheet = 'guide'">
+      <span v-if="shop.online" class="row"><Truck :size="18" />品牌直营 · 快递配送</span>
+      <button v-else class="row" aria-label="选择导购" @click="shop.sheet = 'guide'">
         <UserRoundCheck :size="18" /><span class="clamp">{{
           shop.guide
             ? '专属导购　' + shop.guide.name

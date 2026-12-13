@@ -7,20 +7,24 @@ import { errorText, time } from './format'
 import GuidePicker from './GuidePicker.vue'
 import PageHeader from './PageHeader.vue'
 import Notice from './Notice.vue'
+import ReviewFeed from './ReviewFeed.vue'
 
 const shop = useShop()
-const stores = [...shop.stores].sort(
-  (a, b) => Number(b.id === shop.storeId) - Number(a.id === shop.storeId),
-)
+const online = ['online', 'cloud'].includes(shop.storeId)
+const stores = shop.stores
+  .filter((s) => !['online', 'cloud'].includes(s.id))
+  .sort((a, b) => Number(b.id === shop.storeId) - Number(a.id === shop.storeId))
 const selected = ref<Store>()
+const expanded = ref('')
 const bindings = ref<Record<string, MallGuide | undefined>>({})
 const loading = ref(false)
 const failure = ref('')
 function update(store: Store, rows: MallGuide[]) {
+  if (expanded.value === store.id) expanded.value = ''
   bindings.value[store.id] = rows.find((g) => g.selected && g.storeId === store.id)
 }
 async function reload() {
-  if (loading.value) return
+  if (online || loading.value) return
   loading.value = true
   failure.value = ''
   try {
@@ -38,7 +42,13 @@ async function reload() {
 onMounted(reload)
 </script>
 <template>
-  <main class="screen narrow">
+  <main v-if="online" class="screen narrow">
+    <PageHeader title="门店服务" fallback="/me" />
+    <Notice title="当前为线上云总店" hint="切换到实体门店后可查看本店服务。">
+      <button class="button" @click="shop.sheet = 'store'">切换门店</button>
+    </Notice>
+  </main>
+  <main v-else class="screen narrow">
     <PageHeader title="我的导购" fallback="/me">
       <button class="icon" aria-label="刷新我的导购" :disabled="loading" @click="reload">
         <RefreshCw :size="18" />
@@ -67,9 +77,23 @@ onMounted(reload)
             <p v-if="bindings[store.id]?.selectedAt" class="muted">
               选择于 {{ time(bindings[store.id]!.selectedAt!) }}
             </p>
+            <button
+              class="link"
+              :aria-expanded="expanded === store.id"
+              @click="expanded = expanded === store.id ? '' : store.id"
+            >
+              {{ expanded === store.id ? '收起服务评价' : '查看服务评价' }}
+            </button>
           </div>
         </div>
         <p v-else class="muted">暂无专属导购</p>
+        <ReviewFeed
+          v-if="expanded === store.id && bindings[store.id]"
+          kind="guide"
+          :store-id="store.id"
+          :store-name="store.name"
+          :target-id="bindings[store.id]!.id"
+        />
       </article>
     </template>
     <GuidePicker

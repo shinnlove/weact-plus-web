@@ -42,7 +42,7 @@ watch(
       </RouterLink>
     </nav>
     <GuidePicker
-      v-if="shop.sheet === 'guide' && shop.store"
+      v-if="!shop.online && shop.sheet === 'guide' && shop.store"
       :store="shop.store"
       @close="shop.sheet = ''"
     />
@@ -59,7 +59,7 @@ watch(
           <X :size="21" />
         </button>
       </header>
-      <p class="muted">各店库存、导购和购物车独立，切换后保留原店购物车。</p>
+      <p class="muted">云总店提供线上配送，实体分店可选专属导购。各店库存和购物车独立。</p>
       <button
         v-for="store in shop.stores"
         :key="store.id"
