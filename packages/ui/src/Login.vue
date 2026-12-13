@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { LockKeyhole, UserRound, ArrowRight } from '@lucide/vue'
 import type { ConsoleSession } from './session'
 import Logo from './Logo.vue'
@@ -13,8 +13,8 @@ const props = defineProps<{
 }>()
 const admin = props.session.scope === 'admin'
 const accounts = props.session.accounts
-const selected = ref(accounts[0]?.username)
-const username = ref(selected.value || '')
+const username = ref(accounts[0]?.username || '')
+const selected = computed(() => accounts.find((a) => a.username === username.value.trim())?.username)
 const password = ref(accounts[0]?.password || '')
 const busy = ref(false)
 const error = ref('')
@@ -61,7 +61,14 @@ async function submit() {
         <p>{{ admin ? '使用品牌企业账号登录' : '使用门店授权的员工账号登录' }}</p>
         <template v-if="accounts.length">
           <label for="demo">演示身份</label>
-          <el-select id="demo" v-model="selected" size="large" @change="choose" aria-label="演示身份">
+          <el-select
+            id="demo"
+            :model-value="selected"
+            placeholder="选择演示身份"
+            size="large"
+            @change="choose"
+            aria-label="演示身份"
+          >
             <el-option
               v-for="a in accounts"
               :key="a.username"
@@ -94,7 +101,7 @@ async function submit() {
         <el-button native-type="submit" type="primary" size="large" :loading="busy"
           >进入{{ title }}<ArrowRight :size="17"
         /></el-button>
-        <small v-if="accounts.length">仅使用本地演示数据，切换身份可查看不同权限。</small>
+        <small v-if="accounts.length">切换身份可体验套餐和手工授权差异。套餐分档仅供本地演示。</small>
       </form>
     </section>
   </main>

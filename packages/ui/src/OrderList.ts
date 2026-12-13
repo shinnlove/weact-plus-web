@@ -1,0 +1,231 @@
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import type { MerchantApi, Order, OrderAction, OrderStatus, Profile } from '@weact/api'
+
+export type ActionType = OrderAction['type']
+export const statusText: Record<OrderStatus, string> = {
+  unpaid: '待付款',
+  paid: '待发货',
+  shipped: '已发货',
+  completed: '已完成',
+  cancelled: '已关闭',
+  refund_pending: '退款审核中',
+  refunded: '已退款',
+}
+export const statusTone = {
+  unpaid: 'warning',
+  paid: 'primary',
+  shipped: 'primary',
+  completed: 'success',
+  cancelled: 'info',
+  refund_pending: 'warning',
+  refunded: 'info',
+} as const
+export function actionLabel(action: ActionType, order: Order) {
+  return {
+    accept: '接单',
+    pickup: '确认自提',
+    ship: '发货',
+    logistics: '修改物流',
+    remark: '备注',
+    address: '修改收件信息',
+    price: '改价',
+    cancel: order.status === 'unpaid' ? '关闭订单' : '申请退单',
+  }[action]
+}
+export const orderCurrency = (value: number) =>
+  '¥ ' + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const orderTime = (value: string) =>
+  new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
+export const failureText = (error: unknown) =>
+  error instanceof Error ? error.message : '操作未完成，请稍后重试'
+
+export function orderState(order: Order) {
+  if (order.deliveryMethod === 'pickup') {
+    if (order.status === 'paid') return '待自提'
+    if (order.status === 'shipped') return '已交付自提'
+  }
+  return statusText[order.status]
+}
+
+export function allowedActions(order: Order, profile: Profile, priorities: ActionType[]) {
+  if (!profile.permissions.includes('order:write')) return []
+  return priorities.filter((type) => {
+    const permission =
+      type === 'cancel' ? 'order:cancel' : type === 'price' ? 'order:price' : 'order:write'
+    return order.actions.includes(type) && profile.permissions.includes(permission)
+  })
+}
+
+function csvCell(value: string | number) {
+  const raw = String(value)
+  const text = typeof value === 'string' && /^[\s\uFEFF]*[=+@\-＝＋－＠]/.test(raw) ? "'" + raw : raw
+  return '"' + text.replace(/"/g, '""') + '"'
+}
+
+// 导出全部筛选结果，逐单保留应付、实付与退款状态，不能把待审核的金额视作已退款。
+export function downloadOrders(title: string, orders: Order[]) {
+  if (!orders.length) return
+  const rows = [
+    [
+      '下单时间',
+      '订单编号',
+      '所属门店',
+      '下单人',
+      '商品及规格',
+      '商品额（元）',
+      '运费（元）',
+      '调整额（元）',
+      '应付（元）',
+      '实付（元）',
+      '支付方式',
+      '状态',
+      '接单',
+      '配送方式',
+      '收货人',
+      '联系电话',
+      '地址',
+      '快递公司',
+      '快递单号',
+      '发货时间',
+      '备注',
+      '关闭或退单原因',
+    ].join(','),
+  ]
+  for (const order of orders) {
+    const delivery = order.logistics
+    const items = order.items
+      .map((i) => [i.code, i.name, i.color, i.size, '×' + i.quantity].join(' '))
+      .join(' / ')
+    rows.push(
+      [
+        orderTime(order.createdAt),
+        order.number,
+        order.storeName,
+        order.customer,
+        items,
+        order.subtotal,
+        order.freight,
+        order.adjustment,
+        order.payable,
+        order.paidAmount,
+        order.paymentMethod,
+        orderState(order),
+        order.accepted ? '已接单' : '未接单',
+        order.deliveryMethod === 'pickup' ? '到店自提' : '快递配送',
+        order.receiver,
+        order.phone,
+        order.address,
+        delivery?.carrier || '',
+        delivery?.trackingNo || '',
+        delivery ? orderTime(delivery.shippedAt) : '',
+        order.remark,
+        order.cancelReason,
+      ]
+        .map(csvCell)
+        .join(','),
+    )
+  }
+  const href = URL.createObjectURL(
+    new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }),
+  )
+  const a = document.createElement('a')
+  a.href = href
+  a.download = title + '-' + orderTime(new Date().toISOString()).slice(0, 10) + '.csv'
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(href), 2000)
+}
+
+export function useOrderList(
+  props: { api: MerchantApi; profile: Profile },
+  visible: (order: Order) => boolean,
+  matches: (order: Order) => boolean,
+) {
+  const route = useRoute()
+  const router = useRouter()
+  const rows = ref<Order[]>([])
+  const busy = ref(false)
+  const error = ref('')
+  const term = ref('')
+  const period = ref<string[] | null>([])
+  const status = ref('all')
+  const readable = computed(() => props.profile.permissions.includes('order:read'))
+  async function reload() {
+    if (!readable.value || busy.value) return
+    busy.value = true
+    error.value = ''
+    try {
+      rows.value = (await props.api.orders()).filter(visible)
+    } catch (e) {
+      error.value = failureText(e)
+    } finally {
+      busy.value = false
+    }
+  }
+  function update(order: Order) {
+    rows.value = rows.value.map((row) => (row.id === order.id ? order : row)).filter(visible)
+  }
+  watch(
+    () => route.query.status,
+    (value) => {
+      status.value = typeof value === 'string' && Object.hasOwn(statusText, value) ? value : 'all'
+    },
+    { immediate: true },
+  )
+  function changeStatus(value: string) {
+    status.value = value
+    router.replace({ query: { ...route.query, status: value === 'all' ? undefined : value } })
+  }
+  function reset() {
+    term.value = ''
+    period.value = []
+    changeStatus('all')
+  }
+  const matchesSearch = computed(() => {
+    const keyword = term.value.trim().toLowerCase()
+    const range = period.value
+    return rows.value.filter((order) => {
+      if (!matches(order)) return false
+      if (range?.length === 2) {
+        const day = orderTime(order.createdAt).slice(0, 10)
+        if (day < range[0] || day > range[1]) return false
+      }
+      return (
+        !keyword ||
+        [
+          order.number,
+          order.customer,
+          order.receiver,
+          order.phone,
+          order.logistics?.trackingNo,
+          order.remark,
+          ...order.items.flatMap((i) => [i.code, i.name, i.skuId]),
+        ].some((field) => field?.toLowerCase().includes(keyword))
+      )
+    })
+  })
+  const counts = computed(() => {
+    const totals: Record<string, number> = { all: matchesSearch.value.length }
+    for (const row of matchesSearch.value) totals[row.status] = (totals[row.status] ?? 0) + 1
+    return totals
+  })
+  const filtered = computed(() =>
+    matchesSearch.value.filter((row) => status.value === 'all' || row.status === status.value),
+  )
+  onMounted(reload)
+  return {
+    rows,
+    busy,
+    error,
+    term,
+    period,
+    status,
+    readable,
+    reload,
+    update,
+    reset,
+    counts,
+    filtered,
+    changeStatus,
+  }
+}

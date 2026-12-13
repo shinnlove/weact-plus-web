@@ -5,7 +5,7 @@ async function login(page: Page, scope: 'admin' | 'subbranch', user?: string) {
   if (user) await page.locator('#username').fill(user)
   await page.getByRole('button', { name: scope === 'admin' ? '进入云总店后台' : '进入分店后台' }).click()
   await expect(page).toHaveURL(/#\/dashboard$/)
-  await expect(page.getByText('双面羊毛大衣')).toBeVisible()
+  await expect(page.getByRole('region', { name: '经营指标' })).toBeVisible()
 }
 
 async function receive(page: Page, id: string) {
