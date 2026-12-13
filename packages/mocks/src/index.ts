@@ -1,3 +1,4 @@
+import { manageDirectory, customerDirectory, shopUpload } from './directory'
 import { addresses } from './addresses'
 import { customerId } from './mall'
 import { trade } from './trade'
@@ -18,10 +19,14 @@ interface MockRequest {
   authorization?: string | null
   csrf?: string
   contentType?: string
+  form?: FormData
   body?: string
 }
 
-async function route(api: Omit<MerchantApi, 'postage'>, { method, path, body }: MockRequest) {
+async function route(
+  api: Omit<MerchantApi, 'postage' | 'directory'>,
+  { method, path, body }: MockRequest,
+) {
   const data = body ? JSON.parse(body) : {}
   switch (method.toUpperCase() + ' ' + path) {
     case 'POST /login':
@@ -184,6 +189,18 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
       const methodName = req.method.toUpperCase()
       const springPath = /^\/(Home|WeMall|Admin)\//.test(req.path)
       if (springPath || req.path === '/auth/status') {
+        const lookup = req.path.match(/^\/WeMall\/Store\/(querySubbranch|storeDetail)\?(.*)$/)
+        if (scope === 'wemall' && methodName === 'GET' && lookup) {
+          const query = new URLSearchParams(lookup[2])
+          if (!query.has('eid') || (lookup[1] === 'storeDetail' && !query.has('sid')))
+            fail(400, '缺少企业或门店参数')
+          return customerDirectory(
+            sharedLedger(storage).snapshot(),
+            lookup[1],
+            query,
+            token === 'wemall-demo' ? customerId : '',
+          )
+        }
         const profile =
           scope === 'wemall' ? undefined : await createMockApi(scope, () => token, storage).me()
         if (!profile && token !== 'wemall-demo') fail(401, '请先登录')
@@ -200,6 +217,25 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
         if (methodName === 'POST' && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
         const { snapshot, persist } = sharedLedger(storage)
         const db = snapshot()
+        if (req.path.startsWith('/Admin/SubbranchRequest/') && methodName === 'POST') {
+          if (scope !== 'admin' || !profile?.permissions.includes('directory:manage'))
+            fail(403, '无权管理该品牌的分店')
+          const op = req.path.split('/').pop()!
+          if (op === 'subImgUpload') return shopUpload(req.form)
+          const json = op === 'addSubbranchConfirm' || op === 'editSubbranchConfirm'
+          if (
+            req.contentType?.split(';')[0] !==
+            (json ? 'application/json' : 'application/x-www-form-urlencoded')
+          )
+            fail(415, '请求格式不匹配')
+          const result = manageDirectory(
+            db,
+            op,
+            json ? JSON.parse(req.body || '{}') : Object.fromEntries(new URLSearchParams(req.body)),
+          )
+          if (!['readSubbranches', 'searchSubbranch'].includes(op)) persist(db)
+          return result
+        }
         if (methodName === 'POST') {
           const expected =
             req.path.endsWith('/OrderRequest/quote') || req.path === '/WeMall/OrderRequest/orderConfirm'
@@ -290,7 +326,7 @@ export function offlineAdapter(scope: MockScope): AxiosAdapter {
         authorization: config.headers.Authorization?.toString(),
         csrf: config.headers.get('X-CSRF-Token')?.toString(),
         contentType: config.headers.get('Content-Type')?.toString(),
-        body: config.data,
+        ...(config.data instanceof FormData ? { form: config.data } : { body: config.data }),
       },
       localStorage,
     )

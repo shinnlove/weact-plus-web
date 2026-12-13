@@ -30,7 +30,7 @@ const request = (targetId: string, quantity: number) => ({
   note: '新款补货',
 })
 
-async function quantity(api: Omit<MerchantApi, 'postage'>, size = 'M') {
+async function quantity(api: Omit<MerchantApi, 'postage' | 'directory'>, size = 'M') {
   const product = (await api.products()).find((p) => p.id === coat)!
   const row = product.skus.find((s) => s.size === size)!
   return [row.stock, row.transit]
@@ -120,7 +120,7 @@ test('门店仅可改本店上下架，新增授权从零开始，撤权保护�
   const item = await admin.createProduct(product)
   await assert.rejects(jinhua.setActive(item.id, false), { status: 403 })
   await admin.authorize(item.id, ['jinhua', 'hangzhou'])
-  const read = async (api: Omit<MerchantApi, 'postage'>) =>
+  const read = async (api: Omit<MerchantApi, 'postage' | 'directory'>) =>
     (await api.products()).find((p) => p.id === item.id)!
   assert.equal((await read(jinhua)).skus[0].stock, 0)
   assert.equal((await read(admin)).skus[0].stock, 10)

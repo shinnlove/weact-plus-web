@@ -48,7 +48,7 @@ export function createMockApi(
   scope: Scope,
   token: () => string,
   storage: Storage,
-): Omit<MerchantApi, 'postage'> {
+): Omit<MerchantApi, 'postage' | 'directory'> {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
   function current(permission?: string) {

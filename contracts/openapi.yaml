@@ -4887,6 +4887,7 @@ components:
             'product:import',
             'product:recycle',
             'order:cancel',
+            'directory:manage',
             'carrier:manage',
             'refund:review',
             'coupon:manage',
@@ -4925,6 +4926,7 @@ components:
           - { key: support, title: 在线客服, icon: support, path: /support }
           - { key: reviews, title: 评价管理, icon: reviews, path: /reviews }
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
+          - { key: branches, title: 分店管理, icon: branches, path: /branches }
     BranchProfile:
       value: &branchProfile
         scope: subbranch

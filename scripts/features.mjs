@@ -1,10 +1,12 @@
 // 名称、实际入口、试用提示、本轮新增版本。需要交易上下文的详情从选品或订单列表进入。
-export const version = 'v11'
+export const version = 'v12'
 export const apps = { admin: '云总店', subbranch: '分店', wemall: 'WeMall' }
 export const groups = [
   [
     '经营与权限',
     [
+      ['admin', '/branches', '分店管理', '搜索、维护实体店地址，停业后查看顾客端列表', 'v12'],
+      ['wemall', '/stores', '实体门店', '查看所有营业分店，按位置找店或打开门店详情', 'v12'],
       ['admin', '/dashboard', '品牌工作台', '查看全品牌销售趋势、待发货和库存预警'],
       ['subbranch', '/dashboard', '门店工作台', '切换金华和杭州账号，对比本店经营数据'],
       ['wemall', '/', '商城首页与选店', '切换线上云总店、浙江金华店或杭州银泰店'],

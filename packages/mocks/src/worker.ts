@@ -12,28 +12,39 @@ export async function startWorker(scope: MockScope) {
       ...(scope === 'wemall'
         ? ['/WeMall/*', '/Home/*']
         : scope === 'admin'
-          ? ['/Admin/OrderManageRequest/*']
+          ? ['/Admin/OrderManageRequest/*', '/Admin/SubbranchRequest/*']
           : []),
     ].map((pattern) =>
-      http.all(location.origin + pattern, async ({ request }) => {
-        const url = new URL(request.url)
-        const reply = await dispatch(
-          scope,
-          {
-            method: request.method,
-            path: url.pathname.startsWith(prefix + '/')
-              ? url.pathname.slice(prefix.length)
-              : url.pathname + url.search,
-            csrf: request.headers.get('X-CSRF-Token') || '',
-            contentType: request.headers.get('Content-Type') || '',
-            authorization: request.headers.get('authorization'),
-            body: await request.text(),
-          },
-          localStorage,
-        )
-        if (reply.status === 204) return new HttpResponse(null, { status: 204 })
-        return HttpResponse.json(reply.data ?? null, { status: reply.status })
-      }),
+      // MSW 的字符串路径忽略大小写，不能把 /wemall/assets 当成 /WeMall 接口。
+      http.all(
+        new RegExp(
+          '^' +
+            location.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+            pattern.replace('*', '.*') +
+            '$',
+        ),
+        async ({ request }) => {
+          const url = new URL(request.url)
+          const reply = await dispatch(
+            scope,
+            {
+              method: request.method,
+              path: url.pathname.startsWith(prefix + '/')
+                ? url.pathname.slice(prefix.length)
+                : url.pathname + url.search,
+              csrf: request.headers.get('X-CSRF-Token') || '',
+              contentType: request.headers.get('Content-Type') || '',
+              authorization: request.headers.get('authorization'),
+              ...(request.headers.get('Content-Type')?.startsWith('multipart/form-data')
+                ? { form: await request.formData() }
+                : { body: await request.text() }),
+            },
+            localStorage,
+          )
+          if (reply.status === 204) return new HttpResponse(null, { status: 204 })
+          return HttpResponse.json(reply.data ?? null, { status: reply.status })
+        },
+      ),
     ),
   )
   await worker.start({

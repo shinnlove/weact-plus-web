@@ -32,6 +32,7 @@ import { wallet, claimCoupon, discountCoupon, lockCoupon, useCoupon } from './co
 import { fail } from './inventory'
 
 // 只在 Mock 分发器中识别此演示身份，商户会话和请求体中的顾客编号均不能用于访问。
+import { directory, openShop } from './directory'
 import { freightFor } from './postage'
 export const customerId = 'demo-customer'
 function branch(id: string) {
@@ -39,6 +40,7 @@ function branch(id: string) {
 }
 
 export function findProduct(db: Ledger, storeId: string, id: string) {
+  if (!openShop(db, storeId)) fail(404, '该门店已停业')
   return (
     db.catalog.find((p) => p.id === id && onShelf(p, storeId)) ?? fail(404, '该商品已下架或不在本店销售')
   )
@@ -375,7 +377,13 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (path === '/gifts') return giftWallet(db, customerId)
     if (path === '/member-center') return memberCenter(db, customerId)
     if (path === '/addresses') return addresses(db, customerId)
-    if (path === '/stores') return structuredClone(mallStores)
+    if (path === '/stores')
+      return mallStores
+        .filter((s) => openShop(db, s.id))
+        .map((s) => ({
+          ...s,
+          name: directory(db).find((b) => b.subbranch_id === s.id)?.subbranch_name ?? s.name,
+        }))
     if (path === '/redemptions') return mallRedemptions(db, customerId)
     if (path === '/support') return customerSupport(db, customerId)
     const scores = path.match(/^\/orders\/([^/]+)\/reviews$/)
@@ -395,6 +403,7 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
       if (route[2] === 'coupons' && !route[3]) return wallet(db, customerId, storeId)
       if (route[2] === 'guides' && !route[3]) return mallGuides(db, customerId, storeId)
       if (route[2] === 'products') {
+        if (!openShop(db, storeId)) fail(404, '该门店已停业')
         if (route[3]) return presentProduct(findProduct(db, storeId, decode(route[3])), storeId)
         return db.catalog.filter((p) => onShelf(p, storeId)).map((p) => presentProduct(p, storeId))
       }

@@ -69,6 +69,13 @@ try {
   await open('admin', '/carriers')
   await expect(admin.getByRole('row').filter({ hasText: '顺丰速运' })).toBeVisible()
   await home()
+  await open('admin', '/branches')
+  await expect(admin.getByRole('row').filter({ hasText: '浙江金华店' })).toBeVisible()
+  await home()
+  await open('wemall', '/stores')
+  await mall.locator('.shop').filter({ hasText: '浙江金华店' }).click()
+  await expect(mall.getByRole('heading', { name: '门店详情' })).toBeVisible()
+  await home()
   await open('wemall', '/gifts')
   const bag = '素川帆布手提袋'
   await button(mall.getByRole('article').filter({ hasText: bag }), '兑换礼品').click()

@@ -40,6 +40,11 @@ import Orders from './Orders.vue'
 const router = appRouter('wemall', {
   routes: [
     { path: '/', component: Storefront, meta: { title: '店铺精选', nav: true } },
+    {
+      path: '/stores/:sid?',
+      component: () => import('./Stores.vue'),
+      meta: { title: '实体门店', directory: true },
+    },
     { path: '/category', component: Category, meta: { title: '商品分类', nav: true } },
     { path: '/product/:id', component: Product, meta: { title: '商品详情' } },
     { path: '/cart', component: Cart, meta: { title: '购物车', nav: true } },
