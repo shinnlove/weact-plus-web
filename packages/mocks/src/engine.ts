@@ -1,3 +1,4 @@
+import { giftBoard, createGift, stopGift, checkGift, issueGift } from './gifts'
 import { redemptions, actOnRedemption } from './redemptions'
 import { support, actOnSupport, savedReplies, createReply, updateReply, removeReply } from './support'
 import { reviews, replyReview } from './reviews'
@@ -161,6 +162,23 @@ export function createMockApi(scope: Scope, token: () => string, storage: Storag
     },
     async replyReview(id, data) {
       return change('review:reply', (db, actor) => replyReview(db, actor, id, data))
+    },
+    async gifts() {
+      const actor = current('gift:read')
+      return giftBoard(snapshot(), actor)
+    },
+    async createGift(data) {
+      return change('gift:manage', (db, actor) => createGift(db, actor, data))
+    },
+    async stopGift(id, version) {
+      return change('gift:manage', (db, actor) => stopGift(db, actor, id, version))
+    },
+    async checkGift(id, data) {
+      const actor = current('gift:manage')
+      return checkGift(snapshot(), actor, id, data)
+    },
+    async issueGift(id, data) {
+      return change('gift:manage', (db, actor) => issueGift(db, actor, id, data))
     },
     async members() {
       const actor = current('member:read')

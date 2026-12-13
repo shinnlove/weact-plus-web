@@ -2,6 +2,7 @@
 import {
   Gift,
   Headset,
+  PartyPopper,
   Star,
   ChevronRight,
   Heart,
@@ -76,6 +77,9 @@ const statuses = [
       /></RouterLink>
       <RouterLink class="row" to="/orders?status=awaiting_review">
         <Star :size="19" /><span class="stretch">待评价</span><ChevronRight :size="16" />
+      </RouterLink>
+      <RouterLink class="row" to="/gifts">
+        <PartyPopper :size="19" /><span class="stretch">礼品活动</span><ChevronRight :size="16" />
       </RouterLink>
       <RouterLink class="row" to="/redemptions">
         <Gift :size="19" /><span class="stretch">积分兑换单</span><ChevronRight :size="16" />

@@ -30,6 +30,7 @@ const profiles = ['name', 'nickname', 'phone', 'gender', 'birthday', 'email', 'a
 const draftFields = [...profiles, 'storeId', 'cardNumber', 'manualLevel']
 const labels: Record<PointsEntry['type'], string> = {
   opening: '期初积分',
+  gift: '礼品兑换',
   adjust: '品牌调整',
   earn: '订单签收',
   refund: '退款冲回',
@@ -226,6 +227,29 @@ export function postRedemptionPoints(
     orderId: order.id,
     orderNumber: order.id,
     delta: type === 'redeem' ? -order.points : order.points,
+  })
+}
+
+export function postGiftPoints(
+  db: Ledger,
+  customerId: string,
+  receiptId: string,
+  points: number,
+  at: string,
+) {
+  const member = lookup(db, customerId)
+  if (!member.enabled) fail(403, '会员已停用，请联系门店')
+  if (!Number.isSafeInteger(points) || points < 1 || member.points < points) fail(409, '可用积分不足')
+  const ledger = state(db)
+  if (ledger.entries.some((e) => e.orderId === receiptId)) fail(409, '该礼品已记账')
+  post(ledger, member, {
+    type: 'gift',
+    delta: -points,
+    orderId: receiptId,
+    orderNumber: receiptId,
+    reason: labels.gift,
+    operator: '顾客本人',
+    at,
   })
 }
 

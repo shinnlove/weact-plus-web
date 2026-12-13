@@ -1,3 +1,4 @@
+import type { GiftState } from './gifts'
 import type { RedemptionState } from './redemptions'
 import type { SupportState } from './support'
 import { seedReviews, type ReviewState } from './reviews'
@@ -121,6 +122,7 @@ export type Ledger = {
   support?: SupportState
   reviews?: ReviewState
   guides?: GuideState
+  gifts?: GiftState
   members?: MemberState
   addresses?: Record<string, DeliveryAddress[]>
   coupons?: CouponState

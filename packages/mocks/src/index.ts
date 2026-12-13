@@ -51,6 +51,10 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
       return api.createReply(data)
     case 'GET /reviews':
       return api.reviews()
+    case 'GET /gifts':
+      return api.gifts()
+    case 'POST /gifts':
+      return api.createGift(data)
     case 'GET /members':
       return api.members()
     case 'POST /members':
@@ -99,7 +103,7 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
   const erp = path.match(/^\/erp\/([^/]+)\/products$/)
   if (method.toUpperCase() === 'GET' && erp) return api.erpProducts(decodeURIComponent(erp[1]))
   const match = path.match(
-    /^\/(products|movements|orders|coupons|refunds|members|guides|redemptions|support|support-replies|reviews)\/([^/]+)(?:\/([\w-]+))?$/,
+    /^\/(products|movements|orders|coupons|refunds|members|gifts|gift-claims|guides|redemptions|support|support-replies|reviews)\/([^/]+)(?:\/([\w-]+))?$/,
   )
   if (match) {
     const [, resource, rawId, op] = match
@@ -117,6 +121,14 @@ async function route(api: MerchantApi, { method, path, body }: MockRequest) {
         return api.removeReply(id, data.version)
       case 'POST/reviews/reply':
         return api.replyReview(id, data)
+      case 'POST/gifts/stop':
+        if (!data || Object.keys(data).some((k) => k !== 'version'))
+          throw Object.assign(new Error('活动版本不正确'), { status: 400 })
+        return api.stopGift(id, data.version)
+      case 'POST/gift-claims/check':
+        return api.checkGift(id, data)
+      case 'POST/gift-claims/issue':
+        return api.issueGift(id, data)
       case 'GET/members/':
         return api.member(id)
       case 'PUT/members/':

@@ -13,6 +13,16 @@ import type { SupportThread, SupportAction, SavedReply, ReplyDraft } from './sup
 export * from './support'
 import type { Redemption, RedemptionAction, MerchantReview, ReviewReply } from './aftercare'
 export type * from './aftercare'
+import type {
+  GiftBoard,
+  GiftCampaign,
+  GiftDraft,
+  GiftCheck,
+  GiftIssue,
+  GiftRecord,
+  VerifiedGift,
+} from './gifts'
+export type * from './gifts'
 export type * from './members'
 export type * from './guides'
 export type * from './addresses'
@@ -218,6 +228,11 @@ export interface MerchantApi {
   removeReply(id: string, version: number): Promise<void>
   reviews(): Promise<MerchantReview[]>
   replyReview(id: string, data: ReviewReply): Promise<MerchantReview>
+  gifts(): Promise<GiftBoard>
+  createGift(data: GiftDraft): Promise<GiftCampaign>
+  stopGift(id: string, version: number): Promise<GiftCampaign>
+  checkGift(id: string, data: GiftCheck): Promise<VerifiedGift>
+  issueGift(id: string, data: GiftIssue): Promise<GiftRecord>
   members(): Promise<(Member | BranchMember)[]>
   member(id: string): Promise<Member>
   createMember(data: MemberDraft): Promise<Member>

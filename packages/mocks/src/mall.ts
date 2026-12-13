@@ -1,3 +1,5 @@
+import type { GiftClaim } from '@weact/api'
+import { giftWallet, claimGift } from './gifts'
 import type {
   MallCheckout,
   RedemptionDraft,
@@ -450,6 +452,7 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (address) return saveAddress(db, customerId, data, decode(address[1]))
   }
   if (method === 'GET') {
+    if (path === '/gifts') return giftWallet(db, customerId)
     if (path === '/member-center') return memberCenter(db, customerId)
     if (path === '/addresses') return addresses(db, customerId)
     if (path === '/stores') return structuredClone(mallStores)
@@ -480,6 +483,8 @@ export function handleMall(db: Ledger, method: string, path: string, data: unkno
     if (detail) return presentOrder(ownOrder(db, decode(detail[1])))
   }
   if (method === 'POST') {
+    const gift = path.match(/^\/gifts\/([^/]+)\/claim$/)
+    if (gift) return claimGift(db, customerId, decode(gift[1]), data as GiftClaim)
     if (path === '/redemptions') return redeemPoints(db, customerId, data as RedemptionDraft)
     const redemption = path.match(/^\/redemptions\/([^/]+)\/actions$/)
     if (redemption)

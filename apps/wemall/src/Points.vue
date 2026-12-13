@@ -27,6 +27,7 @@ const labels = {
   adjust: '积分调整',
   earn: '订单返分',
   refund: '退款扣回',
+  gift: '礼品兑换',
   redeem: '积分兑换',
   return: '取消返分',
 }
@@ -107,6 +108,12 @@ function refresh() {
               v-if="entry.orderNumber && (entry.type === 'redeem' || entry.type === 'return')"
               :to="{ path: '/redemptions', query: { id: entry.orderNumber } }"
               >兑换单 {{ entry.orderNumber }}<ChevronRight :size="14"
+            /></RouterLink>
+            <RouterLink
+              class="link"
+              v-else-if="entry.orderNumber && entry.type === 'gift'"
+              :to="{ path: '/gifts', query: { id: entry.orderNumber } }"
+              >礼品凭证 {{ entry.orderNumber }}<ChevronRight :size="14"
             /></RouterLink>
             <p class="muted" v-else-if="entry.orderNumber">订单 {{ entry.orderNumber }}</p>
             <p class="muted" v-else-if="entry.reason && entry.reason !== labels[entry.type]">

@@ -10,6 +10,7 @@ void start('admin', App, {
   '/refunds': () => import('@weact/ui/RefundTable.vue'),
   '/coupons': () => import('./pages/Coupons.vue'),
   '/guides': () => import('./pages/Guides.vue'),
+  '/gifts': () => import('./pages/Gifts.vue'),
   '/members': () => import('./pages/Members.vue'),
   '/points': () => import('./pages/Points.vue'),
   '/points-products': () => import('./pages/PointsProducts.vue'),

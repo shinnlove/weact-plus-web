@@ -19,7 +19,7 @@
     "test:e2e": "playwright test",
     "format": "prettier --write .",
     "dev:wemall": "pnpm --filter @weact/wemall dev",
-    "test:demo": "node scripts/test-demo.mjs"
+    "test:demo": "node scripts/test-demo.mjs && node scripts/test-directory.mjs"
   },
   "dependencies": {
     "@lucide/vue": "1.91.0",
