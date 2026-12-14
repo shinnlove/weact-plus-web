@@ -15,6 +15,7 @@ import {
 import type { cateringClient, MealHistoryRow, MealOrderDetail, MealOrderHeader } from '@weact/api'
 import Scenery from './Scenery.vue'
 import MealPayment from './MealPayment.vue'
+import RoundAction from './RoundAction.vue'
 
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   detail: [oid: string, page: number]
   menu: []
   basket: [branchId?: string]
+  extra: [branchId: string, previousTable: string]
 }>()
 
 const size = 20
@@ -37,6 +39,36 @@ const records = ref<MealHistoryRow[]>([])
 const detail = ref<MealOrderDetail>()
 const order = computed(() => detail.value?.order)
 const summary = computed(() => records.value.find((row) => row.order_id === props.oid))
+// 只在历史接口返回的同店同次用餐内关联。桌号会变，不能用来配对餐单。
+function sameMeal(row: MealHistoryRow, other: MealHistoryRow) {
+  return (
+    !!row.session_id &&
+    row.session_id === other.session_id &&
+    !!row.consume_subbranch_id &&
+    row.consume_subbranch_id === other.consume_subbranch_id &&
+    row.is_outsend === 0 &&
+    other.is_outsend === 0
+  )
+}
+const siblings = computed(() => {
+  const row = summary.value
+  if (!row) return []
+  return records.value
+    .filter((other) => other.order_id !== row.order_id && sameMeal(row, other))
+    .sort((a, b) => (a.round_no ?? 0) - (b.round_no ?? 0))
+})
+// 同店还有未接未付餐单时，只给出刷新入口。加餐仍通过原餐车下单，轮次由服务端决定。
+function showAction(row: MealHistoryRow, list = records.value) {
+  if (!row.consume_subbranch_id || row.is_payed !== 0 || row.is_outsend !== 0) return false
+  if (row.receive_status === 0) return true
+  if (row.receive_status !== 1 || !row.session_id) return false
+  return !list.some((other) => {
+    if (other.consume_subbranch_id !== row.consume_subbranch_id || other.is_payed !== 0) return false
+    if (other.receive_status === 0) return true
+    // 历史页只在最新一轮待付餐单上给入口，详情页可从任一在途餐单回店。
+    return !props.oid && sameMeal(row, other) && (other.round_no ?? 0) > (row.round_no ?? 0)
+  })
+}
 const openRow = ref<MealOrderDetail>()
 const viewport = ref<HTMLElement>()
 const loading = ref(false)
@@ -123,7 +155,11 @@ async function refresh(feedback = '', warning = '') {
       if (current !== version) return
       detail.value = data
       records.value = list?.rows ?? []
-      if (!summary.value)
+      if (summary.value) {
+        summary.value.receive_status = data.order.receive_status
+        summary.value.is_payed = data.order.is_payed
+        summary.value.is_outsend = data.order.is_outsend
+      } else
         notice.value = [feedback, '未取得这笔订单的下单时间和桌号，可从「我的订单」重新进入。']
           .filter(Boolean)
           .join(' ')
@@ -171,6 +207,24 @@ async function perform(task: (current: number) => Promise<void>) {
   } finally {
     if (current === version) acting.value = false
   }
+}
+function extra(entry: MealHistoryRow) {
+  void perform(async (current) => {
+    // 下单后门店有可能已结账。重读顾客餐单，避免从过期页面跳到别店或误提示加餐。
+    const list = await props.api.historyOrders(props.page, size)
+    if (current !== version) return
+    const fresh = list.rows.find((row) => row.order_id === entry.order_id)
+    if (
+      !fresh?.consume_subbranch_id ||
+      fresh.receive_status !== 1 ||
+      !sameMeal(entry, fresh) ||
+      !showAction(fresh, list.rows)
+    ) {
+      await refresh('餐单状态已更新，请重新查看。')
+      return
+    }
+    emit('extra', fresh.consume_subbranch_id, fresh.consume_table_id || '')
+  })
 }
 function confirm() {
   const action = prompt.value
@@ -278,9 +332,17 @@ onBeforeUnmount(() => {
                 }}</span>
               </div>
               <h2 class="total">
-                本次消费总金额<em>{{ amount(order.total_price) }}</em>
+                {{ summary?.session_id ? '本轮餐单金额' : '本次消费总金额' }}
+                <em>{{ amount(order.total_price) }}</em>
               </h2>
               <p v-if="summary" class="buyTime">{{ when(summary.order_time) }}</p>
+              <RoundAction
+                v-if="summary && showAction(summary)"
+                :waiting="summary.receive_status === 0"
+                :busy="busy"
+                @refresh="refresh()"
+                @extra="extra(summary)"
+              />
               <table class="details-table">
                 <tbody>
                   <tr>
@@ -344,6 +406,25 @@ onBeforeUnmount(() => {
                 </li>
               </ul>
               <p v-if="!detail.rows.length" class="hint">暂无菜品明细</p>
+              <section class="rounds" v-if="siblings.length">
+                <h3 class="dishes-title">本次用餐的其他餐单<span>本页记录</span></h3>
+                <button
+                  type="button"
+                  v-for="item in siblings"
+                  :key="item.order_id"
+                  :disabled="busy"
+                  @click="emit('detail', item.order_id, page)"
+                >
+                  <span>
+                    {{
+                      item.round_no ? '第 ' + item.round_no + ' 轮' : item.visual_number || item.order_id
+                    }}
+                    <small>{{ received(item) }} · {{ status(item) }}</small>
+                  </span>
+                  <em>{{ amount(item.total_price) }}</em>
+                  <ChevronRight :size="16" aria-hidden="true" />
+                </button>
+              </section>
             </div>
             <div class="conBottom"></div>
           </div>
@@ -416,6 +497,13 @@ onBeforeUnmount(() => {
                   >
                     已选择{{ item.pay_method === 1 ? '现金' : '刷卡' }}，请等候店员结账。
                   </p>
+                  <RoundAction
+                    v-if="showAction(item)"
+                    :waiting="item.receive_status === 0"
+                    :busy="busy"
+                    @refresh="refresh()"
+                    @extra="extra(item)"
+                  />
                   <ul v-if="openRow?.order.order_id === item.order_id">
                     <li v-for="(line, index) in openRow.rows" :key="index" class="fixed">
                       <p>

@@ -1,5 +1,5 @@
 // 名称、实际入口、试用提示、本轮新增版本。需要交易上下文的详情从选品或订单列表进入。
-export const version = 'v15'
+export const version = 'v16'
 // 仅模拟扫码后打开的门店链接。保留编码后的加号，桌号由顾客确认。
 const cafeTable = '/?e_id=demo-cafe&sid=cafe-jinhua&tid=A%2B2'
 export const apps = { admin: '云总店', subbranch: '分店', wemall: 'WeMall', cateindustry: '餐饮 H5' }
@@ -106,6 +106,13 @@ export const groups = [
     '餐饮与菜单',
     [
       [
+        'subbranch',
+        '/meal-orders',
+        '门店接单',
+        '用 cafe.chen 查单、接单、整单上齐，核对同次加餐并模拟现金或刷卡收款',
+        'v16',
+      ],
+      [
         'cateindustry',
         cafeTable,
         '扫码与餐车',
@@ -137,6 +144,37 @@ export const groups = [
   ],
 ]
 export const journeys = [
+  [
+    '同桌加餐与合结',
+    '接单后就能再点，最后按同一次用餐核对两轮餐单。请在本店无未完成餐单时从头体验。',
+    [
+      [
+        'cateindustry',
+        cafeTable,
+        '确认 A+2 桌，加一份拿铁，从「我的餐车」提交订单、确认点单。先不付款。',
+      ],
+      [
+        'subbranch',
+        '/meal-orders',
+        '以咖啡店账号 cafe.chen 登录。查看明细，接单并确认，暂不上齐。服装店账号请先退出。',
+      ],
+      [
+        'cateindustry',
+        '/CateOrder/historyOrder',
+        '从第一轮点「继续加餐」，加一份美式咖啡，提交第二轮。在详情选择「现金/刷卡」→「现金」并确认。回到第一轮详情，也选择现金。',
+      ],
+      [
+        'subbranch',
+        '/meal-orders',
+        '接收第二轮，勾选这两张餐单后批量上齐。点「预览合结」，核对两轮共 50 元，确认模拟合结。',
+      ],
+      [
+        'cateindustry',
+        '/CateOrder/historyOrder',
+        '检查两张餐单的已付状态，分别展开明细，确认拿铁和美式各自留在原单。',
+      ],
+    ],
+  ],
   [
     '扫码入座与加餐',
     '在同一张餐桌上分两次选菜，核对餐车后清空。',

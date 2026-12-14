@@ -509,3 +509,28 @@ dialog p {
     padding-top: 10px;
   }
 }
+
+.rounds button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 8px 0;
+  text-align: left;
+  color: var(--pine);
+  font-size: 14px;
+}
+.rounds button + button {
+  border-top: 1px solid var(--line);
+}
+.rounds button span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.rounds button small {
+  display: block;
+  color: var(--subtle);
+  font-size: 12px;
+  margin-top: 3px;
+}

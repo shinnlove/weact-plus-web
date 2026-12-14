@@ -7,9 +7,10 @@
     <style>
       :root {
         font:
-          14px/1.6 system-ui,
+          14px/1.6 -apple-system,
           'PingFang SC',
           'Microsoft YaHei',
+          'Noto Sans CJK SC',
           sans-serif;
         color: #1a3331;
         --green: #10554c;
@@ -161,6 +162,7 @@
         min-height: 0;
       }
       main {
+        position: relative;
         display: flex;
         justify-content: center;
       }
@@ -170,7 +172,15 @@
         border: 0;
         background: white;
       }
-      main.phone iframe {
+      /* 切换时保留后台视口宽度，避免表格从零宽重新计算列宽和行高。 */
+      main iframe[inert] {
+        visibility: hidden;
+        pointer-events: none;
+        position: absolute;
+        inset: 0;
+        margin-inline: auto;
+      }
+      main.phone iframe:is(#wemall, #cateindustry) {
         max-width: 420px;
         box-shadow: 0 0 46px #28443e22;
       }

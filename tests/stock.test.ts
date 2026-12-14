@@ -15,7 +15,7 @@ async function login(storage: Storage, username = 'suchuan.ops', scope: Scope = 
 const coat = 'SC-26103'
 const skuId = coat + '-OT-M'
 async function balance(
-  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'>,
+  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering' | 'branchMeals'>,
   storeId: string,
 ) {
   const product = (await api.erpProducts(storeId)).find((p) => p.id === coat)!

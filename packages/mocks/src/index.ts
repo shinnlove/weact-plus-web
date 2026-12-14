@@ -2,7 +2,8 @@ import { mealOrderRequest } from './mealOrders'
 import { mealPaymentRequest } from './mealPayment'
 export { simulateMealBridge } from './mealPayment'
 import { mealRequest } from './meal'
-import { branchMenu, customerMenu } from './catering'
+import { branchMenu, cateringStore, customerMenu } from './catering'
+import { branchMealRequest } from './branchMeals'
 import { authority, services } from './authority'
 import { manageDirectory, customerDirectory, shopUpload } from './directory'
 import { addresses } from './addresses'
@@ -31,7 +32,7 @@ interface MockRequest {
 }
 
 async function route(
-  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'>,
+  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering' | 'branchMeals'>,
   { method, path, body }: MockRequest,
 ) {
   const data = body ? JSON.parse(body) : {}
@@ -314,6 +315,50 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
         if (methodName === 'POST' && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
         const { snapshot, persist } = sharedLedger(storage)
         const db = snapshot()
+        if (/^\/Subbranch\/Cate(?:Order|Bill)\//.test(req.path)) {
+          const { pathname: path, searchParams: form } = new URL(req.path, 'https://weact.invalid')
+          const op = path.slice('/Subbranch/'.length)
+          const methods: Record<string, string[]> = {
+            'CateOrder/read': ['GET', 'POST'],
+            'CateOrder/conditionSearchOrder': ['GET', 'POST'],
+            'CateOrder/checkNewOrder': ['GET'],
+            'CateOrder/getOrderDetail': ['GET'],
+            'CateOrder/orderReceiveConfirm': ['POST'],
+            'CateOrder/sendAllConfirm': ['POST'],
+            'CateOrder/orderPayedConfirm': ['POST'],
+            'CateOrder/remarkOrder': ['POST'],
+            'CateBill/preview': ['GET'],
+            'CateBill/confirm': ['POST'],
+          }
+          if (!methods[op]) fail(404, '未找到餐单操作')
+          if (!methods[op].includes(methodName)) fail(405, '请求方法不匹配')
+          const cash = op.startsWith('CateBill/') || op === 'CateOrder/orderPayedConfirm'
+          const change = methodName === 'POST' && methods[op].length === 1
+          const permission = cash
+            ? 'cate-order-collect'
+            : change
+              ? 'cate-order-receive'
+              : 'cate-order-read'
+          if (
+            scope !== 'subbranch' ||
+            !profile ||
+            profile.storeId !== 'cafe-jinhua' ||
+            !profile.permissions.includes(permission)
+          )
+            fail(403, '请使用有餐单权限的本店账号')
+          const actor = { tenantId: 'demo-cafe', branchId: profile.storeId, userId: profile.username }
+          const store = cateringStore(db, actor.tenantId, actor.branchId)
+          if (!store?.grant) fail(403, '门店服务授权已失效')
+          if (methodName === 'POST') {
+            const type = req.contentType?.split(';')[0].trim().toLowerCase()
+            if (type === 'application/x-www-form-urlencoded')
+              new URLSearchParams(req.body).forEach((v, k) => form.append(k, v))
+            else if (op === 'CateBill/confirm') fail(415, '请使用表单提交合结')
+          }
+          const result = await branchMealRequest(db, actor, path, form, req.idempotencyKey ?? '')
+          if (change) persist(db)
+          return result
+        }
         if (req.path.startsWith('/Subbranch/CateMenu/')) {
           if (
             scope !== 'subbranch' ||

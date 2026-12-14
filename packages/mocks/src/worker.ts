@@ -14,7 +14,7 @@ export async function startWorker(scope: MockScope) {
         : scope === 'cateindustry'
           ? ['/CateIndustry/*', '/wechat/cate/pay/*']
           : scope === 'subbranch'
-            ? ['/Subbranch/CateMenu/*']
+            ? ['/Subbranch/CateMenu/*', '/Subbranch/CateOrder/*', '/Subbranch/CateBill/*']
             : scope === 'admin'
               ? [
                   '/Admin/OrderManageRequest/*',

@@ -59,13 +59,13 @@ function layout() {
   const mobile = active === 'wemall' || active === 'cateindustry'
   $('#resize').hidden = !mobile
   $('#resize').textContent = narrow ? '宽屏' : '手机宽度'
-  main.classList.toggle('phone', mobile && narrow)
+  main.classList.toggle('phone', narrow)
   $('#refresh').hidden = !active
   $('#home').setAttribute('aria-pressed', String(!active))
   for (const tab of appTabs) tab.setAttribute('aria-pressed', String(tab.dataset.app === active))
   directory.hidden = !!active
   main.hidden = !active
-  for (const frame of main.children) frame.hidden = frame.id !== active
+  for (const frame of main.children) frame.inert = frame.id !== active
 }
 // 从目录选择功能时按入口重新加载，以读取另一端刚写入的状态。普通切换保留现场。
 function openApp(app, path, refresh = false) {

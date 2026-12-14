@@ -4,6 +4,8 @@ export * from './types'
 export * from './mall'
 export * from './trade'
 export * from './catering'
+export * from './branchMeals'
+import { branchMealClient } from './branchMeals'
 import { cateringClient } from './catering'
 export * from './authority'
 import { authorityClient } from './authority'
@@ -51,6 +53,7 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     me: () => get('/me'),
     logout: () => post('/logout'),
     catering: cateringClient(options),
+    branchMeals: branchMealClient(options),
     authority: authorityClient(options),
     directory: directoryAdmin(options),
     postage: postageClient(options),

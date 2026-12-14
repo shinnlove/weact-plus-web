@@ -50,8 +50,11 @@ const cafe: Profile = {
   brand: '山岚咖啡',
   storeName: '金华店',
   plan: '餐饮门店',
-  menus: [{ key: 'catering', icon: 'catering', title: '菜单与菜品', path: '/catering' }],
-  permissions: ['cate-store-menu'],
+  menus: [
+    { key: 'catering', icon: 'catering', title: '菜单与菜品', path: '/catering' },
+    { key: 'mealOrders', icon: 'movements', title: '门店接单', path: '/meal-orders' },
+  ],
+  permissions: ['cate-store-menu', 'cate-order-read', 'cate-order-receive', 'cate-order-collect'],
 }
 export const accounts: Record<Scope, Account[]> = {
   admin: loginChoices('admin'),
@@ -70,7 +73,7 @@ export function createMockApi(
   scope: Scope,
   token: () => string,
   storage: Storage,
-): Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'> {
+): Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering' | 'branchMeals'> {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
   function current(permission?: string) {

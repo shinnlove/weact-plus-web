@@ -7,7 +7,7 @@
   --line: #ece8df;
   --menu-width: 500px;
   font-family:
-    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   font-synthesis: none;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
@@ -488,7 +488,7 @@ button:focus-visible {
   border-radius: 20px;
   background: #a65834;
   font:
-    600 11px/15px system-ui,
+    600 11px/15px 'Noto Sans CJK SC',
     sans-serif;
   color: white;
 }
