@@ -889,7 +889,7 @@ export const legacy = [
     'Subbranch.CateOrder_orderView',
     '餐饮订单',
     '/meal-orders',
-    '使用咖啡分店演示账号，核对餐单、接单与上餐，同桌加餐后模拟结账。',
+    '使用咖啡分店演示账号，核对顾客追加、按份退菜、接单和上餐，再模拟结账。',
   ],
   [
     'Subbranch.CouponEnroll_couponConsume',

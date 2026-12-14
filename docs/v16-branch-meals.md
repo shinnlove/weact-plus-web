@@ -1,6 +1,6 @@
 # 分店接单、同桌加餐与模拟合结
 
-山岚咖啡金华店的店员在 Subbranch 处理本店餐单，顾客在 CateIndustry 查看自己的餐单。店员接下首轮后，顾客可以在未结账、未上齐时继续点菜。每轮保留各自的单号、明细和状态。现场收款可选一张原单，也可核对同次用餐的全部待收原单。**收款按钮只在演示构建开放，未进行真实支付或 Java 联调。**
+山岚咖啡金华店的店员在 Subbranch 处理本店餐单，顾客在 CateIndustry 查看自己的餐单。按[后续确认的规则](dining-additions.md)，堂食演示未结账就允许顾客和门店追加，门店可按份退菜。每轮保留各自的单号、明细和状态。现场收款可选一张原单，也可核对同次用餐的全部待收原单。**收款按钮只在演示构建开放，未进行真实支付或 Java 联调。**
 
 核对基线为[前端 master](https://github.com/shinnlove/weact-plus-web/commit/f952c481b9beac6fbb0a3579a9ffcdf878f95b88)、原微动 weact `020584f279c299cc27a8891aea372d0259f98486`、weact-plus `204ff64f7719ada7a81dfa6dc02def2f795997e6`。上游见 [v15 餐车与堂食点单](v15-meal.md)和[顾客查单与付款](v15-cateindustry-orders.md)。
 
@@ -23,11 +23,11 @@
 
 ## 加餐与整餐结算
 
-原 PHP 的加餐入口和单笔收款均有源码依据。顾客在订单页继续加餐是用户明确要求的操作改进。分轮归属和柜台合结依照当前 Java 实现，两者不依靠桌号拼接订单。
+原 PHP 的加餐入口和单笔收款均有源码依据。顾客在订单页继续加餐是用户明确要求的操作改进。分轮和柜台合结只关联顾客本人在本店的同次用餐。演示按付款状态划分新旧用餐，Java 的不同之处见[变更对照](dining-additions.md)。
 
 | 原触发点及依据                                                                                                                                                                                                | Java 契约与业务读写                                                                                                                                                                                                                                                                                                                                  | 页面、Mock 与验收                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `CateIndustry/Tpl/CateCart_myCateCart.html` 第 28、258 行的 `.pluscate` 返回菜单。`CateOrderAction::orderConfirm` 调 `orderSubmitPreCheck` 检查企业内本人未付且未接的单，再用 `insertNewOrder` 写新主单、明细 | GET `/CateIndustry/CateOrder/historyOrder` 重查当前页，POST `/CateIndustry/CateOrder/orderConfirm` 复用 `subbranch_id,table_id,cart_token` 和 `Idempotency-Key`。现按本人和门店检查未付未接单。`MealOrderController → MealCheckoutService.orderConfirm → DiningSessionService.attach` 写新单并绑定用餐记录与轮次，成功取 `data.newOrderId`，冲突 409 | [MealOrders.vue](../apps/cateindustry/src/MealOrders.vue) 和 [RoundAction.vue](../apps/cateindustry/src/RoundAction.vue) 先刷新再回原店菜单，通过原餐车与 [meal.ts](../packages/mocks/src/meal.ts) 下单。首轮未接时再次提交保留餐车，接单后未付款也可追加。核对同一 `session_id`、不同 `order_id`、递增 `round_no` |
+| `CateIndustry/Tpl/CateCart_myCateCart.html` 第 28、258 行的 `.pluscate` 返回菜单。`CateOrderAction::orderConfirm` 调 `orderSubmitPreCheck` 检查企业内本人未付且未接的单，再用 `insertNewOrder` 写新主单、明细 | GET `/CateIndustry/CateOrder/historyOrder` 重查当前页，POST `/CateIndustry/CateOrder/orderConfirm` 复用 `subbranch_id,table_id,cart_token` 和 `Idempotency-Key`。现按本人和门店检查未付未接单。`MealOrderController → MealCheckoutService.orderConfirm → DiningSessionService.attach` 写新单并绑定用餐记录与轮次，成功取 `data.newOrderId`，冲突 409 | [MealOrders.vue](../apps/cateindustry/src/MealOrders.vue) 和 [RoundAction.vue](../apps/cateindustry/src/RoundAction.vue) 先刷新再回原店菜单，通过原餐车与 [meal.ts](../packages/mocks/src/meal.ts) 下单。演示在首轮待接或已接时均允许追加。核对同一 `session_id`、不同 `order_id`、递增 `round_no` |
 | PHP 仅有 `orderPay` 单笔入口。整餐预览来自 Java `service.js` 的 `previewBill`，复用单笔收款授权                                                                                                               | GET `/Subbranch/CateBill/preview?order_id=…` → `CateBillController.preview → CateBillService.preview`。按本店、本次用餐取全部待收堂食原单，逐项复核顾客、接单、线下方式、实收和明细合计。`CounterBillVO` 返回 `sessionId,orderIds,amountFen,payMethod,fingerprint`                                                                                   | `preview → inspect` 和 Mock `counter → snapshot`。核对用餐编号、付款方式、原单集合和明细，按每批最多四张读详情，主单元金额合计须与预览分额相符。单独结清一轮后重新预览只列剩余轮次                                                                                                                                 |
 | Java `service.js` 的 `confirmBill`，店员核对后确认，PHP 无该操作                                                                                                                                              | POST `/Subbranch/CateBill/confirm` 只传 `order_id,fingerprint,pay_method` 和请求头 `Idempotency-Key`。由 `CateBillController.confirm → CateBillService.confirm` 锁定、重算，写 `t_cate_bill`、`t_cate_bill_item`、`t_cate_collection`，更新主单和事件。`CounterReceiptVO` 返回 `billId,collectionId,amountFen,payMethod`                             | `settle → confirm` 和 Mock `counter`。同店、操作员、入口单和指纹的重试沿用原键，核对实收分额与方式。预览后加餐或单独收款应使旧预览失效。相同请求重试取得原凭据，抢收时只能一方成功                                                                                                                                 |
 
@@ -35,9 +35,9 @@
 
 ## 修复已接单后仍显示等待的缺陷
 
-原演示只在加载和手动刷新时重新取单，顾客停留在已提交详情时不会收到接单结果。现由 `useDiningRefresh` 观察同源演示账本变化、切回页面和前台轮询。通知不携带交易数据，顾客重查本人历史与详情，门店重查本店餐单。保留人工刷新作为备用，付款、表单和勾选操作期间不覆盖输入。加餐复用原门店、桌号和餐车，再次提交仍要通过服务端待接检查。没有按桌号私自合并顾客。
+原演示只在加载和手动刷新时重新取单，顾客停留在已提交详情时不会收到接单结果。现由 `useDiningRefresh` 观察同源演示账本变化、切回页面和前台轮询。通知不携带交易数据，顾客重查本人历史与详情，门店重查本店餐单。保留人工刷新作为备用，付款、表单和勾选操作期间不覆盖输入。加餐复用原门店、桌号和餐车，再次提交时复核本次用餐是否已结账。
 
-在离线总览选择「同屏加餐」。用 `cafe.chen` 接单后原详情自动开放继续加餐。同一道拿铁再点一次，两轮各 28 元，店员确认后合收 56 元，顾客两单自动标为已付。见 [离线实测](../scripts/test-pair.mjs)。
+在离线总览选择「同屏加餐」。顾客点两杯拿铁，接单前再追加一杯。分店用 `cafe.chen` 在第一轮退一杯并代点一杯美式，三轮合收 78 元。见 [离线实测](../scripts/test-pair.mjs)。
 
 ## 会话、验证和边界
 
@@ -48,4 +48,4 @@
 3. 点「预览合结」，核对两张原单、菜品和 50 元应收，确认模拟合结。检查回执与两轮支付状态。另起一餐测试店员备注、查询无匹配后重置、刷卡单笔收款，核对整单上齐须独立操作，顾客看不到店员内部备注。
 4. [接口与状态回归](../tests/branch-meals.test.ts) 用 `node --import tsx --test tests/branch-meals.test.ts`，覆盖报文、越权、批量回滚、渠道冲突、预览变更、幂等及并发。[浏览器回归](../tests/branch-meals.spec.ts) 用 `pnpm test:e2e --workers=1 tests/branch-meals.spec.ts`。Java 静态参考 `OperationsMysqlTest`、`BranchOrderPageTest`、`DiningSessionMysqlTest` 和 `CateBillMysqlTest`。本说明列出复验方法，实际运行结果随 PR 记录。
 
-原 `exportOrder` 仅提示稍后开放，未增加导出。JSON 列表缺少微信号、昵称和实际付款字段，详情无原图，页面未补造。Java 服务端渲染页的全量接单状态筛选未作为 JSON 参数使用。未做逐菜制作、退菜、呼叫服务员、跨桌拼单、真实消息、刷卡或渠道收款。Mock 只能演示状态和冲突处理，尚未联调 Java、数据库锁、真实会话或支付渠道。
+原 `exportOrder` 仅提示稍后开放，未增加导出。JSON 列表缺少微信号、昵称和实际付款字段，详情无原图，页面未补造。Java 服务端渲染页的全量接单状态筛选未作为 JSON 参数使用。未做逐菜制作、呼叫服务员、跨桌拼单、真实消息、刷卡或渠道收款。Mock 只能演示状态和冲突处理，尚未联调 Java、数据库锁、真实会话或支付渠道。

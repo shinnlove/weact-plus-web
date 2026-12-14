@@ -1,20 +1,17 @@
 <script setup lang="ts">
-import { ChevronRight, RefreshCw } from '@lucide/vue'
+import { ChevronRight } from '@lucide/vue'
 
 defineProps<{ waiting: boolean; busy: boolean }>()
-defineEmits<{ refresh: []; extra: [] }>()
+defineEmits<{ extra: [] }>()
 </script>
 
 <template>
-  <aside class="round-action" :class="{ waiting }">
+  <aside class="round-action">
     <div>
       <strong>{{ waiting ? '等待门店接单' : '门店已接单' }}</strong>
-      <p>{{ waiting ? '接单后就能继续加餐。' : '不用先结账，新菜另记一轮。' }}</p>
+      <p>追加菜品另记一轮。</p>
     </div>
-    <button v-if="waiting" type="button" :disabled="busy" @click="$emit('refresh')">
-      <RefreshCw :size="14" aria-hidden="true" />刷新状态
-    </button>
-    <button v-else type="button" :disabled="busy" @click="$emit('extra')">
+    <button type="button" :disabled="busy" @click="$emit('extra')">
       继续加餐<ChevronRight :size="16" aria-hidden="true" />
     </button>
   </aside>
@@ -50,14 +47,5 @@ defineEmits<{ refresh: []; extra: [] }>()
   font-weight: 600;
   color: var(--paper);
   background: var(--pine);
-}
-.waiting {
-  background: #fbf1df;
-  color: #744617;
-}
-.waiting button {
-  color: inherit;
-  background: var(--paper);
-  border: 1px solid #ead4b1;
 }
 </style>

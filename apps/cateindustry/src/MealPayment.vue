@@ -67,6 +67,19 @@ async function inspect() {
   expected.value = trade.pay_id
   return trade
 }
+// 支付弹窗打开时暂停后台刷新，门店仍可能先一步退菜。取票前避免以旧金额发起，
+// 取票后再核验一次，覆盖退菜与取票交错的情况。模拟票据有效期间门店不能再退菜。
+async function matchesAmount() {
+  const { order } = await props.api.orderInfo(orderId)
+  return (
+    order.order_id === orderId &&
+    order.is_payed === 0 &&
+    !order.fullyReturned &&
+    order.total_price !== null &&
+    order.total_price > 0 &&
+    order.total_price === props.order.total_price
+  )
+}
 async function recheck(trade?: Trade) {
   for (let i = 0; i < 3 && active.value && (!trade || uncertain.has(trade.trade_state)); i++) {
     await new Promise((resolve) => setTimeout(resolve, 800))
@@ -84,10 +97,19 @@ async function act(action: 'start' | 'query' | 'close' | 'confirmClose' | 'confi
   loading.value = true
   try {
     if (action === 'start') {
+      if (!(await matchesAmount())) {
+        done('餐单已变化，请按最新明细和金额重新核对。')
+        return
+      }
+      if (!active.value) return
       if (props.order.pay_method !== 2) await props.api.payMethod(orderId, 2)
       if (!active.value) return
       ticket.value = await payment.jsapi(orderId)
       expected.value = ticket.value.pay_id
+      if (!(await matchesAmount())) {
+        done('餐单已变化，请核对新金额。可重新进入微信支付继续付款，或关闭未付微信单。')
+        return
+      }
       stage.value = 'bridge'
       return
     }

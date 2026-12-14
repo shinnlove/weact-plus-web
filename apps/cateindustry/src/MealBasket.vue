@@ -4,11 +4,12 @@ import { Popup as VanPopup } from 'vant'
 import { ReceiptText, Minus, Plus, RefreshCw, ShoppingBasket, Trash2, Utensils, X } from '@lucide/vue'
 import type { CateMenu, MealCart, MealRow, MealSession, cateringClient } from '@weact/api'
 import DishPicture from './DishPicture.vue'
+import type { Addition } from './menuEntry'
 
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
   branchId: string
-  previousTable?: string
+  addition?: Addition
   cart: MealCart
   menu: CateMenu
   example: boolean
@@ -27,6 +28,7 @@ const submitted = ref(false)
 const tableInput = ref('')
 // 老餐单的桌号仅作提示。未重新扫码时传空值，DiningSessionService 沿用本餐当前桌位。
 const table = computed(() => props.cart.selectedTableId || tableInput.value.trim())
+const previousTable = computed(() => props.addition?.table)
 const busy = ref(false)
 const needsRefresh = ref(false)
 const error = ref('')
@@ -68,8 +70,8 @@ const confirmation = computed(() => {
     )
   }
   return (
-    (table.value ? '桌号 ' + table.value + ' · ' : props.previousTable ? '沿用本餐桌位 · ' : '') +
-    '共 ' +
+    (table.value ? '桌号 ' + table.value + ' · ' : previousTable.value ? '沿用本餐桌位 · ' : '') +
+    (props.addition ? '本轮追加 ' : '共 ') +
     count.value +
     ' 份，合计 ' +
     price(total.value) +
@@ -166,6 +168,24 @@ function proceed() {
 
 // 与 Java 的重放范围一致。只存随机键、报价指纹和本次桌号，不保存顾客资料或菜品明细。
 type Attempt = { key: string; token: string; table: string; uncertain: boolean }
+// 演示服务在同一次提交内校验原用餐记录，避免选菜期间门店已收款，旧追加被当成新单。
+// Java 保留原随机 UUID，不附加演示约定。结果不明的请求先原键重放，不经过这里。
+function requestKey(token: string) {
+  const sessionId = props.addition?.sessionId
+  const prefix =
+    __WEACT_BACKEND__ !== 'api' && sessionId && /^[0-9a-f]{32}$/.test(sessionId)
+      ? 'extra.' + sessionId + '.'
+      : ''
+  const original = pending.value
+  if (
+    original?.token === token &&
+    original.table === table.value &&
+    (prefix ? original.key.startsWith(prefix) : !original.key.startsWith('extra.'))
+  )
+    return original.key
+  const id = crypto.randomUUID()
+  return prefix ? prefix + id.replaceAll('-', '').slice(0, 24) : id
+}
 const pending = ref<Attempt>()
 const retry = computed(() => (pending.value?.uncertain ? pending.value : undefined))
 let scope = ''
@@ -227,9 +247,7 @@ async function submit() {
     let request = retry.value
     if (!request) {
       const token = props.cart.cartToken
-      const original = pending.value
-      const key =
-        original?.token === token && original.table === table.value ? original.key : crypto.randomUUID()
+      const key = requestKey(token)
       request = { key, token, table: table.value, uncertain: true }
       try {
         sessionStorage.setItem(scope, JSON.stringify(request))
@@ -260,7 +278,7 @@ async function submit() {
     const status = (e as { status?: number })?.status
     error.value = message(e)
     if (sent && pending.value && status && [400, 401, 403, 404, 409].includes(status)) {
-      // 明确失败后允许顾客重新核对。内容未变仍沿用原键，内容变化才换键。
+      // 明确失败后允许顾客重新核对。同一次用餐、同一桌号和餐车才沿用原键。
       pending.value.uncertain = false
       try {
         sessionStorage.setItem(scope, JSON.stringify(pending.value))

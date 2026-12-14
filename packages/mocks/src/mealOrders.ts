@@ -1,7 +1,7 @@
 import type { MealHistoryRow, MealOrderDetail } from '@weact/api'
 import { cateringStore } from './catering'
 import type { Ledger } from './fixtures'
-import type { Guest, MealState, Round } from './meal'
+import { fullyReturned, remaining, type Guest, type MealState, type Round } from './meal'
 import { paymentLocked } from './mealPayment'
 import { fail } from './productRules'
 
@@ -19,6 +19,8 @@ function integer(raw: string) {
 
 function status(order: Round) {
   return {
+    ...(order.staffRequest ? { staffOrdered: true } : {}),
+    ...(fullyReturned(order) ? { fullyReturned: true } : {}),
     order_id: order.orderId,
     total_price: order.total,
     receive_status: order.receiveStatus,
@@ -52,7 +54,7 @@ function history(owned: Round[], fields: URLSearchParams) {
   }
 }
 
-export function detail(db: Ledger, order: Round): MealOrderDetail {
+export function detail(db: Ledger, order: Round, allowReturns = false): MealOrderDetail {
   const menu = cateringStore(db, order.tenantId, order.branchId)?.menu
   return {
     order: { ...status(order), cus_mark_del: Number(!!order.customerHidden) },
@@ -66,7 +68,9 @@ export function detail(db: Ledger, order: Round): MealOrderDetail {
           cate_name: line.name ?? dish?.name ?? null,
           unit_name: line.unitName ?? dish?.unitName ?? null,
           price: line.price,
-          amount: line.amount,
+          amount: remaining(line),
+          ...(line.returnedAmount ? { returnedAmount: line.returnedAmount } : {}),
+          ...(allowReturns && remaining(line) > 0 ? { returnLineId: line.detailId } : {}),
           special_mark: line.specialMark,
         }
       }),
@@ -78,11 +82,13 @@ export function detail(db: Ledger, order: Round): MealOrderDetail {
 function restore(state: MealState, order: Round) {
   const { tenantId, userId, orderId } = order
   const request = state.requests.find((r) => r.tenantId === tenantId && r.orderId === orderId)
-  const branchId = request?.cartToken ? order.branchId : ''
+  const branchId = request?.cartToken || order.staffRequest ? order.branchId : ''
   if (branchId == null || !order.lines.length) fail(409, '餐单缺少可恢复的明细')
   const carts = state.carts.map((row) => ({ ...row }))
   for (const item of order.lines) {
-    const { dishId, amount } = item
+    const { dishId } = item
+    const amount = remaining(item)
+    if (amount === 0 && item.returnedAmount) continue
     const specialMark = item.specialMark ?? ''
     const matches = carts.filter(
       (r) =>
@@ -131,6 +137,10 @@ export function mealOrderRequest(db: Ledger, actor: Guest, path: string, fields:
   const order = matches[0]
   if (path === root + 'orderInfo') return detail(db, order)
 
+  if (fullyReturned(order)) {
+    if (path === root + 'editOrderCheck') return { errCode: 10000, errMsg: '本轮菜品已全部退回' }
+    fail(409, '本轮菜品已全部退回')
+  }
   const canCancel = !order.isPayed && (order.delivery || order.receiveStatus === 0)
   const currentMethod = order.payMethod ?? 0
   if (path === root + 'editOrderCheck') {

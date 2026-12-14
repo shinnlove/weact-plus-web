@@ -316,7 +316,6 @@ test('旧价、临时沽清及改量阻止提交，重放成功订单时保留�
   await assert.rejects(submit(next.cartToken), { status: 409 })
   await assert.rejects(client.confirmMeal('other', 'A1', current.cartToken, 'retry-1'), { status: 409 })
   await assert.rejects(client.confirmMeal(branch, 'A2', current.cartToken, 'retry-1'), { status: 409 })
-  await assert.rejects(client.confirmMeal(branch, 'A1', next.cartToken, 'retry-2'), { status: 409 })
   assert.deepEqual(await client.cart(branch), next)
   const { orders } = ledger.snapshot().meals!
   assert.equal(orders.length, 1)
@@ -329,6 +328,13 @@ test('旧价、临时沽清及改量阻止提交，重放成功订单时保留�
       ['热饮', 1, 24.5, '拿铁咖啡', '杯'],
     ],
   )
+  const added = await client.confirmMeal(branch, 'A1', next.cartToken, 'retry-2')
+  assert.notEqual(added.data.newOrderId, receipt.data.newOrderId)
+  const rounds = ledger.snapshot().meals!.orders
+  assert.equal(rounds.length, 2)
+  assert.equal(rounds[1].sessionId, orders[0].sessionId)
+  assert.equal(rounds[1].lines[0].price, 31)
+  assert.equal(rounds[0].total, 73.5)
 })
 
 test('停业、下架和沽清分别拦截成交，停售行可移除，禁止仅提交可售部分', async () => {

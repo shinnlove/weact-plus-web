@@ -109,6 +109,12 @@ select {
 .meal-ticket.waiting {
   border-top-color: #dfa14d;
 }
+.meal-ticket.returned {
+  border-top-color: #bac3d0;
+}
+.returned .phase {
+  color: #657389;
+}
 .meal-ticket.selected {
   box-shadow: 0 0 0 2px var(--accent);
 }
@@ -132,6 +138,10 @@ select {
   color: #4e5d71;
   background: #eff3f7;
   border-radius: 6px;
+}
+.round.appended {
+  background: var(--soft);
+  color: var(--shade);
 }
 .phase {
   color: var(--shade);
@@ -185,6 +195,26 @@ select {
 .dish > div {
   flex: 1;
   min-width: 0;
+}
+.return-form {
+  display: grid;
+  gap: 16px;
+}
+.return-form input {
+  width: 64px;
+  height: 36px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  text-align: center;
+  font: inherit;
+}
+.return-form input[aria-invalid='true'] {
+  border-color: var(--el-color-danger);
+}
+.return-form .el-button {
+  width: 36px;
+  min-height: 36px;
+  font-size: 18px;
 }
 @media (max-width: 540px) {
   .meal-ticket,

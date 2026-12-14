@@ -9,7 +9,13 @@ export interface BranchMeal extends MealHistoryRow {
 export interface BranchMealDetail {
   order: Pick<
     BranchMeal,
-    'order_id' | 'receive_status' | 'is_payed' | 'is_send' | 'pay_method' | 'total_price'
+    | 'order_id'
+    | 'receive_status'
+    | 'is_payed'
+    | 'is_send'
+    | 'pay_method'
+    | 'total_price'
+    | 'fullyReturned'
   >
   rows: MealOrderLine[]
 }

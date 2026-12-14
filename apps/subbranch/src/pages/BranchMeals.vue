@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useDiningRefresh } from '@weact/ui/useDiningRefresh'
 import { Bell, Coffee, RefreshCw, Search } from '@lucide/vue'
 import type {
@@ -7,6 +7,7 @@ import type {
   BranchMeal,
   BranchMealDetail,
   BranchReceipt,
+  MealOrderLine,
   MerchantApi,
   Profile,
 } from '@weact/api'
@@ -14,6 +15,9 @@ import { errorText } from './inventory'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
 const demo = __WEACT_BACKEND__ !== 'api'
+const StaffMeal =
+  __WEACT_BACKEND__ !== 'api' ? defineAsyncComponent(() => import('./StaffMeal.vue')) : undefined
+const ordering = ref<BranchMeal>()
 const canWork = computed(() => profile.permissions.includes('cate-order-receive'))
 const canCollect = computed(() => demo && profile.permissions.includes('cate-order-collect'))
 const rows = ref<BranchMeal[]>([])
@@ -31,7 +35,11 @@ const applied = ref('')
 const filter = ref('all')
 const selection = ref<string[]>([])
 const visible = computed(() =>
-  rows.value.filter((r) => filter.value === 'all' || r.receive_status === Number(filter.value)),
+  rows.value.filter((r) => {
+    if (filter.value === 'all') return true
+    if (r.fullyReturned) return filter.value === 'returned'
+    return r.receive_status === Number(filter.value)
+  }),
 )
 const checked = computed(() => visible.value.filter((r) => selection.value.includes(r.order_id)))
 const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
@@ -48,18 +56,33 @@ const method = (id: number | null) => ['未选方式', '现金', '微信支付',
 const number = (r: BranchMeal) => r.visual_number || r.order_id
 const seat = (r: BranchMeal) =>
   r.is_outsend === 1 ? '外送' : r.consume_table_id ? r.consume_table_id + ' 桌' : '未登记桌号'
+const round = (r: BranchMeal) =>
+  r.round_no ? (r.round_no > 1 ? '追加 · ' : '') + '第 ' + r.round_no + ' 轮' : ''
 // 预览的 orderIds 定义收款范围。仅用同一用餐记录的展示编号和轮次帮助店员辨认。
 function billLabel(id: string, sessionId: string) {
   const row = rows.value.find((r) => r.order_id === id && r.session_id === sessionId)
   if (!row) return '主单 ' + id
-  return [seat(row), row.round_no ? '第 ' + row.round_no + ' 轮' : '', number(row)]
-    .filter(Boolean)
-    .join(' · ')
+  return [seat(row), round(row), number(row)].filter(Boolean).join(' · ')
 }
-const waiting = (r: BranchMeal) => r.receive_status === 0
-const preparing = (r: BranchMeal) => r.receive_status === 1 && r.is_send === 0
+const waiting = (r: BranchMeal) => !r.fullyReturned && r.receive_status === 0
+const preparing = (r: BranchMeal) => !r.fullyReturned && r.receive_status === 1 && r.is_send === 0
+const canOrder = (r: BranchMeal) =>
+  demo &&
+  canWork.value &&
+  !r.fullyReturned &&
+  !!r.session_id &&
+  r.is_outsend === 0 &&
+  (r.is_payed === 0 || r.is_payed === 1)
+const canReturn = (r: BranchMeal) =>
+  demo &&
+  canWork.value &&
+  !r.fullyReturned &&
+  r.is_outsend === 0 &&
+  r.is_payed === 0 &&
+  (r.receive_status === 0 || r.receive_status === 1)
 const payable = (r: BranchMeal) =>
   canCollect.value &&
+  !r.fullyReturned &&
   r.is_outsend === 0 &&
   r.receive_status === 1 &&
   r.is_payed === 0 &&
@@ -72,6 +95,7 @@ type Sheet = {
   orders: BranchMeal[]
   details: BranchMealDetail[]
   bill?: BranchBill
+  returning?: { line: MealOrderLine; quantity: string; requestId: string }
 }
 const labels = {
   receive: ['接收餐单', '确认接单'],
@@ -84,6 +108,89 @@ const labels = {
 const sheet = ref<Sheet>()
 const note = ref('')
 const formError = ref('')
+
+// 只预览本行的变化。提交时携带原明细标识和可退份数，金额始终由本店账本计算。
+const returnPreview = computed(() => {
+  const order = sheet.value?.orders[0]
+  const draft = sheet.value?.returning
+  if (!draft || !order || !canReturn(order) || order.total_price == null) return
+  const { amount, price, returnLineId } = draft.line
+  const quantity = Number(draft.quantity)
+  if (
+    !returnLineId ||
+    amount == null ||
+    !Number.isSafeInteger(amount) ||
+    !/^[1-9]\d*$/.test(draft.quantity) ||
+    quantity > amount
+  )
+    return
+  const deduct = Math.round(price * 100) * quantity
+  const due = Math.round(order.total_price * 100) - deduct
+  if (!Number.isSafeInteger(deduct) || !Number.isSafeInteger(due) || deduct < 0 || due < 0) return
+  return { lineId: returnLineId, expectedAmount: amount, quantity, deduct, due }
+})
+
+function chooseLine(line: MealOrderLine) {
+  const task = sheet.value
+  if (busy.value || task?.kind !== 'detail' || !canReturn(task.orders[0]) || !line.returnLineId) return
+  task.returning = { line, quantity: '1', requestId: crypto.randomUUID() }
+}
+
+async function staffToken() {
+  const token = sessionStorage.getItem('weact:subbranch:token')
+  const actor = await api.me()
+  if (
+    !token ||
+    token !== sessionStorage.getItem('weact:subbranch:token') ||
+    actor.scope !== 'subbranch' ||
+    actor.username !== profile.username ||
+    actor.storeId !== profile.storeId
+  )
+    throw new Error('登录账号已变化，请重新进入。')
+  return token
+}
+
+function openMenu(order: BranchMeal) {
+  if (busy.value || sheet.value || !canOrder(order)) return
+  failure.value = notice.value = ''
+  busy.value = true
+  ordering.value = order
+}
+
+async function closeMenu(roundNo?: number) {
+  const order = ordering.value
+  ordering.value = undefined
+  if (roundNo && order) {
+    // 新的餐单编号不会命中原单查询。返回第一页，让店员直接看到本轮点单。
+    filter.value = 'all'
+    query.value = ''
+    notice.value =
+      order.is_payed === 1 ? '已为原单顾客另开新单。' : '已代顾客追加第 ' + roundNo + ' 轮。'
+    await readList(1, '')
+  }
+  busy.value = false
+}
+
+async function confirmReturn(task: Sheet) {
+  const draft = task.returning
+  const preview = returnPreview.value
+  if (!draft || !preview) throw new Error('请核对可退数量。')
+  const returnMealLine =
+    __WEACT_BACKEND__ !== 'api' ? (await import('@weact/mocks')).returnMealLine : undefined
+  if (!returnMealLine) throw new Error('退菜仅限本地演示。')
+  const { lineId, expectedAmount, quantity } = preview
+  await returnMealLine({
+    token: await staffToken(),
+    orderId: task.orders[0].order_id,
+    lineId,
+    expectedAmount,
+    expectedTotalFen: preview.due + preview.deduct,
+    quantity,
+    requestId: draft.requestId,
+  })
+  const { cate_name, cate_id, unit_name } = draft.line
+  notice.value = `${seat(task.orders[0])} · 已退 ${quantity} ${unit_name || '份'}${cate_name || cate_id}，本单减收 ${money(preview.deduct)}。`
+}
 
 let tick: number | undefined
 let generation = 0
@@ -217,7 +324,11 @@ async function open(kind: Operation, orders: BranchMeal[]) {
   try {
     const dialog: Sheet = { kind, orders, details: [] }
     if (kind === 'remark') note.value = anchor.remark ?? ''
-    if (kind === 'detail') dialog.details.push(await api.branchMeals.detail(anchor.order_id))
+    if (kind === 'detail') {
+      const detail = await api.branchMeals.detail(anchor.order_id)
+      dialog.orders = [{ ...anchor, ...detail.order }]
+      dialog.details.push(detail)
+    }
     if (kind === 'combine') dialog.bill = await api.branchMeals.preview(anchor.order_id)
     if (kind === 'collect' || kind === 'combine') dialog.details = await inspect(anchor, dialog.bill)
     sheet.value = dialog
@@ -252,7 +363,7 @@ async function settle(anchor: BranchMeal, bill: BranchBill) {
 
 async function submit() {
   const task = sheet.value
-  if (busy.value || !task || task.kind === 'detail') return
+  if (busy.value || !task || (task.kind === 'detail' && !task.returning)) return
   const { kind, orders, bill } = task
   const anchor = orders[0]
   if (kind === 'remark' && (!note.value.trim() || note.value.length > 255)) {
@@ -263,7 +374,9 @@ async function submit() {
   formError.value = ''
   const cash = kind === 'collect' || kind === 'combine'
   try {
-    if (cash) {
+    if (kind === 'detail') {
+      await confirmReturn(task)
+    } else if (cash) {
       if (!payable(anchor) || (anchor.pay_method !== 1 && anchor.pay_method !== 3))
         throw new Error('当前餐单不可收款。')
       if (kind === 'combine') {
@@ -271,6 +384,8 @@ async function submit() {
         await settle(anchor, bill)
         notice.value = '已完成模拟合结，共 ' + bill.orderIds.length + ' 张餐单。'
       } else {
+        // 单收接口不接受合结指纹。避免在核对期间另一店员退菜后仍按原金额确认。
+        await inspect(anchor)
         await api.branchMeals.collect(anchor.order_id, anchor.pay_method)
         notice.value = '已模拟收款，仅结清餐单 ' + number(anchor) + '。'
       }
@@ -353,6 +468,7 @@ async function submit() {
             <option value="all">全部餐单</option>
             <option value="0">待接单</option>
             <option value="1">已接单</option>
+            <option v-if="demo" value="returned">已全退</option>
           </select>
         </label>
         <span v-if="canWork" class="minor">已选 {{ selection.length }} / 5</span>
@@ -391,7 +507,11 @@ async function submit() {
         v-for="r in visible"
         :key="r.order_id"
         class="panel meal-ticket"
-        :class="{ waiting: waiting(r), selected: selection.includes(r.order_id) }"
+        :class="{
+          waiting: waiting(r),
+          selected: selection.includes(r.order_id),
+          returned: r.fullyReturned,
+        }"
       >
         <header class="spread">
           <div class="line">
@@ -404,9 +524,13 @@ async function submit() {
               :disabled="busy || (selection.length >= 5 && !selection.includes(r.order_id))"
             />
             <h2>{{ seat(r) }}</h2>
-            <span v-if="r.round_no" class="round">第 {{ r.round_no }} 轮</span>
+            <span v-if="r.round_no" class="round" :class="{ appended: r.round_no > 1 }">{{
+              round(r)
+            }}</span>
+            <span v-if="r.staffOrdered" class="round">门店代点</span>
           </div>
-          <span class="phase">
+          <span v-if="r.fullyReturned" class="phase">已全退</span>
+          <span v-else class="phase">
             {{ waiting(r) ? '待接单' : r.receive_status === 1 ? '已接单' : '接单状态待核' }}
             <template v-if="r.is_send === 1"> · 已上齐</template>
             <template v-else-if="preparing(r)"> · 备餐中</template>
@@ -420,7 +544,8 @@ async function submit() {
         <p v-if="r.remark" class="memo">整单备注　{{ r.remark }}</p>
         <div class="spread price-row">
           <strong>{{ yuan(r.total_price) }}</strong>
-          <span>
+          <span v-if="r.fullyReturned">无需收款</span>
+          <span v-else>
             {{ method(r.pay_method) }} ·
             {{ r.is_payed === 1 ? '已支付' : r.is_payed === 0 ? '未支付' : '支付状态待核' }}
           </span>
@@ -430,9 +555,26 @@ async function submit() {
             <el-button link type="primary" :disabled="busy" @click="open('detail', [r])"
               >查看明细</el-button
             >
-            <el-button v-if="canWork" link :disabled="busy" @click="open('remark', [r])">备注</el-button>
+            <el-button
+              v-if="canWork && !r.fullyReturned"
+              link
+              :disabled="busy"
+              @click="open('remark', [r])"
+              >备注</el-button
+            >
+            <el-button
+              v-if="canReturn(r)"
+              link
+              type="danger"
+              :disabled="busy"
+              @click="open('detail', [r])"
+              >退菜</el-button
+            >
           </div>
           <div class="line">
+            <el-button v-if="canOrder(r)" type="primary" plain :disabled="busy" @click="openMenu(r)">
+              {{ r.is_payed ? '另开新单' : '加菜' }}
+            </el-button>
             <el-button
               v-if="canWork && waiting(r)"
               type="primary"
@@ -463,6 +605,7 @@ async function submit() {
         <p
           v-else-if="
             canCollect &&
+            !r.fullyReturned &&
             r.is_outsend === 0 &&
             r.receive_status === 1 &&
             r.is_payed === 0 &&
@@ -494,9 +637,10 @@ async function submit() {
       </div>
     </div>
 
+    <StaffMeal v-if="StaffMeal && ordering" :order="ordering" :token="staffToken" @close="closeMenu" />
     <el-dialog
       :model-value="!!sheet"
-      :title="sheet ? labels[sheet.kind][0] : ''"
+      :title="sheet?.returning ? '核对退菜' : sheet ? labels[sheet.kind][0] : ''"
       width="min(540px,94vw)"
       align-center
       :show-close="!busy"
@@ -506,7 +650,7 @@ async function submit() {
     >
       <div v-if="sheet" class="sheet">
         <p v-if="sheet.kind === 'serve'">请确认以下餐单中的所有菜品都已上齐。</p>
-        <p v-if="sheet.kind === 'receive'">接单后，堂食顾客可以在原桌继续加餐。</p>
+        <p v-if="sheet.kind === 'receive'">请核对桌号和轮次，本次仅接收下列餐单。</p>
         <div v-if="sheet.bill" class="summary">
           <strong
             >{{ sheet.bill.orderIds.length }} 张待收餐单 · {{ method(sheet.bill.payMethod) }}
@@ -516,7 +660,7 @@ async function submit() {
         </div>
         <template v-else>
           <div v-for="row in sheet.orders" :key="row.order_id" class="spread summary">
-            <span>{{ seat(row) }} · {{ number(row) }}</span>
+            <span>{{ [seat(row), round(row), number(row)].filter(Boolean).join(' · ') }}</span>
             <strong>{{ yuan(row.total_price) }}</strong>
           </div>
         </template>
@@ -531,23 +675,94 @@ async function submit() {
           placeholder="请输入整单备注"
           :disabled="busy"
         />
-        <section v-for="d in sheet.details" :key="d.order.order_id" class="dish-list">
-          <div v-if="sheet.bill" class="spread">
-            <span>{{ billLabel(d.order.order_id, sheet.bill.sessionId) }}</span>
-            <strong>{{ yuan(d.order.total_price) }}</strong>
+        <section v-if="sheet.returning" class="return-form">
+          <div>
+            <b>{{ sheet.returning.line.cate_name || sheet.returning.line.cate_id }}</b>
+            <p v-if="sheet.returning.line.special_mark" class="mark">
+              制作要求　{{ sheet.returning.line.special_mark }}
+            </p>
+            <p class="minor">
+              单价 {{ yuan(sheet.returning.line.price) }} · 可退 {{ sheet.returning.line.amount }}
+              {{ sheet.returning.line.unit_name || '份' }}
+            </p>
           </div>
-          <div v-for="(dish, i) in d.rows" :key="i" class="spread dish">
-            <div>
-              <b>{{ dish.cate_name || dish.cate_id }}</b>
-              <p class="minor">
-                {{ yuan(dish.price) }} / {{ dish.unit_name || '份' }} × {{ dish.amount ?? '—' }}
-              </p>
-              <p v-if="dish.special_mark" class="mark">制作要求　{{ dish.special_mark }}</p>
+          <div class="spread">
+            <span>退菜数量</span>
+            <div class="line">
+              <el-button
+                aria-label="退菜减一份"
+                :disabled="busy || !returnPreview || returnPreview.quantity <= 1"
+                @click="sheet.returning.quantity = String(Number(sheet.returning.quantity) - 1)"
+                >−</el-button
+              >
+              <input
+                v-model="sheet.returning.quantity"
+                aria-label="退菜数量"
+                inputmode="numeric"
+                :disabled="busy"
+                :aria-invalid="!returnPreview"
+              />
+              <el-button
+                aria-label="退菜加一份"
+                :disabled="
+                  busy || !returnPreview || returnPreview.quantity >= returnPreview.expectedAmount
+                "
+                @click="sheet.returning.quantity = String(Number(sheet.returning.quantity) + 1)"
+                >+</el-button
+              >
             </div>
-            <strong>{{ yuan(dish.amount == null ? null : dish.price * dish.amount) }}</strong>
           </div>
-          <p v-if="!d.rows.length">没有菜品明细。</p>
+          <div v-if="returnPreview" class="memo" aria-live="polite">
+            <div class="spread">
+              <span>本次减收</span><b>−{{ money(returnPreview.deduct) }}</b>
+            </div>
+            <div class="spread">
+              <span>退菜后本单应收</span><b>{{ money(returnPreview.due) }}</b>
+            </div>
+          </div>
+          <p v-else role="alert" class="alert">
+            请输入 1 至 {{ sheet.returning.line.amount }} 之间的整数。
+          </p>
+          <p class="minor">仅调整这张未结账餐单的应收金额，不发生实际退款。</p>
         </section>
+        <template v-else>
+          <section v-for="d in sheet.details" :key="d.order.order_id" class="dish-list">
+            <div v-if="sheet.bill" class="spread">
+              <span>{{ billLabel(d.order.order_id, sheet.bill.sessionId) }}</span>
+              <strong>{{ yuan(d.order.total_price) }}</strong>
+            </div>
+            <p v-else-if="d.order.fullyReturned" class="minor">已全退，无需收款。</p>
+            <p v-else-if="sheet.kind === 'detail' && canReturn(sheet.orders[0])" class="minor">
+              {{
+                d.rows.some((line) => line.returnLineId)
+                  ? '需要退菜时，请按菜品和制作要求选择对应明细。'
+                  : '暂无可退菜品，请核对付款状态。'
+              }}
+            </p>
+            <div v-for="(dish, i) in d.rows" :key="dish.returnLineId || i" class="spread dish">
+              <div>
+                <b>{{ dish.cate_name || dish.cate_id }}</b>
+                <p class="minor">
+                  {{ yuan(dish.price) }} / {{ dish.unit_name || '份' }} × {{ dish.amount ?? '—' }}
+                </p>
+                <p v-if="dish.special_mark" class="mark">制作要求　{{ dish.special_mark }}</p>
+                <p v-if="dish.returnedAmount" class="mark">
+                  已退 {{ dish.returnedAmount }} {{ dish.unit_name || '份' }}
+                </p>
+              </div>
+              <strong>{{ yuan(dish.amount == null ? null : dish.price * dish.amount) }}</strong>
+              <el-button
+                v-if="sheet.kind === 'detail' && canReturn(sheet.orders[0]) && dish.returnLineId"
+                type="danger"
+                plain
+                :disabled="busy"
+                @click="chooseLine(dish)"
+                >退菜</el-button
+              >
+            </div>
+            <p v-if="!d.rows.length">没有菜品明细。</p>
+          </section>
+        </template>
         <p v-if="sheet.kind === 'collect'" class="memo">
           仅结清此单，按{{ method(sheet.orders[0].pay_method) }}模拟收取
           {{ yuan(sheet.orders[0].total_price) }}。
@@ -556,17 +771,25 @@ async function submit() {
         <p v-if="formError" role="alert" class="alert">{{ formError }}</p>
       </div>
       <template #footer>
-        <el-button :disabled="busy" @click="close">{{
-          sheet?.kind === 'detail' ? '返回' : '取消'
-        }}</el-button>
-        <el-button
-          v-if="sheet && sheet.kind !== 'detail'"
-          type="primary"
-          :loading="busy"
-          @click="submit"
-        >
-          {{ labels[sheet.kind][1] }}
-        </el-button>
+        <template v-if="sheet?.returning">
+          <el-button :disabled="busy" @click="sheet.returning = undefined">返回明细</el-button>
+          <el-button type="danger" :disabled="!returnPreview" :loading="busy" @click="submit"
+            >确认退菜</el-button
+          >
+        </template>
+        <template v-else>
+          <el-button :disabled="busy" @click="close">{{
+            sheet?.kind === 'detail' ? '返回' : '取消'
+          }}</el-button>
+          <el-button
+            v-if="sheet && sheet.kind !== 'detail'"
+            type="primary"
+            :loading="busy"
+            @click="submit"
+          >
+            {{ labels[sheet.kind][1] }}
+          </el-button>
+        </template>
       </template>
     </el-dialog>
   </div>

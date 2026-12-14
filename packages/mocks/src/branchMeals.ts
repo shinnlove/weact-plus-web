@@ -1,6 +1,7 @@
 import { cateringStore } from './catering'
 import type { Ledger } from './fixtures'
-import type { MealState, Round } from './meal'
+import { fullyReturned, remaining, type MealState, type Round } from './meal'
+import { paymentLocked } from './mealPayment'
 import { detail } from './mealOrders'
 import { fail } from './productRules'
 
@@ -62,6 +63,8 @@ function one(orders: Round[], id: string) {
 
 function summary(r: Round) {
   return {
+    ...(r.staffRequest ? { staffOrdered: true } : {}),
+    ...(fullyReturned(r) ? { fullyReturned: true } : {}),
     order_id: r.orderId,
     receive_status: r.receiveStatus,
     is_payed: Number(r.isPayed),
@@ -149,6 +152,7 @@ function fulfill(state: MealState, orders: Round[], raw: string, receive: boolea
   const pending = new Set<Round>()
   for (const id of [...new Set(ids)].sort()) {
     const r = one(orders, required(id, 'order_id', 32))
+    if (fullyReturned(r)) fail(409, '本轮已全退，不能再接单或上菜')
     if (receive ? r.receiveStatus === 1 : r.isSend) continue
     if (!receive && r.receiveStatus !== 1) fail(409, '请先接单再完成出餐')
     pending.add(r)
@@ -190,6 +194,97 @@ function fen(value: number) {
   return cents
 }
 
+export type ReturnMealLine = {
+  orderId: string
+  lineId: string
+  expectedAmount: number
+  expectedTotalFen?: number
+  quantity: number
+  requestId: string
+}
+export type MealReturn = ReturnMealLine &
+  Store & {
+    operatorId: string
+    amountFen: number
+    createdAt: number
+  }
+
+function returnable(r: Round) {
+  return !r.delivery && !!r.sessionId && !r.deleted && validBalance(r) && !paymentLocked(r)
+}
+
+// 本地演示动作，未接入任何 Java 退菜或退款路径。明细定位到具体轮次和做法。
+export function applyMealReturn(db: Ledger, actor: Operator, input: ReturnMealLine) {
+  const { orderId, lineId, quantity, expectedAmount, expectedTotalFen, requestId } = input
+  if (
+    !/^[!-~]{1,64}$/.test(requestId ?? '') ||
+    !orderId?.trim() ||
+    !lineId?.trim() ||
+    !Number.isSafeInteger(quantity) ||
+    !Number.isSafeInteger(expectedAmount) ||
+    quantity <= 0 ||
+    quantity > expectedAmount
+  )
+    fail(400, '请核对退菜明细和份数')
+  const store = cateringStore(db, actor.tenantId, actor.branchId)
+  if (!actor.userId || !store?.grant || !store.open) fail(403, '门店不可用或服务授权已失效')
+  const state = db.meals
+  if (!state) fail(404, '记录不存在')
+  const own = inStore(actor)
+  const previous = state.returns?.find((x) => own(x) && x.requestId === requestId)
+  if (previous) {
+    if (
+      previous.operatorId !== actor.userId ||
+      previous.orderId !== orderId ||
+      previous.lineId !== lineId ||
+      previous.quantity !== quantity ||
+      previous.expectedTotalFen !== expectedTotalFen ||
+      previous.expectedAmount !== expectedAmount
+    )
+      fail(409, '请求标识已用于其他退菜操作')
+    return
+  }
+  const r = one(state.orders.filter(own), orderId)
+  if (
+    !returnable(r) ||
+    !state.sessions.some((s) => own(s) && s.sessionId === r.sessionId && s.userId === r.userId) ||
+    state.bills?.some((b) => own(b) && b.items.some((i) => i.orderId === orderId))
+  )
+    fail(409, '仅可退本店未结账且无进行中支付的堂食菜品')
+  const matches = r.lines.filter((l) => l.detailId === lineId)
+  if (matches.length !== 1) fail(409, '请核对本轮的原菜品明细')
+  const line = matches[0]
+  if (remaining(line) !== expectedAmount) fail(409, '菜品份数已变化，请重新核对')
+  let total = 0
+  for (const l of r.lines) {
+    if (!Number.isSafeInteger(l.amount) || l.amount < 1 || l.price < 0) fail(409, '原单明细无效')
+    total += fen(l.price) * remaining(l)
+    if (!Number.isSafeInteger(total)) fail(409, '餐单金额超限')
+  }
+  if (total !== fen(r.total)) fail(409, '餐单与菜品明细金额不符，请核对原单')
+  if (expectedTotalFen !== undefined && expectedTotalFen !== total)
+    fail(409, '本单应收已变化，请重新核对')
+  const amountFen = fen(line.price) * quantity
+  line.returnedAmount = (line.returnedAmount ?? 0) + quantity
+  r.total = (total - amountFen) / 100
+  changed(r)
+  line.modifiedAt = r.modifiedAt
+  state.returns ??= []
+  state.returns.push({
+    tenantId: r.tenantId,
+    branchId: r.branchId,
+    operatorId: actor.userId,
+    orderId,
+    lineId,
+    requestId,
+    quantity,
+    expectedAmount,
+    expectedTotalFen,
+    amountFen,
+    createdAt: Date.now(),
+  })
+}
+
 // CateBillService.appendFields 用 UTF-8 字节长度加冒号，与顾客的 cart_token 编码不同。
 async function fingerprint(values: (string | number | null)[]) {
   const encoder = new TextEncoder()
@@ -211,7 +306,7 @@ function snapshot(state: MealState, actor: Operator, orderId: string) {
   const { sessionId, userId, roundCount } = session
   // 不能按桌号、手机号聚合，也不能提前过滤其他顾客或未接单的异常行。
   const orders = dining
-    .filter((r) => r.sessionId === sessionId && r.isPayed !== true)
+    .filter((r) => r.sessionId === sessionId && r.isPayed !== true && !fullyReturned(r))
     .sort((a, b) => compare(a.orderId, b.orderId))
   if (!orders.length) fail(409, '当前用餐没有待收餐单')
   const payMethod = orders[0].payMethod
@@ -247,8 +342,10 @@ function snapshot(state: MealState, actor: Operator, orderId: string) {
         !Number.isSafeInteger(lineTime)
       )
         fail(409, '原单缺少有效菜品明细，请先核对')
+      const quantity = remaining(line)
+      if (!quantity) continue
       const unitFen = fen(line.price)
-      const lineFen = unitFen * line.amount
+      const lineFen = unitFen * quantity
       amountFen += lineFen
       if (!Number.isSafeInteger(amountFen)) fail(409, '餐单金额精度或合计超限')
       balance -= lineFen
@@ -260,13 +357,13 @@ function snapshot(state: MealState, actor: Operator, orderId: string) {
         line.detailId,
         line.dishId,
         unitFen,
-        line.amount,
+        quantity,
         lineTime,
       )
       items.push({
         orderId: r.orderId,
         detailId: line.detailId,
-        quantity: line.amount,
+        quantity,
         amountFen: lineFen,
       })
     }
@@ -392,10 +489,13 @@ export async function branchMealRequest(
     case '/Subbranch/CateOrder/conditionSearchOrder':
       return list(visible, fields)
     case '/Subbranch/CateOrder/checkNewOrder':
-      return { errCode: 0, newordernumber: visible.filter((r) => r.receiveStatus === 0).length }
+      return {
+        errCode: 0,
+        newordernumber: visible.filter((r) => r.receiveStatus === 0 && !fullyReturned(r)).length,
+      }
     case '/Subbranch/CateOrder/getOrderDetail': {
       const r = one(visible, parameter(fields, 'order_id'))
-      return { order: summary(r), rows: detail(db, r).rows }
+      return { order: summary(r), rows: detail(db, r, open() && returnable(r)).rows }
     }
     case '/Subbranch/CateOrder/remarkOrder': {
       const id = parameter(fields, 'oid')

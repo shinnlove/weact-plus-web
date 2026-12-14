@@ -1,3 +1,9 @@
+// 仅从本人未结堂食的历史记录带回，桌号用于显示，不能据此合并餐单。
+export interface Addition {
+  sessionId: string
+  table: string
+}
+
 // Java CateMenuPageController 接受新旧链接。只解析业务参数，顾客身份来自登录会话。
 const reviewKey = 'weact:review:route:cateindustry'
 function entryUrl() {

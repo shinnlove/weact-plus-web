@@ -4,10 +4,17 @@ info:
   version: '15.1'
   description: >-
     对照 weact 020584f279c299cc27a8891aea372d0259f98486 的 CateOrderAction 和
-    weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的 CateIndustryController、
+    weact-plus aadd06424ba733d2ccb985e2ea09908ced15fa5d 的 CateIndustryController、
     CateService、MealCartService、CateDaoMapper.xml。顾客浏览当前企业内本人的各店餐单。
     发送 Accept 为 application/json，浏览器携带餐饮应用会话。每次 POST 先按 meal.yaml
     的 GET /auth/status 取本次 X-CSRF-Token，表单中不传 e_id、openid 或门店归属。
+  x-weact-demo:
+    scope: 仅 MSW 和离线演示。店员代点、按份退菜没有 Java 写入契约，未新增 HTTP 路由。
+    optionalOrderFields:
+      staffOrdered: boolean，门店代点
+      fullyReturned: boolean，整轮已退
+    optionalLineFields:
+      returnedAmount: integer，已退份数，amount 返回剩余数量
 security:
   - CustomerSession: []
 paths:

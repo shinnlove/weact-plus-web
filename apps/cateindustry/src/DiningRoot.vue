@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { cateringClient } from '@weact/api'
 import App from './App.vue'
 import MealOrders from './MealOrders.vue'
-import { menuEntry } from './menuEntry'
+import { menuEntry, type Addition } from './menuEntry'
 
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
@@ -23,7 +23,7 @@ const store = ref(props.entry.branchId)
 const first = ref(true)
 const submitted = ref(false)
 const basket = ref(false)
-const previousTable = ref<string>()
+const addition = ref<Addition>()
 const current = ref(parse(initial))
 function parse(route: string) {
   const [path, query] = route.split('?')
@@ -89,8 +89,8 @@ function setBranch(branchId: string) {
   if (menu.value.navId) context.set('nav_id', menu.value.navId)
   if (menu.value.category) context.set('category', menu.value.category)
 }
-function backToMenu(withBasket = false, branchId?: string, previous?: string) {
-  previousTable.value = previous
+function backToMenu(withBasket = false, branchId?: string, previous?: Addition) {
+  addition.value = previous
   basket.value = withBasket
   if (branchId) setBranch(branchId)
   enter('/MenuView/menu?' + context, withBasket)
@@ -98,7 +98,7 @@ function backToMenu(withBasket = false, branchId?: string, previous?: string) {
 function sync() {
   const entry = menuEntry(__WEACT_BACKEND__ !== 'api')
   if (!entry.entryError && entry.eid === props.entry.eid) setBranch(entry.branchId)
-  previousTable.value = undefined
+  addition.value = undefined
   submitted.value = false
   first.value = false
   basket.value = false
@@ -121,9 +121,9 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', sync))
     :example="menu.example"
     @history="orders"
     @detail="detail"
-    @menu="backToMenu()"
+    @menu="(branch?: string) => backToMenu(false, branch)"
     @basket="(branch?: string) => backToMenu(true, branch)"
-    @extra="(branch, table) => backToMenu(false, branch, table)"
+    @extra="(branch, previous) => backToMenu(false, branch, previous)"
   />
   <App
     v-else
@@ -137,7 +137,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', sync))
     :entry-error="menu.entryError"
     :example="menu.example"
     :open-cart="basket"
-    :previous-table="previousTable"
+    :addition="addition"
     @submitted="confirmed"
     @history="orders"
   />
