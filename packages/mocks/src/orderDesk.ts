@@ -6,7 +6,7 @@ import { fail } from './productRules'
 import { findOrder } from './orders'
 
 type ArchiveLedger = Ledger & { orderArchive?: Record<string, string[]> }
-function archived(db: ArchiveLedger, actor: Profile) {
+export function archived(db: ArchiveLedger, actor: Profile) {
   const key = actor.scope + '/' + actor.storeId
   db.orderArchive ??= {}
   return (db.orderArchive[key] ??= [])

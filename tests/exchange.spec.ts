@@ -25,7 +25,7 @@ test('积分商品展开云库存、修改门槛、关闭换购后同步到商�
   await expect(offer).toContainText('积分已达标')
   await expect(offer.getByRole('link', { name: '去兑换' })).toHaveAttribute(
     'href',
-    /#\/redeem\/SC-26103$/,
+    /#\/redeem\/SC-26103[?]level=1$/,
   )
   await row.getByText('编辑规则').click()
   for (const name of ['初见', '知己', '挚友'])

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { RefreshCw, ChevronRight, ReceiptText } from '@lucide/vue'
 import { useMember } from './useMember'
-import { productPath, useShop, available } from './shop'
+import type { ScoreOffer } from '@weact/api'
+import { productPath, useShop, api } from './shop'
 import { time } from './format'
 import MemberCard from './MemberCard.vue'
 import PageHeader from './PageHeader.vue'
@@ -36,20 +37,33 @@ const next = computed(() => {
   if (!member?.enabled || member.manualLevel) return
   return center.value?.program.tiers.find((tier) => !tier.removed && tier.level > member.level)
 })
-const offers = computed(
-  () =>
-    center.value?.exchangeOffers.flatMap((rule) => {
-      const product = shop.catalog.get(rule.productId)
-      return rule.storeId === shop.storeId && product ? [{ product, points: rule.points }] : []
-    }) || [],
-)
-const catalogError = ref(false)
+const offers = ref<ScoreOffer[]>([])
+const level = ref(0)
+const selectedLevel = computed(() => level.value || center.value?.member.level || 1)
+const offerError = ref('')
+const offerBusy = ref(false)
+const more = ref(false)
+let revision = 0
+async function loadOffers(append = false) {
+  if (!center.value || tab.value !== '积分换购') return
+  const version = ++revision
+  offerBusy.value = true
+  offerError.value = ''
+  if (!append) offers.value = []
+  try {
+    const page = await api.score.offers(selectedLevel.value, offers.value.length)
+    if (version !== revision) return
+    offers.value.push(...page.data.prolist)
+    more.value = page.data.prolist.length === 10
+  } catch (e) {
+    if (version === revision) offerError.value = e instanceof Error ? e.message : '积分商品未加载'
+  } finally {
+    if (version === revision) offerBusy.value = false
+  }
+}
+watch([center, tab, level], () => loadOffers())
 function refresh() {
   void reload()
-  catalogError.value = false
-  void shop.refresh().catch(() => {
-    catalogError.value = true
-  })
 }
 </script>
 <template>
@@ -149,53 +163,94 @@ function refresh() {
         </article>
       </section>
       <section v-else class="content">
-        <p v-if="catalogError" class="failure" role="alert">本店商品未刷新，请稍后重试。</p>
         <div class="split">
-          <h3>{{ center.member.levelName }} · 本店换购</h3>
-          <button class="link" aria-label="切换门店" @click="shop.sheet = 'store'">
-            {{ shop.store?.name }}<ChevronRight :size="15" />
+          <h3>总部积分商城</h3>
+          <RouterLink class="link" to="/redemptions">兑换记录<ChevronRight :size="14" /></RouterLink>
+        </div>
+        <p class="muted">总部库存 · 每单限同一规格，可兑换多件。可选当前及更低等级。</p>
+        <div class="levels">
+          <button
+            v-for="tier in center.program.tiers.filter((t) => !t.removed)"
+            :key="tier.level"
+            :aria-pressed="selectedLevel === tier.level"
+            @click="level = tier.level"
+          >
+            {{ tier.name }}专区
           </button>
         </div>
-        <p class="muted">每单限同一规格，快递包邮。点击商品可查看详情或普通购买。</p>
-        <article v-for="offer in offers" :key="offer.product.id" class="row offer">
-          <RouterLink class="row stretch" :to="productPath(offer.product.id)">
-            <img :src="offer.product.image" alt="" />
+        <article v-for="offer in offers" :key="offer.rule_id" class="row offer">
+          <component
+            :is="shop.catalog.has(offer.product_id) ? RouterLink : 'div'"
+            class="row stretch"
+            :to="productPath(offer.product_id)"
+          >
+            <img :src="offer.macro_path" alt="" />
             <div class="stretch">
-              <h3>{{ offer.product.name }}<ChevronRight :size="13" /></h3>
-              <p class="accent">{{ offer.points }} 积分</p>
+              <h3>
+                {{ offer.product_name
+                }}<ChevronRight v-if="shop.catalog.has(offer.product_id)" :size="13" />
+              </h3>
+              <p class="accent">{{ offer.score_amount }} 积分</p>
               <p class="muted">
                 {{
-                  center.member.points < offer.points
-                    ? '还差 ' + (offer.points - center.member.points) + ' 分'
-                    : '积分已达标'
+                  center.member.level < offer.member_level
+                    ? '会员等级未达标'
+                    : center.member.points < offer.score_amount
+                      ? '还差 ' + (offer.score_amount - center.member.points) + ' 分'
+                      : '积分已达标'
                 }}
               </p>
             </div>
-          </RouterLink>
+          </component>
           <button
             v-if="
-              !available(offer.product) ||
               !center.member.enabled ||
-              center.member.points < offer.points ||
-              catalogError ||
+              center.member.level < offer.member_level ||
+              center.member.points < offer.score_amount ||
               failure ||
               loading
             "
             class="button small outline"
             disabled
           >
-            {{ !available(offer.product) ? '暂无库存' : '去兑换' }}
+            去兑换
           </button>
-          <RouterLink v-else class="button small" :to="'/redeem/' + encodeURIComponent(offer.product.id)"
+          <RouterLink
+            v-else
+            class="button small"
+            :to="{
+              path: '/redeem/' + encodeURIComponent(offer.product_id),
+              query: { level: offer.member_level },
+            }"
             >去兑换</RouterLink
           >
         </article>
-        <Notice v-if="!offers.length" title="本店暂无当前等级的换购商品" />
+        <p v-if="offerError" class="failure" role="alert">{{ offerError }}</p>
+        <p v-else-if="offerBusy" class="muted">正在加载积分商品…</p>
+        <button v-else-if="more" class="link" @click="loadOffers(true)">查看更多</button>
+        <Notice v-else-if="!offers.length" title="该等级暂无换购商品" />
       </section>
     </template>
   </main>
 </template>
 <style scoped>
+.levels {
+  display: flex;
+  gap: 8px;
+  margin: 15px 0 4px;
+}
+.levels button {
+  flex: 1;
+  padding: 9px 4px;
+  border-radius: 9px;
+  background: #f5f3ef;
+  color: #655d52;
+}
+.levels button[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+}
+
 .card-wrap {
   padding: 18px var(--edge) 12px;
 }

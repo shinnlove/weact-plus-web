@@ -153,8 +153,12 @@
         background: var(--green);
         color: white;
       }
+      #flow button {
+        white-space: nowrap;
+      }
       #flow span {
-        max-width: 760px;
+        min-width: 0;
+        max-width: 720px;
       }
       main,
       #directory {
@@ -251,6 +255,121 @@
       }
       .action:hover {
         background: white;
+      }
+      .walk-intro {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 3px 16px;
+        margin: 20px 0 10px;
+      }
+      .walk-intro h2 {
+        font-size: 17px;
+        font-weight: 650;
+      }
+      .walk-intro span {
+        color: var(--gray);
+        font-size: 13px;
+      }
+      #walkthroughs {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .walkthrough {
+        text-align: left;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) 16px;
+        column-gap: 12px;
+        align-items: center;
+        padding: 14px;
+        border-radius: 12px;
+        border: 1px solid #cfded6;
+        background: linear-gradient(120deg, #fff, #f1f7f2);
+      }
+      .walkthrough:hover,
+      .walkthrough:focus-visible {
+        border-color: #58867a;
+        box-shadow: 0 4px 14px #0a383110;
+      }
+      .walkthrough svg:first-child {
+        width: 34px;
+        height: 34px;
+        padding: 7px;
+        color: var(--green);
+        background: #dbece4;
+        grid-row: 1 / 3;
+        border-radius: 10px;
+      }
+      .walkthrough:nth-child(2n) svg:first-child {
+        color: #8b5926;
+        background: #faedd8;
+      }
+      .walkthrough svg:last-child {
+        grid-row: 1/3;
+        grid-column: 3;
+        color: var(--green);
+      }
+      .walkthrough span {
+        font-size: 12px;
+        color: var(--gray);
+        grid-column: 2;
+      }
+      .walkthrough strong {
+        font-size: 15px;
+        font-weight: 650;
+      }
+      @media (max-width: 1160px) {
+        .walkthrough {
+          column-gap: 8px;
+          padding: 12px;
+          grid-template-columns: auto 1fr;
+        }
+        .walkthrough svg:last-child {
+          display: none;
+        }
+      }
+      @media (max-width: 940px) {
+        #walkthroughs {
+          grid-template-columns: repeat(3, 1fr);
+        }
+      }
+      @media (max-width: 660px) {
+        #walkthroughs {
+          grid-template-columns: repeat(2, 1fr);
+          gap: 7px;
+        }
+        .walkthrough {
+          padding: 9px;
+        }
+        .walkthrough strong {
+          font-size: 14px;
+        }
+        .walkthrough svg:first-child {
+          width: 27px;
+          height: 27px;
+          padding: 5px;
+        }
+        .walkthrough:last-child {
+          grid-column: 1/-1;
+          grid-template-columns: auto auto 1fr;
+        }
+        .walkthrough:last-child span {
+          grid-column: 3;
+        }
+        .walk-intro span {
+          font-size: 12px;
+        }
+      }
+      @media (max-width: 370px) {
+        .walkthrough {
+          display: flex;
+          flex-direction: column;
+          align-items: start;
+        }
+        .walkthrough svg:first-child {
+          display: none;
+        }
       }
       .line {
         gap: 15px;
@@ -848,7 +967,9 @@
       </div>
     </header>
     <section id="flow" hidden aria-label="当前演练">
-      <b></b><span></span><button id="prev">上一步</button><button id="next">下一步</button
+      <b></b><span aria-live="polite"></span
+      ><button id="reopen" title="切换账号后重新进入本步，当前未保存的输入会丢失">重进本步</button
+      ><button id="prev">上一步</button><button id="next">下一步</button
       ><button id="end">退出演练</button>
     </section>
     <section id="directory">
@@ -874,6 +995,13 @@
             <button id="map-open" class="action secondary">查原页面</button>
             <button id="pair" class="action secondary">同屏加餐</button>
           </div>
+        </section>
+        <section aria-labelledby="walk-title" class="focus-area">
+          <div class="walk-intro">
+            <h2 id="walk-title">本轮验收</h2>
+            <span>从任一场景开始，按顶部提示操作。更换账号后可点「重进本步」。</span>
+          </div>
+          <div id="walkthroughs"></div>
         </section>
         <div class="line">
           <div class="chips" role="group" aria-label="按应用筛选"></div>

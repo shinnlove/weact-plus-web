@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import OpenAuthorization from './OpenAuthorization.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { MerchantApi, Profile } from '@weact/api'
 import { choosePicture, duplicate, stamp, useOfficial, validUrl } from './model'
@@ -36,8 +37,7 @@ const credentials = {
 const version = computed(() => (tab.value === 3 ? 2 : 3))
 const sample = ref<string[]>([]),
   enabled = ref(false),
-  secret = ref(false),
-  confirmAuth = ref(false)
+  secret = ref(false)
 const info = ref(duplicate(data.value.info))
 function reset() {
   const s = data.value
@@ -81,16 +81,6 @@ async function bind() {
     })
   )
     ElMessage.success('模拟公众号已绑定')
-}
-async function authorize() {
-  if (
-    await save((s) => {
-      s.authTime = stamp()
-    })
-  ) {
-    confirmAuth.value = false
-    ElMessage.success('模拟授权成功')
-  }
 }
 async function savePay() {
   const v = version.value,
@@ -156,8 +146,8 @@ async function savePay() {
             }}</el-tag>
           </div>
           <div class="oa-bar">
-            开放平台<el-tag :type="data.authTime ? 'success' : 'info'">{{
-              data.authTime ? '已模拟授权' : '未授权'
+            开放平台<el-tag :type="data.authorization?.permissions.length ? 'success' : 'info'">{{
+              data.authorization?.permissions.length ? '已模拟授权' : data.authTime ? '待核实' : '未授权'
             }}</el-tag>
           </div>
           <div class="oa-bar">
@@ -213,17 +203,13 @@ async function savePay() {
               <el-button type="primary" :loading="busy" @click="bind">保存模拟绑定</el-button>
             </div>
           </template>
-          <template v-else-if="tab === 2">
-            <p>将模拟公众号「{{ data.info.wechatName }}」授权给微动平台。</p>
-            <p class="oa-tip">
-              {{ data.authTime ? '上次模拟授权时间 ' + data.authTime : '尚未完成授权' }}
-            </p>
-            <div class="oa-buttons">
-              <el-button type="primary" @click="confirmAuth = true">{{
-                data.authTime ? '重新模拟授权' : '开始模拟授权'
-              }}</el-button>
-            </div>
-          </template>
+          <OpenAuthorization
+            v-else-if="tab === 2"
+            :data="data"
+            :save="save"
+            :busy="busy"
+            :error="error"
+          />
           <template v-else>
             <div class="oa-bar">
               <small>保存时间 {{ data.pay[version === 2 ? 'v2' : 'v3'] || '尚未保存' }}</small>
@@ -250,13 +236,6 @@ async function savePay() {
         </main>
       </div>
     </template>
-    <el-dialog title="模拟开放平台确认" v-model="confirmAuth" width="420px">
-      <p>确认以当前企业身份完成模拟授权？本操作不会跳转至微信或获取访问令牌。</p>
-      <template #footer
-        ><el-button @click="confirmAuth = false">取消</el-button
-        ><el-button type="primary" :loading="busy" @click="authorize">确认模拟授权</el-button></template
-      >
-    </el-dialog>
   </section>
 </template>
 <style scoped>

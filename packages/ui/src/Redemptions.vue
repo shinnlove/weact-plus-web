@@ -11,6 +11,7 @@ import RedemptionEditor from './RedemptionEditor.vue'
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
 const route = useRoute()
 const router = useRouter()
+const demo = __WEACT_BACKEND__ !== 'api'
 const admin = computed(() => profile.scope === 'admin')
 const title = computed(() => (admin.value ? '积分兑换单' : '本店兑换单'))
 const readable = computed(() => profile.permissions.includes('redemption:read'))
@@ -77,8 +78,10 @@ watch(filtered, (items) => {
   page.value = Math.max(1, Math.min(page.value, Math.ceil(items.length / size)))
 })
 function state(row: Redemption) {
-  if (row.status === 'pending') return row.deliveryMethod === 'express' ? '待发货' : '待自提'
-  if (row.status === 'delivered') return row.deliveryMethod === 'express' ? '已发货' : '已交付'
+  if (row.status === 'pending')
+    return row.deliveryMethod === 'express' ? '待发货' : row.storeId === 'cloud' ? '待备货' : '待自提'
+  if (row.status === 'delivered')
+    return row.deliveryMethod === 'express' ? '已发货' : row.storeId === 'cloud' ? '待自提' : '已交付'
   return labels[row.status]
 }
 function methodName(row: Redemption) {
@@ -220,7 +223,7 @@ function download() {
         <h1>{{ title }}</h1>
         <p>
           {{ admin ? profile.brand : profile.storeName }} ·
-          {{ admin ? '查看和跟进各店的积分兑换' : '仅展示由本店交付的积分兑换'
+          {{ admin ? '总部积分商城履约及历史演示兑换单' : '仅展示本店历史演示兑换单，新单由总部处理'
           }}{{ writable ? '' : ' · 只读' }}
         </p>
       </div>
@@ -318,9 +321,13 @@ function download() {
               <el-button link type="primary" @click="detail = row">详情</el-button>
               <template v-if="canAct(row)">
                 <el-button link type="primary" @click="edit(row)">{{
-                  row.deliveryMethod === 'express' ? '发货' : '确认自提'
+                  row.deliveryMethod === 'express'
+                    ? '发货'
+                    : row.storeId === 'cloud'
+                      ? '确认备货'
+                      : '确认自提'
                 }}</el-button>
-                <el-button link type="danger" @click="edit(row, true)">取消兑换</el-button>
+                <el-button v-if="demo" link type="danger" @click="edit(row, true)">取消兑换</el-button>
               </template>
             </template>
           </el-table-column>
@@ -381,7 +388,7 @@ function download() {
           <dd v-if="detail.trackingNo">{{ detail.carrier }}　{{ detail.trackingNo }}</dd>
         </template>
         <template v-else
-          ><dt>自提门店</dt>
+          ><dt>履约方</dt>
           <dd>{{ detail.storeName }}</dd></template
         >
         <template v-if="detail.deliveredAt"
@@ -402,9 +409,13 @@ function download() {
       <template #footer>
         <el-button @click="close">关闭</el-button>
         <template v-if="canAct(detail)">
-          <el-button type="danger" plain @click="edit(detail, true)">取消兑换</el-button>
+          <el-button v-if="demo" type="danger" plain @click="edit(detail, true)">取消兑换</el-button>
           <el-button type="primary" @click="edit(detail)">{{
-            detail.deliveryMethod === 'express' ? '发货' : '确认自提'
+            detail.deliveryMethod === 'express'
+              ? '发货'
+              : detail.storeId === 'cloud'
+                ? '确认备货'
+                : '确认自提'
           }}</el-button>
         </template>
       </template>

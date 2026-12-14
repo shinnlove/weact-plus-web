@@ -34,8 +34,10 @@ const matches = computed(() => {
   })
 })
 const visible = computed(() => matches.value.slice((page.value - 1) * size, page.value * size))
-const total = computed(
-  () => matches.value.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) / 100,
+const total = computed(() =>
+  matches.value.some((row) => row.amount === undefined)
+    ? undefined
+    : matches.value.reduce((sum, row) => sum + Math.round((row.amount ?? 0) * 100), 0) / 100,
 )
 watch([keyword, channel, period, () => props.rows], () => (page.value = 1))
 function reset() {
@@ -48,7 +50,9 @@ function reset() {
     <div class="heading">
       <h2>核销记录</h2>
       <span
-        >共 {{ matches.length }} 笔　累计抵扣 <b>{{ orderCurrency(total) }}</b></span
+        >共 {{ matches.length }} 笔<template v-if="total !== undefined"
+          >　累计抵扣 <b>{{ orderCurrency(total) }}</b></template
+        ><template v-else>　部分记录未提供抵扣金额</template></span
       >
     </div>
     <div class="filters">
@@ -98,7 +102,7 @@ function reset() {
       </el-table-column>
       <el-table-column label="抵扣金额" min-width="105" align="right">
         <template #default="{ row }"
-          ><b>{{ orderCurrency(row.amount) }}</b></template
+          ><b>{{ row.amount === undefined ? '—' : orderCurrency(row.amount) }}</b></template
         >
       </el-table-column>
       <el-table-column label="核销时间" min-width="155">

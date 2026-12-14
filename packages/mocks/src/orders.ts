@@ -171,7 +171,9 @@ export function seedOrders(): Order[] {
         status,
         accepted,
         customer,
-        receiver: customer,
+        customerPhone: '1380000' + suffix,
+        ...(status === 'completed' && { reviewed: false }),
+        receiver: index === 0 ? '许菲' : customer,
         phone: '1390000' + suffix,
         address:
           deliveryMethod === 'pickup'
@@ -224,7 +226,7 @@ function permitted(actor: Profile, type: Verb) {
 function actions(order: Order, actor: Profile) {
   const candidates: Verb[] = []
   const express = order.deliveryMethod === 'express'
-  if (order.status === 'paid') {
+  if (order.status === 'paid' && typeof order.accepted === 'boolean') {
     if (!order.accepted) candidates.push('accept')
     else if (express) candidates.push('ship')
     else if (order.deliveryMethod === 'pickup') candidates.push('pickup')
@@ -238,9 +240,14 @@ function actions(order: Order, actor: Profile) {
   return candidates.filter((type) => permitted(actor, type))
 }
 
-function present(order: Order, actor: Profile): Order {
+function present(db: Ledger, order: Order, actor: Profile): Order {
   // 可执行操作随本次身份计算，不把一个后台的动作集合写回共享账本。
   const result = structuredClone(order)
+  // 与 t_customerinfo 按顾客编号关联，不从收件人反推下单人电话。
+  if (order.customerId) {
+    const member = db.members?.records.find((m) => m.id === order.customerId)
+    if (member) result.customerPhone = member.phone
+  }
   // 历史云端订单可能带有旧版导购字段。按成交门店过滤，保留底层历史原文。
   if (!orderGuideId(order)) {
     delete result.guideId
@@ -253,11 +260,11 @@ function present(order: Order, actor: Profile): Order {
 
 export function visibleOrders(db: Ledger, actor: Profile): Order[] {
   requireRead(actor)
-  return db.orders.filter((row) => accessible(row, actor)).map((row) => present(row, actor))
+  return db.orders.filter((row) => accessible(row, actor)).map((row) => present(db, row, actor))
 }
 
 export function orderDetail(db: Ledger, actor: Profile, id: string): Order {
-  return present(findOrder(db, actor, id), actor)
+  return present(db, findOrder(db, actor, id), actor)
 }
 
 /** 签收时间和退款阶段曾只记在订单流水。迁移时不重放扣款、退款和库存动作。 */
@@ -462,5 +469,5 @@ export function actOnOrder(db: Ledger, actor: Profile, id: string, data: OrderAc
   const message = execute(db, order, data, at)
   order.history.push({ at, operator: actor.name + ' · ' + actor.role, message })
   order.version++
-  return present(order, actor)
+  return present(db, order, actor)
 }

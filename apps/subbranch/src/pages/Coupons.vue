@@ -1,141 +1,121 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { BadgeCheck, RefreshCw, ScanLine, Ticket } from '@lucide/vue'
+import { computed, onMounted, ref } from 'vue'
+import { BadgeCheck, RefreshCw, ScanLine, Search, Ticket } from '@lucide/vue'
 import { ElMessageBox } from 'element-plus'
-import type { CouponCheck, CouponPreview, CouponRecord, MerchantApi, Product, Profile } from '@weact/api'
-import { failureText, orderCurrency, orderTime } from '@weact/ui/OrderList'
-import CouponRecords from '@weact/ui/CouponRecords.vue'
+import type { BranchCouponRow, MerchantApi, Profile } from '@weact/api'
+import { failureText } from '@weact/ui/OrderList'
 
-const demo = __WEACT_BACKEND__ !== 'api'
-const priceType = ref<0 | 1>(0)
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const allowed = computed(
   () => props.profile.scope === 'subbranch' && props.profile.permissions.includes('coupon:redeem'),
 )
-const products = ref<Product[]>([])
-const records = ref<CouponRecord[]>([])
 const code = ref('')
 const pin = ref('')
-const productId = ref('')
-const quantity = ref(1)
-const remark = ref('')
-const preview = ref<CouponPreview>()
-const receipt = ref<CouponRecord>()
-const error = ref('')
-const failure = ref('')
-const loading = ref(false)
-const checking = ref(false)
+const price = ref<0 | 1>()
+const description = ref('')
 const saving = ref(false)
-const busy = computed(() => loading.value || checking.value || saving.value)
-const selected = computed(() => products.value.find((p) => p.id === productId.value))
-const subtotal = computed(() =>
-  selected.value ? (Math.round(selected.value.price * 100) * (quantity.value || 0)) / 100 : 0,
-)
-
-function invalidate() {
-  preview.value = undefined
-  error.value = ''
-}
-watch(selected, (p) => {
-  priceType.value = p?.originalPrice && p.price < p.originalPrice ? 0 : 1
+const error = ref('')
+const receipt = ref('')
+const masked = computed(() => {
+  const value = code.value.trim()
+  return !value ? '待填写' : value.length > 4 ? '•••• ' + value.slice(-4) : '••••'
 })
-watch([code, pin, quantity, productId, priceType], invalidate)
-function reset() {
-  code.value = pin.value = productId.value = remark.value = ''
-  quantity.value = 1
-  receipt.value = undefined
-  invalidate()
-}
-async function load() {
-  if (!allowed.value || busy.value) return
-  invalidate()
+const priceLabel = computed(() => (price.value === 1 ? '正价' : price.value === 0 ? '折扣价' : '待选择'))
+const records = ref<BranchCouponRow[]>([])
+const page = ref(1)
+const size = 20
+const total = ref(0)
+const keyword = ref('')
+const applied = ref('')
+const loading = ref(false)
+const failure = ref('')
+const time = (seconds: number | null) =>
+  seconds == null ? '—' : new Date(seconds * 1000).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' })
+
+async function load(target = 1, query = keyword.value.trim()) {
+  if (!allowed.value || loading.value) return
   loading.value = true
   failure.value = ''
   try {
-    const [catalog, rows] = await Promise.all([props.api.products(), props.api.couponRecords()])
-    products.value = catalog.filter((p) => p.active)
-    if (!selected.value) productId.value = ''
-    records.value = rows.filter((r) => r.storeId === props.profile.storeId)
-  } catch (e) {
-    failure.value = failureText(e)
+    const result = await props.api.branchCoupons.list(target, size, query)
+    page.value = target
+    total.value = result.total
+    records.value = result.rows
+    applied.value = query
+  } catch (reason) {
+    records.value = []
+    total.value = 0
+    failure.value = failureText(reason)
   } finally {
     loading.value = false
   }
 }
-onMounted(load)
-function input(): CouponCheck {
-  return {
-    ...(demo && { pri: priceType.value }),
-    code: code.value,
-    pin: pin.value,
-    productId: productId.value,
-    quantity: quantity.value,
-  }
+
+onMounted(() => load())
+
+function clear() {
+  code.value = pin.value = description.value = error.value = receipt.value = ''
+  price.value = undefined
 }
-async function check() {
-  if (busy.value || receipt.value || !allowed.value) return
-  invalidate()
-  if (!/^\d{10}$/.test(code.value) || !/^\d{6}$/.test(pin.value)) {
-    error.value = '请输入 10 位券号和 6 位密码'
-    return
+async function reset() {
+  if (saving.value) return
+  if (code.value || pin.value || description.value || price.value !== undefined) {
+    try {
+      await ElMessageBox.confirm('清空已填写的券号、密码、商品价格和购买简述？', '重置核销信息', {
+        confirmButtonText: '确认重置',
+        cancelButtonText: '继续填写',
+      })
+    } catch {
+      return
+    }
   }
-  if (
-    !selected.value ||
-    !Number.isInteger(quantity.value) ||
-    quantity.value < 1 ||
-    quantity.value > 99
-  ) {
-    error.value = '请选择本店商品并填写 1 到 99 件的成交数量'
-    return
-  }
-  checking.value = true
-  try {
-    const result = await props.api.checkCoupon(input())
-    if (result.subtotal !== subtotal.value) throw new Error('商品价格已变动，请刷新后重新验券')
-    preview.value = result
-  } catch (e) {
-    error.value = failureText(e)
-  } finally {
-    checking.value = false
-  }
+  clear()
 }
+
 async function redeem() {
-  if (busy.value || !preview.value || !selected.value || !allowed.value) return
-  const { name, amount, payable } = preview.value
-  const request = { ...input(), expectedPayable: payable, remark: remark.value.trim() }
+  if (saving.value || loading.value || !allowed.value) return
+  error.value = ''
+  if (!code.value.trim() || code.value.length > 32) return (error.value = '请填写券号，最多 32 个字符')
+  if (!pin.value.trim() || pin.value.length > 32) return (error.value = '请填写核销密码，最多 32 个字符')
+  if (price.value === undefined) return (error.value = '请选择商品价格')
+  if (!description.value.trim() || description.value.length > 255)
+    return (error.value = '请填写购买简述，最多 255 个字符')
+  const form = {
+    csn: code.value.trim(),
+    cps: pin.value.trim(),
+    pri: price.value,
+    usf: description.value.trim(),
+  }
   saving.value = true
   try {
     try {
       await ElMessageBox.confirm(
         props.profile.storeName +
+          ' · 券号 ' +
+          masked.value +
           ' · ' +
-          selected.value.name +
-          ' × ' +
-          quantity.value +
-          '，使用“' +
-          name +
-          '”抵扣 ' +
-          orderCurrency(amount) +
-          '，应付 ' +
-          orderCurrency(payable) +
-          '。请确认门店收款已完成，核销后不可重复使用。',
+          priceLabel.value +
+          '。请核对购买简述，确认后该券不能再次使用。',
         '确认核销优惠券',
         { confirmButtonText: '确认核销', cancelButtonText: '返回核对', type: 'warning' },
       )
     } catch {
       return
     }
-    const row = await props.api.redeemCoupon(request)
-    if (row.storeId !== props.profile.storeId || row.id !== preview.value.id) {
-      throw new Error('核销结果不匹配，请刷新核销记录后核对')
-    }
-    records.value = [row, ...records.value.filter((r) => r.id !== row.id)]
-    receipt.value = row
-    pin.value = code.value = ''
-    invalidate()
-  } catch (e) {
-    invalidate()
-    error.value = failureText(e)
+    const result = await props.api.branchCoupons.use(form)
+    clear()
+    receipt.value = result.msg || '优惠券使用成功'
+    keyword.value = ''
+    await load()
+  } catch (reason) {
+    pin.value = ''
+    const status = (reason as { status?: number })?.status
+    error.value =
+      status === 404
+        ? '未查到匹配的优惠券，请核对券号和密码。'
+        : status && status < 500
+          ? failureText(reason)
+          : '核销结果未确认，请先刷新记录核对，避免重复提交。'
   } finally {
     saving.value = false
   }
@@ -147,132 +127,146 @@ async function redeem() {
     <header class="page-head">
       <div>
         <h1>优惠券核销</h1>
-        <p>{{ profile.storeName }} · 经办人 {{ profile.name }}</p>
+        <p>{{ profile.storeName }} · 仅登记本店线下消费</p>
       </div>
-      <el-button :icon="RefreshCw" :loading="loading" :disabled="busy" @click="load">刷新</el-button>
+      <el-button :icon="RefreshCw" :loading="loading" :disabled="saving" @click="load(page, applied)"
+        >刷新</el-button
+      >
     </header>
-    <el-alert v-if="failure" type="error" :title="failure" :closable="false" show-icon />
-    <div v-else v-loading="loading">
-      <div v-if="receipt" class="panel success" role="status">
-        <BadgeCheck :size="38" />
-        <div>
-          <h2>核销成功 · {{ receipt.name }}</h2>
-          <p>
-            {{ receipt.productName }} × {{ receipt.quantity }}　已抵扣
-            {{ orderCurrency(receipt.amount) }}　{{ orderTime(receipt.usedAt) }}
-          </p>
-        </div>
-        <el-button type="primary" @click="reset">继续核销</el-button>
+
+    <div v-if="receipt" class="panel success" role="status">
+      <BadgeCheck :size="34" />
+      <div>
+        <h2>{{ receipt }}</h2>
+        <p>已登记本次使用，可在下方核对本店记录。</p>
       </div>
-      <div v-else class="entry">
-        <section class="panel">
-          <h2><ScanLine :size="19" />到店验券</h2>
-          <p>请顾客在 WeMall「我的优惠券」中出示券码。</p>
-          <el-form label-position="top" :disabled="busy" @submit.prevent="check">
-            <div class="fields">
-              <el-form-item label="券号" for="ticket-code">
-                <el-input
-                  id="ticket-code"
-                  v-model.trim="code"
-                  inputmode="numeric"
-                  placeholder="10 位数字"
-                  autocomplete="off"
-                  clearable
-                />
-              </el-form-item>
-              <el-form-item label="核销密码" for="ticket-pin">
-                <el-input
-                  id="ticket-pin"
-                  v-model.trim="pin"
-                  type="password"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  show-password
-                  placeholder="6 位数字"
-                />
-              </el-form-item>
-            </div>
-            <div class="fields line">
-              <el-form-item label="成交商品" for="ticket-product">
-                <el-select
-                  id="ticket-product"
-                  v-model="productId"
-                  filterable
-                  placeholder="商品名称或货号"
-                  no-data-text="暂无上架商品"
-                >
-                  <el-option
-                    v-for="p in products"
-                    :key="p.id"
-                    :value="p.id"
-                    :label="p.name + ' · ' + p.code"
-                  />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="成交数量">
-                <el-input-number
-                  v-model="quantity"
-                  aria-label="成交数量"
-                  :min="1"
-                  :max="99"
-                  step-strictly
-                />
-              </el-form-item>
-            </div>
-            <div v-if="demo" style="display: flex; flex-wrap: wrap; gap: 18px">
-              <el-form-item label="商品价格"
-                ><el-radio-group v-model="priceType" aria-label="商品价格"
-                  ><el-radio-button
-                    :value="1"
-                    :disabled="!!selected?.originalPrice && selected.price < selected.originalPrice"
-                    >正价</el-radio-button
-                  ><el-radio-button :value="0">折扣价</el-radio-button></el-radio-group
-                ></el-form-item
-              >
-              <el-form-item label="经办人">{{ profile.name }}</el-form-item>
-            </div>
-            <el-form-item label="消费备注" for="ticket-remark">
-              <el-input
-                id="ticket-remark"
-                v-model="remark"
-                placeholder="选填，例如收银小票编号"
-                :maxlength="120"
-                show-word-limit
-              />
-            </el-form-item>
-            <el-alert v-if="error" :title="error" type="error" show-icon @close="error = ''" />
-            <el-button type="primary" native-type="submit" :loading="checking">验券</el-button>
-            <el-button @click="reset">重置</el-button>
-          </el-form>
-        </section>
-        <section class="panel summary" aria-live="polite">
-          <h2><Ticket :size="19" />抵扣明细</h2>
-          <div class="notice" :class="{ ready: preview }">
-            <strong>{{ preview ? preview.name : '等待验券' }}</strong>
-            <span>{{ preview ? '验证通过，请核对收款金额' : '验券后显示可抵扣金额' }}</span>
+      <el-button type="primary" @click="clear">继续核销</el-button>
+    </div>
+    <el-form v-else class="entry" label-position="top" :disabled="saving" @submit.prevent="redeem">
+      <section class="panel">
+        <h2><ScanLine :size="19" />录入优惠券</h2>
+        <div class="fields">
+          <el-form-item label="券号" for="ticket-code" required>
+            <el-input
+              id="ticket-code"
+              v-model="code"
+              placeholder="请输入券号，最多 32 个字符"
+              autocomplete="off"
+            />
+          </el-form-item>
+          <el-form-item label="核销密码" for="ticket-pin" required>
+            <el-input
+              id="ticket-pin"
+              v-model="pin"
+              type="password"
+              placeholder="请输入持券人出示的密码"
+              autocomplete="new-password"
+            />
+          </el-form-item>
+        </div>
+        <el-form-item label="商品价格" required>
+          <el-radio-group v-model="price" aria-label="商品价格">
+            <el-radio-button :value="1">正价</el-radio-button>
+            <el-radio-button :value="0">折扣价</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="购买简述" for="ticket-remark" required>
+          <el-input
+            id="ticket-remark"
+            v-model="description"
+            type="textarea"
+            :rows="3"
+            :maxlength="255"
+            show-word-limit
+            placeholder="简要填写本次购买的商品，请勿填写券号和密码"
+          />
+        </el-form-item>
+      </section>
+      <section class="panel summary">
+        <h2><Ticket :size="19" />核对本次消费</h2>
+        <dl>
+          <div>
+            <dt>用券店铺</dt>
+            <dd>{{ profile.storeName }}</dd>
           </div>
-          <div v-if="selected" class="product">
-            <img :src="selected.image" alt="" />
-            <div>
-              {{ selected.name }}
-              <p>{{ orderCurrency(selected.price) }} × {{ quantity || 0 }} 件</p>
-            </div>
+          <div>
+            <dt>经办人</dt>
+            <dd>{{ profile.name }} · {{ profile.username }}</dd>
           </div>
-          <div class="amount"><span>商品小计</span>{{ selected ? orderCurrency(subtotal) : '—' }}</div>
-          <div class="amount">
-            <span>优惠券抵扣</span>{{ preview ? '− ' + orderCurrency(preview.amount) : '—' }}
+          <div>
+            <dt>券号</dt>
+            <dd>{{ masked }}</dd>
           </div>
-          <div class="amount total">
-            <span>应收金额</span><b>{{ preview ? orderCurrency(preview.payable) : '—' }}</b>
+          <div>
+            <dt>商品价格</dt>
+            <dd>{{ priceLabel }}</dd>
           </div>
-          <el-button type="primary" :loading="saving" :disabled="!preview || busy" @click="redeem"
+        </dl>
+        <p>经办人取自登录账号。核销只登记优惠券使用情况，收款和库存由门店另行处理。</p>
+        <el-alert v-if="error" :title="error" type="error" show-icon @close="error = ''" />
+        <div class="actions">
+          <el-button @click="reset">重置</el-button>
+          <el-button type="primary" native-type="submit" :loading="saving" :disabled="loading"
             >核销优惠券</el-button
           >
-          <p>仅登记优惠券使用记录，收款和库存变动由门店收银系统处理。</p>
-        </section>
-      </div>
-      <div class="panel"><CouponRecords :rows="records" /></div>
-    </div>
+        </div>
+      </section>
+    </el-form>
+
+    <section class="panel" aria-label="核销记录">
+      <header class="records-head">
+        <h2>
+          核销记录 <small v-if="!failure">共 {{ total }} 笔</small>
+        </h2>
+        <form class="search" @submit.prevent="load()">
+          <el-input
+            v-model="keyword"
+            aria-label="搜索核销记录"
+            placeholder="输入优惠券名称"
+            :prefix-icon="Search"
+            :disabled="loading || saving"
+            clearable
+            @clear="load(1, '')"
+          />
+          <el-button native-type="submit" :disabled="loading || saving">查询</el-button>
+        </form>
+      </header>
+      <el-alert v-if="failure" type="error" :title="failure" :closable="false" show-icon />
+      <el-table
+        v-else
+        v-loading="loading"
+        :data="records"
+        row-key="customercoupon_id"
+        :empty-text="applied ? '未查到该券名的核销记录' : '本店暂无核销记录'"
+      >
+        <el-table-column label="优惠券名称" prop="coupon_name" min-width="124" />
+        <el-table-column label="用户编号" prop="customer_id" min-width="124" />
+        <el-table-column label="获券时间" min-width="164">
+          <template #default="{ row }">{{ time(row.get_time) }}</template>
+        </el-table-column>
+        <el-table-column label="用券时间" min-width="164">
+          <template #default="{ row }">{{ time(row.used_time) }}</template>
+        </el-table-column>
+        <el-table-column label="经办人" min-width="110">
+          <template #default="{ row }">{{ row.used_remark || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="购买简述" min-width="164">
+          <template #default="{ row }"
+            ><span class="description">{{ row.used_for || '—' }}</span></template
+          >
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-if="total > size"
+        :current-page="page"
+        :page-size="size"
+        :total="total"
+        layout="prev, pager, next"
+        :pager-count="5"
+        :disabled="loading || saving"
+        @current-change="load($event, applied)"
+      />
+    </section>
   </section>
 </template>
 <style scoped>
@@ -281,7 +275,7 @@ async function redeem() {
 }
 .entry {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(310px, 1fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(310px, 1fr);
   gap: 18px;
   margin-bottom: 18px;
 }
@@ -289,10 +283,11 @@ async function redeem() {
   padding: 20px 22px;
 }
 h2,
+.records-head,
+.search,
 .success,
-.amount,
-.product,
-.notice {
+.actions,
+dl div {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -302,89 +297,79 @@ h2 {
   font-weight: 650;
 }
 h2 svg,
-b,
 .success > svg {
   color: var(--accent);
 }
-p {
-  margin-top: 7px;
+p,
+small {
   color: #64748b;
+  font-weight: normal;
   font-size: 13px;
   line-height: 1.6;
 }
-.el-form {
-  margin-top: 18px;
+p {
+  margin-top: 7px;
 }
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+  margin-top: 18px;
 }
-.fields.line {
-  grid-template-columns: minmax(0, 1fr) 128px;
+.el-form-item:last-child {
+  margin-bottom: 0;
 }
-.el-input-number {
-  width: 100%;
+.summary {
+  display: flex;
+  flex-direction: column;
 }
-.notice {
-  margin: 18px 0;
-  color: #64748b;
-  background: #f4f7fa;
-  padding: 15px;
-  border-radius: 8px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  overflow-wrap: anywhere;
+dl {
+  margin: 14px 0 6px;
+  font-size: 14px;
 }
-.notice.ready {
-  background: var(--soft);
-  color: var(--accent);
-}
-.notice strong {
-  font-size: 15px;
-}
-.product {
-  overflow-wrap: anywhere;
-  margin-bottom: 14px;
-}
-.product img {
-  width: 46px;
-  height: 48px;
-  object-fit: cover;
-  border-radius: 7px;
-}
-.product p {
-  margin-top: 3px;
-}
-.amount {
+dl div,
+.records-head {
   justify-content: space-between;
-  margin: 10px 0;
 }
-.amount span {
+dl div {
+  padding: 8px 0;
+  border-bottom: 1px dashed #d8e1eb;
+}
+dt {
   color: #53637a;
+  flex-shrink: 0;
 }
-.amount.total {
-  margin: 15px 0;
-  border-top: 1px dashed #d8e1eb;
-  padding-top: 14px;
+dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
-b {
-  font-size: 22px;
+.actions {
+  padding-top: 18px;
+  margin-top: auto;
 }
-.summary .el-button {
-  width: 100%;
+.actions .el-button--primary {
+  flex: 1;
+  margin: 0;
+}
+.el-alert,
+.el-pagination {
+  margin-top: 12px;
+}
+.el-pagination {
+  justify-content: flex-end;
 }
 .success,
-.el-alert {
+.records-head {
   margin-bottom: 18px;
-}
-.success {
   flex-wrap: wrap;
-  gap: 18px;
-  overflow-wrap: anywhere;
 }
 .success .el-button {
   margin-left: auto;
+}
+.description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 @container (max-width: 790px) {
   .entry {
@@ -394,11 +379,13 @@ b {
     padding: 16px;
   }
 }
-@container (max-width: 430px) {
-  .fields,
-  .fields.line {
+@container (max-width: 470px) {
+  .fields {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+  .search {
+    width: 100%;
   }
 }
 </style>

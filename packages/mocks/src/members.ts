@@ -507,7 +507,7 @@ export function updateMemberProgram(db: Ledger, actor: Profile, input: MemberPro
 export function exchangePoints(product: StockedProduct, level: Member['level']) {
   if (product.score_onshelf === 0 || !product.exchangeEnabled) return
   const rule = product.exchangeRules?.find((r) => r.enabled && r.level === level)
-  if (rule && Number.isInteger(rule.points) && rule.points > 0 && rule.points <= 999999)
+  if (rule && Number.isInteger(rule.points) && rule.points > 0 && rule.points <= 999999999)
     return rule.points
 }
 

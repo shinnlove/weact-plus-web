@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ChevronRight, MapPin, RefreshCw, Store, Truck } from '@lucide/vue'
-import { Popup as VanPopup, showConfirmDialog, showToast } from 'vant'
-import type { DeliveryAddress, MallProduct, Member, RedemptionDraft } from '@weact/api'
-import { api, available, demo, productPath, useShop } from './shop'
+import { Popup as VanPopup, showConfirmDialog } from 'vant'
+import type { DeliveryAddress, ScoreDetail, ScoreDraft, Member, MallSku } from '@weact/api'
+import { api, demo, productPath, useShop } from './shop'
 import { addressLine, errorText } from './format'
 import Addresses from './Addresses.vue'
 import Notice from './Notice.vue'
@@ -13,17 +13,19 @@ import PageHeader from './PageHeader.vue'
 const shop = useShop()
 const router = useRouter()
 const productId = String(useRoute().params.id)
-const storeId = shop.storeId
-const online = storeId === 'online'
-const product = ref<MallProduct>()
+const requestedLevel = Number(useRoute().query.level)
+type Product = { id: string; name: string; image: string; rule: ScoreDetail; skus: MallSku[] }
+const product = ref<Product>()
+const deliveryId = ref('')
 const member = ref<Member>()
 const points = ref<number>()
+const centerTier = ref('')
 const loading = ref(false)
 const failure = ref('')
 const error = ref('')
 const stale = ref(false)
 const saving = ref(false)
-const uncertain = ref<RedemptionDraft>()
+const uncertain = ref<ScoreDraft>()
 const locked = computed(() => saving.value || !!uncertain.value)
 const color = ref('')
 const skuId = ref('')
@@ -31,7 +33,7 @@ const skus = computed(() => product.value?.skus || [])
 const colors = computed(() => [...new Set(skus.value.map((item) => item.color))])
 const options = computed(() => skus.value.filter((item) => item.color === color.value))
 const selected = computed(() => options.value.find((item) => item.id === skuId.value))
-const mode = ref<RedemptionDraft['deliveryMethod']>('express')
+const mode = ref<'express' | 'pickup'>('express')
 const picking = ref(false)
 const addressHint = ref('')
 const express = ref({ receiver: '', phone: '', address: '' })
@@ -42,7 +44,7 @@ const total = computed(() => (points.value || 0) * amount.value)
 const balance = computed(() => (member.value?.points || 0) - total.value)
 const blocked = computed(() => {
   if (!member.value?.enabled) return '会员已停用，暂时无法兑换'
-  if (!points.value) return '本店暂无适合你当前等级的换购规则'
+  if (!points.value) return '暂无当前等级的换购规则'
   if (
     !Number.isInteger(amount.value) ||
     amount.value < 1 ||
@@ -52,7 +54,8 @@ const blocked = computed(() => {
     return '积分或数量超出有效范围'
   if (selected.value && selected.value.stock < amount.value) return '所选规格库存不足，请调整数量'
   if (balance.value < 0) return '还差 ' + -balance.value + ' 分'
-  if (!product.value || !available(product.value)) return '本店暂无库存'
+  if (!product.value || !skus.value.some((s) => s.stock > 0)) return '总部暂无库存'
+  if (member.value.level < product.value.rule.member_level) return '会员等级未达标'
   if (!selected.value?.stock) return '请选择有库存的规格'
   return ''
 })
@@ -62,16 +65,40 @@ function chooseColor(value: string) {
   color.value = value
   skuId.value = options.value.find((item) => item.stock > 0)?.id || ''
 }
-function changeMode(value: RedemptionDraft['deliveryMethod']) {
+function changeMode(value: 'express' | 'pickup') {
   mode.value = value
   error.value = ''
 }
-function fillExample() {
-  if (!demo) return
-  express.value.address = '浙江省金华市示例区样本路 1 号演示楼 101 室'
-  error.value = ''
+async function fillExample() {
+  if (!demo || locked.value) return
+  saving.value = true
+  try {
+    const detail = '样本路 1 号演示楼 101 室'
+    const rows = await api.addresses()
+    const old = rows.find((r) => r.detail === detail && r.receiver === '顾客小禾')
+    if (old) useAddress(old)
+    else {
+      const created = await api.createAddress({
+        receiver: '顾客小禾',
+        phone: '13900000001',
+        province: '浙江省',
+        city: '金华市',
+        district: '示例区',
+        detail,
+        isDefault: false,
+      })
+      const row = created.find((a) => !rows.some((r) => r.id === a.id))
+      if (!row) throw new Error('演示地址保存失败，请从地址簿选择')
+      useAddress(row)
+    }
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    saving.value = false
+  }
 }
-function useAddress(row: DeliveryAddress) {
+function useAddress(row: Omit<DeliveryAddress, 'version'>) {
+  deliveryId.value = demo && row.id.length === 36 ? row.id.replaceAll('-', '') : row.id
   express.value = { receiver: row.receiver, phone: row.phone, address: addressLine(row) }
   picking.value = false
   addressHint.value = error.value = ''
@@ -83,29 +110,39 @@ async function load() {
   failure.value = ''
   error.value = ''
   try {
-    const [item, center, defaults] = await Promise.all([
-      api.product(storeId, productId),
+    const [center, defaults] = await Promise.all([
       api.memberCenter(),
-      member.value
-        ? undefined
-        : api.addresses().catch(() => {
-            addressHint.value = '地址簿未加载，可手填或重新选择。'
-          }),
+      api.trade.delivery().catch(() => {
+        addressHint.value = '地址簿未加载，请重新选择。'
+      }),
     ])
-    if (item.id !== productId || item.storeId !== storeId) throw new Error('此商品不在本店销售')
-    const offer = center.exchangeOffers.find(
-      (rule) => rule.storeId === storeId && rule.productId === productId,
-    )
+    const detail = await api.score.detail(productId, requestedLevel || center.member.level)
+    const item: Product = {
+      id: detail.product_id,
+      name: detail.product_name,
+      image: detail.preview_images?.[0]?.macro_path ?? '',
+      rule: detail,
+      skus: detail.skulist.map((s, i) => ({
+        id: s.skuId,
+        color: s.product_color,
+        size: s.product_size,
+        stock: s.available,
+        sortOrder: i,
+      })),
+    }
     if (!member.value) {
       const { name, phone } = center.member
       pickup.value = { receiver: name, phone, address: '' }
-      express.value = { ...pickup.value }
-      const row = defaults?.find((entry) => entry.isDefault)
-      if (row) useAddress(row)
     }
-    if (item.delivery === 'pickup') {
-      if (online) throw new Error('线上云总店仅支持快递配送')
-      mode.value = 'pickup'
+    const row = defaults?.find((a) =>
+      deliveryId.value
+        ? a.id === deliveryId.value || (demo && a.id.replaceAll('-', '') === deliveryId.value)
+        : a.isDefault,
+    )
+    if (row) useAddress(row)
+    else {
+      deliveryId.value = ''
+      express.value = { receiver: '', phone: '', address: '' }
     }
     // 刷新时保留原规格。该规格售罄或被下架时请顾客重新选择，避免自动换码。
     const initial = item.skus.find((sku) => sku.stock > 0) || item.skus[0]
@@ -114,7 +151,10 @@ async function load() {
     color.value = choice?.color ?? initial?.color ?? ''
     product.value = item
     member.value = center.member
-    points.value = offer?.points
+    points.value = detail.score_amount
+    centerTier.value =
+      center.program.tiers.find((t) => t.level === detail.member_level)?.name ??
+      detail.member_level + '级'
     stale.value = false
   } catch (e) {
     failure.value = errorText(e)
@@ -145,22 +185,23 @@ async function submit() {
     return
   const receiver = contact.value.receiver.trim()
   const phone = contact.value.phone.trim()
-  const address = mode.value === 'express' ? contact.value.address.trim() : ''
-  if (!receiver) return (error.value = '请填写联系人姓名')
-  if (!/^1[3-9]\d{9}$/.test(phone)) return (error.value = '请填写 11 位手机号码')
-  if (mode.value === 'express' && !address) return (error.value = '请填写详细收货地址')
-  const draft: RedemptionDraft = {
-    requestId,
-    storeId,
-    productId,
-    skuId: sku.id,
-    expectedPoints: points.value,
-    ...(amount.value > 1 && { amount: amount.value }),
-    expectedLevel: member.value.level,
-    deliveryMethod: mode.value,
-    receiver,
-    phone,
-    address,
+  if (mode.value === 'pickup') {
+    if (!receiver) return (error.value = '请填写联系人姓名')
+    if (!/^[0-9+ -]{6,18}$/.test(phone)) return (error.value = '请填写有效联系电话')
+  } else if (!deliveryId.value) return (error.value = '请从地址簿选择收货地址')
+  const draft: ScoreDraft = {
+    key: requestId,
+    line: {
+      product_id: productId,
+      skuId: sku.id,
+      amount: amount.value,
+      member_level: item.rule.member_level,
+      score_amount: points.value,
+      rule_id: item.rule.rule_id,
+    },
+    ...(mode.value === 'express'
+      ? { sendType: 0, deliveryId: deliveryId.value }
+      : { sendType: 1, receiveName: receiver, receiveCellphone: phone }),
   }
   error.value = ''
   saving.value = true
@@ -170,7 +211,7 @@ async function submit() {
       message:
         [item.name, sku.color, sku.size, '× ' + amount.value].filter(Boolean).join(' ') +
         '\n' +
-        (mode.value === 'express' ? '快递配送 · 包邮' : '到店自提 · ' + shop.store?.name) +
+        (mode.value === 'express' ? '快递配送 · 包邮' : '到店自提 · 等待总部备货') +
         '\n将扣除 ' +
         total.value +
         ' 积分，预计剩余 ' +
@@ -185,15 +226,14 @@ async function submit() {
   }
   await send(draft)
 }
-async function send(draft: RedemptionDraft) {
+async function send(draft: ScoreDraft) {
   saving.value = true
   error.value = ''
   try {
-    const order = await api.redeemPoints(draft)
+    const order = await api.score.confirm(draft)
     uncertain.value = undefined
-    void shop.refresh().catch(() => showToast('库存暂未刷新'))
     saving.value = false
-    await router.replace({ path: '/redemptions', query: { id: order.id } })
+    await router.replace({ path: '/redemptions', query: { id: order.oid } })
   } catch (e) {
     const status = (e as { status?: number })?.status
     if (!status || status >= 500) {
@@ -224,25 +264,29 @@ async function send(draft: RedemptionDraft) {
       :hint="failure"
     >
       <button class="button outline" @click="load">重新加载</button>
-      <RouterLink to="/points?tab=offers" class="link">查看本店换购商品</RouterLink>
+      <RouterLink to="/points?tab=offers" class="link">查看积分商城</RouterLink>
     </Notice>
     <template v-else>
       <div class="split summary">
-        <span>{{ shop.store?.name }} · {{ member.levelName }}</span>
+        <span>总部积分商城 · {{ member.levelName }}</span>
         <span
           >可用 <strong>{{ member.points }}</strong> 分</span
         >
       </div>
       <section class="panel">
-        <RouterLink :to="productPath(product.id)" class="row item">
+        <component
+          :is="shop.catalog.has(product.id) ? RouterLink : 'div'"
+          :to="productPath(product.id)"
+          class="row item"
+        >
           <img :src="product.image" :alt="product.name" />
           <div class="stretch">
             <h2>{{ product.name }}</h2>
             <p class="accent">{{ points ? points + ' 积分' : '暂无兑换规则' }}　× {{ amount }}</p>
-            <p class="muted">商品详情与普通购买</p>
+            <p class="muted">{{ centerTier }}专区 · 总部库存</p>
           </div>
-          <ChevronRight :size="17" />
-        </RouterLink>
+          <ChevronRight v-if="shop.catalog.has(product.id)" :size="17" />
+        </component>
         <div class="row options" v-if="colors.length > 1 || colors[0]">
           <span class="muted">颜色</span>
           <button
@@ -256,7 +300,7 @@ async function send(draft: RedemptionDraft) {
           </button>
         </div>
         <div class="row options">
-          <span class="muted">{{ product.kind === 'apparel' ? '尺码' : '规格' }}</span>
+          <span class="muted">{{ product.rule.product_type === 2 ? '尺码' : '规格' }}</span>
           <button
             v-for="sku in options"
             :key="sku.id"
@@ -268,7 +312,7 @@ async function send(draft: RedemptionDraft) {
           </button>
           <span v-if="selected" class="muted">余 {{ selected.stock }} 件</span>
         </div>
-        <div v-if="demo" class="quantity">
+        <div class="quantity">
           <span>兑换数量</span>
           <button
             type="button"
@@ -290,10 +334,9 @@ async function send(draft: RedemptionDraft) {
         </div>
       </section>
       <section class="panel account-form">
-        <div v-if="online" class="row"><Truck :size="16" />快递配送</div>
-        <div v-else class="modes">
+        <div class="modes">
           <button
-            :disabled="locked || product.delivery === 'pickup' || loading"
+            :disabled="locked || loading"
             :aria-pressed="mode === 'express'"
             @click="changeMode('express')"
           >
@@ -313,17 +356,15 @@ async function send(draft: RedemptionDraft) {
             <MapPin :size="15" />地址簿<ChevronRight :size="14" />
           </button>
         </div>
-        <div v-else class="row">
-          <MapPin :size="15" />自提门店　{{ shop.store?.name
-          }}<span v-if="product.delivery === 'pickup'" class="muted">仅支持自提</span>
-        </div>
+        <div v-else class="row"><MapPin :size="15" />提交后请等待商家备货，取货后再确认收货。</div>
         <div class="pair">
           <label class="field"
             >{{ mode === 'pickup' ? '自提人' : '收货人'
             }}<input
               v-model="contact.receiver"
               :disabled="locked || loading"
-              maxlength="40"
+              maxlength="50"
+              :readonly="mode === 'express'"
               autocomplete="name"
               placeholder="联系人姓名"
           /></label>
@@ -332,7 +373,8 @@ async function send(draft: RedemptionDraft) {
               v-model="contact.phone"
               :disabled="locked || loading"
               type="tel"
-              maxlength="11"
+              maxlength="18"
+              :readonly="mode === 'express'"
               autocomplete="tel"
               placeholder="手机号码"
           /></label>
@@ -340,6 +382,7 @@ async function send(draft: RedemptionDraft) {
         <label v-if="mode === 'express'" class="field"
           >收货地址<textarea
             v-model="express.address"
+            readonly
             :disabled="locked || loading"
             autocomplete="street-address"
             maxlength="180"
@@ -348,7 +391,7 @@ async function send(draft: RedemptionDraft) {
           />
         </label>
         <div v-if="demo" class="split">
-          <span class="muted">演示环境，请勿填写真实个人信息</span>
+          <span class="muted">仅使用虚构资料，示例会保存至地址簿</span>
           <button
             v-if="mode === 'express'"
             class="link sample"
@@ -359,7 +402,11 @@ async function send(draft: RedemptionDraft) {
           </button>
         </div>
       </section>
-      <p class="muted note">每单仅支持同一规格，提交后扣除积分。未发货或未交付前可取消并退回积分。</p>
+      <p class="muted note">
+        每单仅支持同一规格，提交后扣除积分。<template v-if="demo"
+          >演示支持发货或备货前取消，原路退回积分和库存。</template
+        >
+      </p>
       <footer class="fixed-bar">
         <p v-if="error" role="alert" class="failure">{{ error }}</p>
         <div class="split" v-if="uncertain">

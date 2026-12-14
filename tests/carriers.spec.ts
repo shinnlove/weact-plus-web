@@ -89,7 +89,7 @@ test('分店不能维护列表，普通单发货和修改物流可选新名称�
   await expect(detail).toContainText('同城专递')
 })
 
-test('兑换单使用品牌快递列表，改名后顾客依旧看到原公司', async ({ page, context }) => {
+test('总部兑换发货只提交兑换单号与运单号，常用快递改名不影响运单', async ({ page, context }) => {
   await login(page)
   await rename(page, '顺丰速运', '专线配送')
   const mall = await context.newPage()
@@ -100,12 +100,26 @@ test('兑换单使用品牌快递列表，改名后顾客依旧看到原公司',
   await page.goto('/admin/#/redemptions')
   await button(row(page, id), '发货').click()
   const ship = dialog(page, '发货')
-  await choose(page, ship, '专线配送')
+  // ScoreProductManage.deliverConfirm 没有快递公司字段。正常商品单另有选公司及快照回归。
+  await expect(ship).toBeVisible()
+  await expect(button(ship, '常用快递')).toHaveCount(0)
+  await expect(ship.getByPlaceholder('请输入快递公司')).toHaveCount(0)
   await ship.getByPlaceholder('请输入快递单号').fill('ZX1234567')
+  const delivery = page.waitForRequest(
+    (r) =>
+      r.method() === 'POST' && new URL(r.url()).pathname === '/Admin/ScoreProductManage/deliverConfirm',
+  )
   await button(ship, '确认发货').click()
+  const request = await delivery
+  expect(request.headers()['content-type']).toContain('application/x-www-form-urlencoded')
+  expect(Object.fromEntries(new URLSearchParams(request.postData()!))).toEqual({
+    oid: id,
+    tracking_number: 'ZX1234567',
+  })
   await expect(row(page, id)).toContainText('已发货')
   await page.goto('/admin/#/carriers')
   await rename(page, '专线配送', '同城专线')
   await button(mall, '刷新兑换单').click()
-  await expect(mall.getByText(/专线配送.*ZX1234567/)).toBeVisible()
+  await expect(mall.getByText(/运单号.*ZX1234567/)).toBeVisible()
+  await expect(mall.getByRole('main')).not.toContainText(/专线配送|同城专线/)
 })

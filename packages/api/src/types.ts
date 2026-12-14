@@ -218,9 +218,11 @@ export type Dashboard = {
   bestsellers: { id: string; name: string; code: string; image: string; count: number }[]
 }
 export interface MerchantApi {
+  score: ReturnType<typeof import('./score').scoreAdmin>
   scoreShelf: ReturnType<typeof import('./scoreShelf').scoreShelfClient>
   distribution: ReturnType<typeof import('./distribution').distributionClient>
   feedback: ReturnType<typeof import('./questions').feedbackDesk>
+  branchCoupons: ReturnType<typeof import('./branchCoupons').branchCouponClient>
   branchMeals: ReturnType<typeof import('./branchMeals').branchMealClient>
   catering: ReturnType<typeof import('./catering').cateringClient>
   authority: ReturnType<typeof import('./authority').authorityClient>

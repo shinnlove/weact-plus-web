@@ -1,6 +1,6 @@
 // 验证 file:// 实际入口、登录回跳、跨应用演练与只读权限，不依赖预先登录或后端服务。
 import { chromium, expect } from '@playwright/test'
-import { groups, journeys } from './features.mjs'
+import { groups, journeys, walkthroughs } from './features.mjs'
 const file = new URL('../dist-demo/WeAct.html', import.meta.url)
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
 const errors = []
@@ -22,8 +22,12 @@ try {
   const open = (app, path) =>
     page.locator('.feature[data-scope="' + app + '"][data-path="' + path + '"]').click()
   await expect(cards).toHaveCount(rows.length)
-  await button(page, '本批新增').click()
-  await expect(cards).toHaveCount(rows.filter((row) => row[4]).length)
+  await button(page, '本轮 P0').click()
+  const touched = new Set(
+    walkthroughs.flatMap(([, , , steps]) => steps.map(([app, path]) => app + path)),
+  )
+  await expect(cards).toHaveCount(touched.size)
+  await page.locator('#clear').click()
   await page.locator('#query').fill('v11 邮费')
   await expect(cards).toHaveCount(1)
   await page.locator('#clear').click()

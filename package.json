@@ -20,7 +20,8 @@
     "format": "prettier --write .",
     "dev:cateindustry": "pnpm --filter @weact/cateindustry dev",
     "dev:wemall": "pnpm --filter @weact/wemall dev",
-    "test:demo": "node scripts/test-demo.mjs && node scripts/test-directory.mjs && node scripts/test-pair.mjs",
+    "test:demo": "node scripts/test-demo.mjs && node scripts/test-directory.mjs && node scripts/test-pair.mjs && node scripts/test-p0.mjs",
+    "test:p0": "node scripts/test-p0.mjs",
     "test:office": "node scripts/test-office.mjs"
   },
   "dependencies": {

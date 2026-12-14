@@ -1,6 +1,7 @@
+import { scoreHistory, scoreMember } from './score'
 import { directoryMall } from './directory'
 import { tradeClient } from './trade'
-import {feedbackMember} from './questions'
+import { feedbackMember } from './questions'
 import type { GiftClaim, GiftReceipt, GiftWallet } from './gifts'
 import axios, { type AxiosAdapter } from 'axios'
 import type { CouponDiscount, CouponTicket, CouponWallet, RefundApplication } from './types'
@@ -113,6 +114,7 @@ export type MallOrder = Pick<
 }
 export interface MallApi {
   stores(): Promise<Store[]>
+  score: ReturnType<typeof scoreMember>
   redemptions(): Promise<Redemption[]>
   redeemPoints(data: RedemptionDraft): Promise<Redemption>
   actOnRedemption(id: string, data: MallRedemptionAction): Promise<Redemption>
@@ -184,9 +186,16 @@ export function createMallClient(options: {
     claimGift: (id, data) => post('/gifts/' + encodeURIComponent(id) + '/claim', data),
     memberCenter: () => get('/member-center'),
     updateProfile: async (data) => (await http.put('/profile', data)).data,
-    redemptions: () => get('/redemptions'),
-    redeemPoints: (data) => post('/redemptions', data),
-    actOnRedemption: (id, data) => post('/redemptions/' + encodeURIComponent(id) + '/actions', data),
+    score: scoreMember(options),
+    redemptions: scoreHistory(options, false, () => get('/redemptions')),
+    redeemPoints: (data) =>
+      options.mock || options.adapter
+        ? post('/redemptions', data)
+        : Promise.reject(new Error('旧演示接口不可用，请通过积分商城提交')),
+    actOnRedemption: (id, data) =>
+      options.mock || options.adapter
+        ? post('/redemptions/' + encodeURIComponent(id) + '/actions', data)
+        : Promise.reject(new Error('旧兑换单操作仅限演示')),
     support: () => get('/support'),
     askSupport: (data) => post('/support', data),
     followSupport: (id, data) => post('/support/' + encodeURIComponent(id) + '/messages', data),
@@ -207,7 +216,7 @@ export function createMallClient(options: {
     products: (id) => get(store(id) + '/products'),
     product: (storeId, id) => get(store(storeId) + '/products/' + encodeURIComponent(id)),
     directory: directoryMall(options),
-    feedback:feedbackMember(options),
+    feedback: feedbackMember(options),
     trade: tradeClient(options),
     wallet: (storeId) => get(store(storeId) + '/coupons'),
     claimCoupon: (id, storeId) => post('/coupons/' + encodeURIComponent(id) + '/claim', { storeId }),

@@ -1,0 +1,336 @@
+openapi: 3.0.3
+info:
+  title: 微动积分商城 · 商品规则、兑换与履约
+  version: 1.0.0
+  description: >
+    依据 weact-plus d85780d781599f52a505162c75c96c02b5c2885e。以下列出前端使用的方法。
+    商家和顾客凭各自的登录会话访问。写入前 GET /auth/status 取得 csrfToken。
+    无效参数或会话可能返回 HTTP 4xx，业务失败读取 errCode 和 errMsg。
+    取消仅用于演示账本，未定义 Java 取消接口。
+paths:
+  /Admin/ScoreProductManageRequest/getScoreProductStorage:
+    get:
+      operationId: scoreStorage
+      parameters:
+        - { in: query, name: pid, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 总部规格可用量和各等级规则。detaillist 与 skulist 相同。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Ajax' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [skulist, detaillist, scorearealist]
+                        properties:
+                          skulist: { type: array, items: { $ref: '#/components/schemas/Sku' } }
+                          detaillist: { type: array, items: { $ref: '#/components/schemas/Sku' } }
+                          scorearealist: { type: array, items: { $ref: '#/components/schemas/Rule' } }
+  /Admin/ScoreProductManageRequest/saveRule:
+    post:
+      operationId: saveScoreRule
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [product_id, member_level, score_amount]
+              properties:
+                product_id: { type: string }
+                member_level: { $ref: '#/components/schemas/Level' }
+                score_amount: { type: integer, minimum: 0, maximum: 2147483647 }
+                is_use: { type: integer, enum: [0, 1], default: 1 }
+      responses:
+        '200':
+          description: 新增或恢复该等级规则，启用时积分必须为正。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Ajax' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [rule_id]
+                        properties:
+                          rule_id: { type: string }
+  /Admin/ScoreProductManageRequest/changeProductExchangeRule:
+    post:
+      operationId: changeScoreRule
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [rule_id, score_amount, is_use]
+              properties:
+                rule_id: { type: string }
+                score_amount: { type: integer, minimum: 0, maximum: 2147483647 }
+                is_use: { type: integer, enum: [0, 1] }
+      responses: { '200': { $ref: '#/components/responses/Boolean' } }
+  /Home/MemberHandle/customerScoreShop:
+    get:
+      operationId: scoreOffers
+      parameters:
+        - { name: querytype, in: query, schema: { type: integer, enum: [0, 1, 2, 3], default: 1 } }
+        - { $ref: '#/components/parameters/Offset' }
+      responses:
+        '200':
+          description: 按等级分页，最多 10 条，nextstart 在响应顶层。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Ajax' }
+                  - type: object
+                    properties:
+                      nextstart: { type: integer }
+                      data:
+                        type: object
+                        required: [prolist]
+                        properties:
+                          prolist:
+                            type: array
+                            items:
+                              allOf:
+                                - { $ref: '#/components/schemas/Product' }
+                                - type: object
+                                  properties:
+                                    product_number: { type: string }
+                                    macro_path: { type: string, nullable: true }
+  /Home/ProductView/scoreProductShow:
+    get:
+      operationId: scoreDetail
+      parameters:
+        - { in: query, name: product_id, required: true, schema: { type: string } }
+        - {
+            in: query,
+            name: member_level,
+            required: true,
+            schema: { $ref: '#/components/schemas/Level' },
+          }
+      responses:
+        '200':
+          description: 本商品指定等级的兑换规则和总部规格。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Ajax' }
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - { $ref: '#/components/schemas/Product' }
+                          - type: object
+                            properties:
+                              units: { type: string, nullable: true }
+                              html_description: { type: string, nullable: true }
+                              preview_images:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    macro_path: { type: string }
+                                    micro_path: { type: string }
+                              skulist: { type: array, items: { $ref: '#/components/schemas/Sku' } }
+  /Home/ExchangeOrder/orderConfirm:
+    post:
+      operationId: confirmScoreOrder
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+        - {
+            in: header,
+            name: Idempotency-Key,
+            required: true,
+            schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' },
+          }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [shoppingListJson]
+              properties:
+                shoppingListJson:
+                  type: string
+                  maxLength: 4096
+                  description: 仅一行的 JSON 数组，元素见 ScoreLine。单位积分乘件数最大 2147483647。
+                  example: '[{"product_id":"SC-26126","skuId":"SC-26126-OT-M","rule_id":"demo_rule","member_level":1,"score_amount":120,"amount":2}]'
+                sendType: { type: integer, enum: [0, 1], default: 0 }
+                deliveryId:
+                  { type: string, minLength: 1, maxLength: 32, description: 快递必传本人地址编号 }
+                receiveName: { type: string, minLength: 1, maxLength: 50, description: 自提必传 }
+                receiveCellphone: { type: string, pattern: '^[0-9+ -]{6,18}$', description: 自提必传 }
+      responses:
+        '200':
+          description: 成功返回订单编号和实扣总积分。规则失效 10004，等级或余额不足 10002，规格余量不足 10010。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Ajax' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [oid, score_pay]
+                        properties:
+                          oid: { type: string }
+                          score_pay: { type: integer }
+  /Home/ExchangeOrder/myOrder:
+    get:
+      operationId: myScoreOrders
+      parameters: [{ $ref: '#/components/parameters/Offset' }]
+      responses: { '200': { $ref: '#/components/responses/Orders' } }
+  /Admin/ScoreProductManage/orderList:
+    get:
+      operationId: adminScoreOrders
+      parameters: [{ $ref: '#/components/parameters/Offset' }]
+      responses: { '200': { $ref: '#/components/responses/Orders' } }
+  /Admin/ScoreProductManage/deliverConfirm:
+    post:
+      operationId: deliverScoreOrder
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [oid]
+              properties:
+                oid: { type: string }
+                tracking_number: { type: string, maxLength: 64, description: 快递必传，自提为空 }
+      responses: { '200': { $ref: '#/components/responses/Boolean' } }
+  /Home/ExchangeOrder/signExchangeReceiveOrder:
+    post:
+      operationId: signScoreOrder
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [oid]
+              properties:
+                oid: { type: string }
+      responses: { '200': { $ref: '#/components/responses/Boolean' } }
+components:
+  parameters:
+    Csrf: { in: header, name: X-CSRF-Token, required: true, schema: { type: string } }
+    Offset: { in: query, name: nextstart, schema: { type: integer, minimum: 0, default: 0 } }
+  schemas:
+    Level: { type: integer, enum: [1, 2, 3] }
+    Ajax:
+      type: object
+      required: [errCode, errMsg]
+      properties:
+        errCode: { type: integer }
+        errMsg: { type: string }
+    Rule:
+      type: object
+      required: [rule_id, member_level, score_amount, is_use]
+      properties:
+        rule_id: { type: string }
+        member_level: { $ref: '#/components/schemas/Level' }
+        score_amount: { type: integer, minimum: 0 }
+        is_use: { type: integer, enum: [0, 1] }
+    Product:
+      type: object
+      required: [rule_id, member_level, score_amount, product_id, product_name]
+      properties:
+        rule_id: { type: string }
+        member_level: { $ref: '#/components/schemas/Level' }
+        score_amount: { type: integer }
+        product_id: { type: string }
+        product_name: { type: string }
+        product_type: { type: integer }
+    ScoreLine:
+      type: object
+      required: [product_id, skuId, rule_id, member_level, score_amount, amount]
+      properties:
+        product_id: { type: string, pattern: '^[a-zA-Z0-9_-]{1,32}$' }
+        skuId: { type: string, pattern: '^[a-zA-Z0-9_-]{1,32}$' }
+        rule_id: { type: string, pattern: '^[a-zA-Z0-9_-]{1,32}$' }
+        member_level: { $ref: '#/components/schemas/Level' }
+        score_amount: { type: integer, minimum: 1, maximum: 999999999 }
+        amount: { type: integer, minimum: 1, maximum: 999999999 }
+    Sku:
+      type: object
+      required:
+        [
+          sizecolor_id,
+          skuId,
+          product_color,
+          product_size,
+          sku_storage_left,
+          available,
+          score_sell_amount,
+        ]
+      properties:
+        sizecolor_id: { type: string }
+        skuId: { type: string }
+        product_color: { type: string }
+        product_size: { type: string }
+        sku_storage_left: { type: integer }
+        available: { type: integer }
+        score_sell_amount: { type: integer }
+  responses:
+    Boolean:
+      description: 成功 data 为 true，错误读取 errCode 和 errMsg。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Ajax' }
+              - type: object
+                properties:
+                  data: { type: boolean }
+    Orders:
+      description: 积分订单，每页最多 30 条。时间戳为秒，积分为整数。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Ajax' }
+              - type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        order_id: { type: string }
+                        visual_number: { type: string }
+                        order_time: { type: integer }
+                        score_pay: { type: integer }
+                        logistics_method: { type: integer, enum: [0, 1] }
+                        normal_status: { type: integer }
+                        tracking_number: { type: string, nullable: true }
+                        receive_person: { type: string }
+                        receive_tel: { type: string }
+                        receive_address: { type: string }
+                        items:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              order_id: { type: string }
+                              product_id: { type: string }
+                              product_name: { type: string }
+                              pro_color: { type: string }
+                              pro_size: { type: string }
+                              amount: { type: integer }
+                              unit_score: { type: integer }

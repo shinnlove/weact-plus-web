@@ -66,6 +66,8 @@ export interface Order extends Address {
   createdAt: string
   customer: string
   customerId?: string
+  /** 下单人联系方式，与收货人 phone 独立。历史记录可能缺失。 */
+  customerPhone?: string
   guideId?: string
   guideName?: string
   buyerNote?: string

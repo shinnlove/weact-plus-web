@@ -1,3 +1,4 @@
+import type { DemoGrant, DemoSubmission } from '@weact/mocks'
 import { useOffice } from '@weact/ui/useOffice'
 import type { MerchantApi, Profile } from '@weact/api'
 import { ElMessage } from 'element-plus'
@@ -161,6 +162,8 @@ export const seed = () => {
     info,
     binding: { original: 'gh_demo_suchuan', appId: 'wx_demo_suchuan', configured: false },
     authTime: '',
+    authorization: null as DemoGrant | null,
+    pendingAuthorization: undefined as DemoSubmission | undefined,
     pay: { version: 0, v2: '', v3: '' },
     followers,
     groups: [

@@ -14,6 +14,9 @@ const {
   archived,
   error,
   term,
+  filters,
+  queryError,
+  querying,
   period,
   status,
   readable,
@@ -29,7 +32,7 @@ const {
   return (
     order.status === 'paid' &&
     (fulfillment.value === 'waiting'
-      ? !order.accepted
+      ? order.accepted === false
       : order.accepted && order.deliveryMethod === 'express')
   )
 })
@@ -71,6 +74,7 @@ function clear() {
       allow-hide
       v-model:archived="archived"
       v-model:term="term"
+      v-model:filters="filters"
       v-model:period="period"
       :api="api"
       :rows="filtered"
@@ -80,6 +84,8 @@ function clear() {
       :status="status"
       :counts="counts"
       :loading="busy"
+      :querying="querying"
+      :query-error="queryError"
       :error="error"
       :batch="profile.permissions.includes('order:write')"
       :filter-key="fulfillment"
@@ -99,7 +105,8 @@ function clear() {
       <template #ownership>
         <el-table-column label="下单人 / 备注" min-width="108" show-overflow-tooltip>
           <template #default="{ row }"
-            >{{ row.customer }}<small>{{ row.remark || '无备注' }}</small></template
+            >{{ row.customer }}<small v-if="row.customerPhone">{{ row.customerPhone }}</small
+            ><small>{{ row.remark || '无备注' }}</small></template
           >
         </el-table-column>
       </template>

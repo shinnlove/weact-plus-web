@@ -1,5 +1,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { merchantMatches, type MerchantOrderHit } from '@weact/api'
+import {
+  acceptanceLabel,
+  emptyOrderFilters,
+  merchantQuery,
+  merchantRows,
+  matchesOrderFilters,
+  reviewLabel,
+} from './orderFilters'
 import type { MerchantApi, Order, OrderAction, OrderStatus, Profile } from '@weact/api'
 
 export type ActionType = OrderAction['type']
@@ -92,7 +101,7 @@ export function downloadOrders(title: string, orders: Order[]) {
       '接单',
       '配送方式',
       '收货人',
-      '联系电话',
+      '收货人电话',
       '地址',
       '快递公司',
       '快递单号',
@@ -108,6 +117,8 @@ export function downloadOrders(title: string, orders: Order[]) {
       '售后状态',
       '退款额（元）',
       '实收净额（元）',
+      '下单人电话',
+      '评价状态',
     ].join(','),
   ]
   for (const order of orders) {
@@ -131,7 +142,7 @@ export function downloadOrders(title: string, orders: Order[]) {
         order.paidAmount,
         order.paymentMethod,
         orderState(order),
-        order.accepted ? '已接单' : '未接单',
+        acceptanceLabel(order),
         order.deliveryMethod === 'pickup' ? '到店自提' : '快递配送',
         order.receiver,
         order.phone,
@@ -156,6 +167,8 @@ export function downloadOrders(title: string, orders: Order[]) {
           : '',
         refund,
         net,
+        order.customerPhone ?? '',
+        reviewLabel(order),
       ]
         .map(csvCell)
         .join(','),
@@ -184,6 +197,10 @@ export function useOrderList(
   const busy = ref(false)
   const error = ref('')
   const term = ref('')
+  const filters = ref(emptyOrderFilters())
+  const hits = ref<Map<string, MerchantOrderHit>>()
+  const querying = ref(false)
+  const queryError = ref('')
   const period = ref<string[] | null>([])
   const status = ref('all')
   const readable = computed(() => props.profile.permissions.includes('order:read'))
@@ -223,15 +240,46 @@ export function useOrderList(
   }
   function reset() {
     term.value = ''
+    filters.value = emptyOrderFilters()
     period.value = []
     archived.value = false
     changeStatus('all')
   }
+  // 企业筛选走独立表单。隐藏列表只存在于旧演示账本。分店不能调用云总店接口。
+  const query = computed(() =>
+    readable.value && props.profile.scope === 'admin' && !archived.value
+      ? merchantQuery(filters.value)
+      : undefined,
+  )
+  watch([query, rows], ([fields], _, onCleanup) => {
+    hits.value = undefined
+    queryError.value = ''
+    querying.value = !!fields
+    if (!fields) return
+    let current = true
+    const timer = setTimeout(async () => {
+      try {
+        const result = await merchantMatches(props.api.postage.orders.search, fields, () => current)
+        if (current) hits.value = result
+      } catch (e) {
+        if (current) queryError.value = failureText(e)
+      } finally {
+        if (current) querying.value = false
+      }
+    }, 180)
+    onCleanup(() => {
+      current = false
+      clearTimeout(timer)
+    })
+  })
   const matchesSearch = computed(() => {
+    if (querying.value || queryError.value) return []
     const keyword = term.value.trim().toLowerCase()
     const range = period.value
-    return rows.value.filter((order) => {
+    const candidates = hits.value ? merchantRows(rows.value, hits.value) : rows.value
+    return candidates.filter((order) => {
       if (!matches(order) || hidden.value.includes(order.id) !== archived.value) return false
+      if (!matchesOrderFilters(order, filters.value)) return false
       if (range?.length === 2) {
         const day = orderTime(order.createdAt).slice(0, 10)
         if (day < range[0] || day > range[1]) return false
@@ -243,6 +291,7 @@ export function useOrderList(
           order.id,
           order.customerId,
           order.customer,
+          order.customerPhone,
           order.receiver,
           order.phone,
           order.logistics?.trackingNo,
@@ -269,6 +318,9 @@ export function useOrderList(
     busy,
     error,
     term,
+    filters,
+    queryError,
+    querying,
     period,
     status,
     readable,

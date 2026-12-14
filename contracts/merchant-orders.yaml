@@ -164,3 +164,53 @@ paths:
                   errCode: { type: integer }
                   errMsg: { type: string }
         default: { description: 明细不存在、版本冲突或鉴权失败 }
+  /Admin/OrderManageRequest/conditionSearchOrder:
+    post:
+      operationId: merchantConditionSearchOrder
+      description: weact-plus d85780d7 的 MerchantOrderSearch、MerchantGrid 查询投影，仅列本页实际使用的筛选字段。仅 MERCHANT 本企业，排除已隐藏订单。
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                page: { type: integer, minimum: 1, default: 1 }
+                rows: { type: integer, minimum: 1, maximum: 500, default: 10 }
+                searchcondition:
+                  type: string
+                  enum: [customer_tel, receive_tel, receive_status, normal_status]
+                searchcontent:
+                  { type: string, description: 电话片段、接单 0 或 1、已完成待评价 3 或已评价 4 }
+                rtel: { type: string, description: 附加收货人电话片段，可和主条件同时传 }
+      responses:
+        '200':
+          description: 主单查询网格。只展示筛选所需字段，未命中返回空行。分页参数错误为 10002。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [total, rows]
+                    properties:
+                      total: { type: integer, minimum: 0 }
+                      rows:
+                        type: array
+                        items:
+                          type: object
+                          required: [order_id, visual_number, status_flag]
+                          properties:
+                            order_id: { type: string }
+                            visual_number: { type: string }
+                            customer_tel: { type: string, nullable: true }
+                            receive_tel: { type: string, nullable: true }
+                            receive_status: { type: integer, nullable: true }
+                            normal_status: { type: integer, nullable: true }
+                            status_flag: { type: integer }
+                  - type: object
+                    required: [errCode, errMsg]
+                    properties:
+                      errCode: { type: integer }
+                      errMsg: { type: string }
+        default: { description: 会话、权限或表单校验失败 }

@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import type { Redemption } from '@weact/api'
 
 const button = (within: Locator | Page, name: string) =>
   within.getByRole('button', { name, exact: true })
@@ -23,20 +22,21 @@ async function redeem(page: Page, method: 'express' | 'pickup') {
   await button(page, method === 'pickup' ? '到店自提' : '填入演示地址').click()
   await button(page, '提交兑换').click()
   const created = page.waitForResponse(
-    (r) => r.url().endsWith('/api/wemall/redemptions') && r.request().method() === 'POST',
+    (r) => r.url().endsWith('/Home/ExchangeOrder/orderConfirm') && r.request().method() === 'POST',
   )
   await button(page, '确认兑换').click()
-  const order: Redemption = await (await created).json()
-  expect(order).toMatchObject({
-    status: 'pending',
-    points: 200,
-    storeId: 'jinhua',
-    size: 'M',
-    deliveryMethod: method,
-  })
+  const reply = await created
+  const {
+    data: { oid: id, score_pay: points },
+  } = await reply.json()
+  const form = new URLSearchParams(reply.request().postData()!)
+  expect(form.get('sendType')).toEqual(method === 'pickup' ? '1' : '0')
+  expect(points).toEqual(200)
+  expect(JSON.parse(form.get('shoppingListJson')!)[0].skuId).toBe('SC-26126-OT-M')
+  const order = { id }
   await expect(page).toHaveURL(new RegExp('/redemptions\\?id=' + order.id + '$'))
   await expect(
-    page.getByRole('heading', { name: method === 'pickup' ? '待自提' : '待发货' }),
+    page.getByRole('heading', { name: method === 'pickup' ? '待备货' : '待发货' }),
   ).toBeVisible()
   return order.id
 }
@@ -46,19 +46,19 @@ async function sign(page: Page) {
   await expect(page.getByRole('heading', { name: '已完成' })).toBeVisible()
 }
 
-test('金华分店发货，顾客签收，总店通过积分流水定位兑换单并导出', async ({ page, context }) => {
+test('总部发货，顾客签收，总店通过积分流水定位兑换单并导出', async ({ page, context }) => {
   const id = await redeem(page, 'express')
   const store = await context.newPage()
-  await merchant(store, 'subbranch')
+  await merchant(store, 'admin')
   const current = row(store, id)
   await expect(current).toContainText('待发货')
-  await expect(button(current, '确认自提')).toHaveCount(0)
+  await expect(button(current, '确认备货')).toHaveCount(0)
   await button(current, '发货').click()
   const ship = dialog(store, '发货')
-  await ship.getByPlaceholder('请输入快递公司').fill('顺丰速运')
-  await ship.getByPlaceholder('请输入快递单号').fill('------')
+  await expect(ship.getByPlaceholder('请输入快递公司')).toHaveCount(0)
+  await ship.getByPlaceholder('请输入快递单号').fill('   ')
   await button(ship, '确认发货').click()
-  await expect(ship.getByText(/不能全部为连字符/)).toBeVisible()
+  await expect(ship.getByText(/请填写 1 至 64 位快递单号/)).toBeVisible()
   await ship.getByPlaceholder('请输入快递单号').fill('SF3300190098')
   await button(ship, '确认发货').click()
   await expect(current).toContainText('已发货')
@@ -83,7 +83,7 @@ test('金华分店发货，顾客签收，总店通过积分流水定位兑换�
   expect(csv).toContain('SF3300190098')
 })
 
-test('自提兑换单只允许本店和总店查看，Pro200 无履约权，禁止发货', async ({ page, context }) => {
+test('新单分店不可见，Pro200 无履约权，总部自提先备货后签收', async ({ page, context }) => {
   const id = await redeem(page, 'pickup')
   const other = await context.newPage()
   await merchant(other, 'subbranch', 'hangzhou.lin')
@@ -92,28 +92,28 @@ test('自提兑换单只允许本店和总店查看，Pro200 无履约权，禁�
   await expect(dialog(other, '兑换单详情')).toHaveCount(0)
   const limited = await context.newPage()
   await merchant(limited, 'admin', 'suchuan.pro200')
-  await expect(row(limited, id)).toContainText('待自提')
-  await expect(button(limited, '确认自提')).toHaveCount(0)
+  await expect(row(limited, id)).toContainText('待备货')
+  await expect(button(limited, '确认备货')).toHaveCount(0)
   await expect(button(limited, '取消兑换')).toHaveCount(0)
   const admin = await context.newPage()
   await merchant(admin, 'admin')
   const current = row(admin, id)
-  await expect(current).toContainText('待自提')
+  await expect(current).toContainText('待备货')
   await expect(button(current, '发货')).toHaveCount(0)
-  await button(current, '确认自提').click()
-  await button(dialog(admin, '确认自提'), '确认已取货').click()
-  await expect(current).toContainText('已交付')
+  await button(current, '确认备货').click()
+  await button(dialog(admin, '确认备货'), '确认已备货').click()
+  await expect(current).toContainText('待自提')
   await button(page, '刷新兑换单').click()
   await sign(page)
 })
 
-test('商户取消兑换退回积分，分店旧窗口不能再发货', async ({ page, context }) => {
+test('总部取消兑换退回积分，旧窗口不能再发货', async ({ page, context }) => {
   const id = await redeem(page, 'express')
   const store = await context.newPage()
-  await merchant(store, 'subbranch')
+  await merchant(store, 'admin')
   await button(row(store, id), '发货').click()
   const ship = dialog(store, '发货')
-  await ship.getByPlaceholder('请输入快递公司').fill('顺丰速运')
+  await expect(ship.getByPlaceholder('请输入快递公司')).toHaveCount(0)
   await ship.getByPlaceholder('请输入快递单号').fill('SF3300190099')
   const admin = await context.newPage()
   await merchant(admin, 'admin')

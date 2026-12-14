@@ -101,7 +101,9 @@ function exchange(enabled: boolean, rules: ExchangeRule[]) {
     if (![1, 2, 3].includes(rule?.level) || levels.has(rule.level) || typeof rule.enabled !== 'boolean')
       fail(400, '会员等级必须为不重复的 1、2、3 级')
     levels.add(rule.level)
-    const points = integer(rule.points, '换购积分')
+    const points = rule.points
+    if (!Number.isInteger(points) || points < 0 || points > 999999999)
+      fail(400, '换购积分须为 0 到 999999999 的整数')
     if (rule.enabled ? points === 0 : points !== 0) fail(400, '启用等级须填写正积分，关闭等级请填 0')
     return { level: rule.level, enabled: rule.enabled, points }
   })
@@ -156,6 +158,7 @@ export function applyExchangeRules(product: StockedProduct, input: ExchangeUpdat
   const current = exchange(product.exchangeEnabled ?? false, product.exchangeRules ?? noExchange)
   if (JSON.stringify(previous) !== JSON.stringify(current)) fail(409, '换购规则已变更，请刷新后重试')
   const rules = exchange(input.exchangeEnabled, input.exchangeRules)
+  product.score_onshelf ??= product.exchangeEnabled ? 1 : 0
   product.exchangeEnabled = input.exchangeEnabled
   product.exchangeRules = rules
 }

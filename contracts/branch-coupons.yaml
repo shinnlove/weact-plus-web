@@ -1,0 +1,192 @@
+openapi: 3.0.3
+info:
+  title: 微动分店 · 线下核销与用券记录
+  version: '2026.12.14'
+  description: >-
+    核对 weact-plus d85780d781599f52a505162c75c96c02b5c2885e 的
+    SubbranchController、SubbranchService、SubbranchDaoMapper 和 SubbranchCustomercouponForCouponRecords。
+    使用 BRANCH 浏览器会话及 Accept 为 application/json 的请求头。
+    客户端每次 POST 前 GET /auth/status。Java 也允许 GET 查询。
+    企业、分店和经办人全部由会话提供，不传 enp、商品、数量、金额或业务键。
+paths:
+  /auth/status:
+    get:
+      operationId: branchCouponSession
+      responses:
+        '200':
+          description: 当前浏览器会话，核销页面只以已登录的分店身份提交表单。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated]
+                properties:
+                  authenticated: { type: boolean }
+                  csrfToken: { type: string, nullable: true }
+                  tenantId: { type: string, nullable: true }
+                  branchId: { type: string, nullable: true }
+                  userId: { type: string, nullable: true }
+                  role: { type: string, nullable: true }
+  /Subbranch/CouponEnroll/useCoupon:
+    post:
+      operationId: useBranchCoupon
+      summary: 在本店登记顾客用券
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [csn, cps]
+              properties:
+                csn: { type: string, minLength: 1, maxLength: 32, pattern: '\S', writeOnly: true }
+                cps:
+                  {
+                    type: string,
+                    minLength: 1,
+                    maxLength: 32,
+                    pattern: '\S',
+                    writeOnly: true,
+                    format: password,
+                  }
+                pri:
+                  {
+                    type: integer,
+                    default: 0,
+                    description: 客户端提交 1 为正价或 0 为折扣价，服务端仅将 1 作为正价,
+                  }
+                usf:
+                  {
+                    type: string,
+                    maxLength: 255,
+                    default: 购物,
+                    description: 购买简述，原页面要求填写，Java 缺省或空串时默认购物,
+                  }
+      responses:
+        '200':
+          description: 已登记本次消费
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, msg]
+                additionalProperties: false
+                properties:
+                  status: { type: integer, enum: [1] }
+                  msg: { type: string, enum: [优惠券使用成功] }
+        '400': { description: 参数缺失或超长，空白字段或数字转换错误 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: 当前企业内未找到券号及密码均匹配的有效记录 }
+        '409': { description: 重复记录、已使用、未生效或已过期、仅限线上、门店不符或仅限正价 }
+  /Subbranch/CouponEnroll/read:
+    post:
+      operationId: postBranchCouponRead
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/Search' }
+      responses:
+        '200': { $ref: '#/components/responses/Records' }
+        '400': { description: 分页范围超出限制或参数格式不正确 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    get:
+      operationId: getBranchCouponRead
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Rows' }
+        - { $ref: '#/components/parameters/SearchContent' }
+      responses:
+        '200': { $ref: '#/components/responses/Records' }
+        '400': { description: 分页范围超出限制或参数格式不正确 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /Subbranch/CouponEnroll/conditionSearchRecord:
+    post:
+      operationId: postBranchCouponConditionSearchRecord
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/Search' }
+      responses:
+        '200': { $ref: '#/components/responses/Records' }
+        '400': { description: 分页范围超出限制或参数格式不正确 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    get:
+      operationId: getBranchCouponConditionSearchRecord
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Rows' }
+        - { $ref: '#/components/parameters/SearchContent' }
+      responses:
+        '200': { $ref: '#/components/responses/Records' }
+        '400': { description: 分页范围超出限制或参数格式不正确 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+components:
+  parameters:
+    Csrf:
+      in: header
+      name: X-CSRF-Token
+      required: true
+      schema: { type: string, minLength: 1 }
+    Page:
+      in: query
+      name: page
+      schema: { $ref: '#/components/schemas/Page' }
+    Rows:
+      in: query
+      name: rows
+      schema: { $ref: '#/components/schemas/Rows' }
+    SearchContent:
+      in: query
+      name: searchcontent
+      schema: { $ref: '#/components/schemas/SearchContent' }
+  responses:
+    Unauthorized: { description: 会话失效 }
+    Forbidden: { description: 不是分店会话或 POST 的 CSRF 令牌错误 }
+    Records:
+      description: 当前企业下在本店使用的记录，按用券时间、顾客券记录编号倒序。无密码、券号、商品和金额。
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [total, rows]
+            additionalProperties: false
+            properties:
+              total: { type: integer, minimum: 0 }
+              rows:
+                type: array
+                items: { $ref: '#/components/schemas/Record' }
+  schemas:
+    Page: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+    Rows: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    SearchContent: { type: string, default: '', description: 仅匹配优惠券名称 }
+    Search:
+      type: object
+      additionalProperties: false
+      properties:
+        page: { $ref: '#/components/schemas/Page' }
+        rows: { $ref: '#/components/schemas/Rows' }
+        searchcontent: { $ref: '#/components/schemas/SearchContent' }
+    Record:
+      type: object
+      additionalProperties: false
+      required: [customercoupon_id, coupon_name, customer_id, get_time, used_time, used_for, used_remark]
+      properties:
+        customercoupon_id: { type: string, description: 顾客券记录编号，并非核销券号 }
+        coupon_name: { type: string }
+        customer_id: { type: string }
+        get_time: { type: integer, nullable: true, description: 获券时间，Unix 秒 }
+        used_time: { type: integer, nullable: true, description: 用券时间，Unix 秒 }
+        used_for: { type: string, nullable: true }
+        used_remark: { type: string, nullable: true, description: 经办人，Java 写入会话用户编号 }

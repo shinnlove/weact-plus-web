@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { Check, ChevronRight, MapPin, Package, RefreshCw, RotateCcw, Store, Truck, X } from '@lucide/vue'
 import { Popup as VanPopup, showConfirmDialog, showToast } from 'vant'
 import type { Redemption, RedemptionStatus } from '@weact/api'
-import { api, useShop } from './shop'
+import { api, demo, useShop } from './shop'
 import { errorText, time } from './format'
 import RedemptionItem from './RedemptionItem.vue'
 import Notice from './Notice.vue'
@@ -32,8 +32,10 @@ const cancelling = ref(false)
 const reason = ref('')
 const error = ref('')
 function title(item: Redemption) {
-  if (item.status === 'pending') return item.deliveryMethod === 'pickup' ? '待自提' : '待发货'
-  if (item.status === 'delivered' && item.deliveryMethod === 'pickup') return '已交付 · 待确认'
+  if (item.status === 'pending')
+    return item.deliveryMethod === 'pickup' ? (item.storeId === 'cloud' ? '待备货' : '待自提') : '待发货'
+  if (item.status === 'delivered' && item.deliveryMethod === 'pickup')
+    return item.storeId === 'cloud' ? '可到店自提' : '已交付 · 待确认'
   return filters[item.status]
 }
 async function load() {
@@ -89,6 +91,12 @@ async function act(action: 'cancel' | 'receive') {
         return
       }
     }
+    if (!cancel && order.storeId === 'cloud') {
+      await api.score.sign(order.id)
+      await load()
+      showToast('已确认收货')
+      return
+    }
     const saved = await api.actOnRedemption(
       order.id,
       cancel
@@ -139,7 +147,7 @@ async function act(action: 'cancel' | 'receive') {
         </button>
       </div>
       <div class="split summary">
-        <span class="muted">全部门店 · {{ shown.length }} 笔</span>
+        <span class="muted">积分商城 · {{ shown.length }} 笔</span>
         <RouterLink class="link" to="/points?tab=offers">积分换购<ChevronRight :size="14" /></RouterLink>
       </div>
       <Notice v-if="!shown.length" title="暂无相关兑换单">
@@ -182,7 +190,7 @@ async function act(action: 'cancel' | 'receive') {
             <h2 class="display">{{ title(current) }}</h2>
           </div>
           <button
-            v-if="current.status === 'pending'"
+            v-if="demo && current.status === 'pending'"
             class="button small outline"
             :disabled="saving"
             @click="beginCancel"
@@ -202,9 +210,15 @@ async function act(action: 'cancel' | 'receive') {
           已退回 {{ current.points }} 积分 · {{ current.reason }}
         </p>
         <p v-else-if="current.status === 'pending'" class="reason">
-          已扣除 {{ current.points }} 积分，{{
-            current.deliveryMethod === 'express' ? '发货' : '交付'
-          }}前可取消。
+          已扣除 {{ current.points }} 积分。<template v-if="demo"
+            >演示中{{
+              current.deliveryMethod === 'express'
+                ? '发货'
+                : current.storeId === 'cloud'
+                  ? '备货'
+                  : '交付'
+            }}前可取消。</template
+          >
         </p>
         <p v-if="error && !cancelling" class="failure" role="alert">{{ error }}</p>
       </section>
@@ -225,7 +239,7 @@ async function act(action: 'cancel' | 'receive') {
         <strong class="row" v-else><MapPin :size="17" />到店自提 · {{ current.storeName }}</strong>
         <p>{{ current.receiver }}　{{ current.phone }}</p>
         <p class="muted" v-if="current.deliveryMethod === 'express'">{{ current.address }}</p>
-        <p v-if="current.trackingNo">{{ current.carrier }} · {{ current.trackingNo }}</p>
+        <p v-if="current.trackingNo">{{ current.carrier || '运单号' }} · {{ current.trackingNo }}</p>
       </section>
       <section class="panel stack">
         <div class="split">
@@ -235,9 +249,13 @@ async function act(action: 'cancel' | 'receive') {
           <span>兑换时间</span><time>{{ time(current.createdAt) }}</time>
         </div>
         <div class="split muted" v-if="current.deliveredAt">
-          <span>{{ current.deliveryMethod === 'pickup' ? '交付时间' : '发货时间' }}</span><time>{{
-            time(current.deliveredAt)
-          }}</time>
+          <span>{{
+            current.deliveryMethod === 'pickup'
+              ? current.storeId === 'cloud'
+                ? '备货时间'
+                : '交付时间'
+              : '发货时间'
+          }}</span><time>{{ time(current.deliveredAt) }}</time>
         </div>
         <div class="split muted" v-if="current.completedAt">
           <span>签收时间</span><time>{{ time(current.completedAt) }}</time>

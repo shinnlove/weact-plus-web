@@ -9,6 +9,7 @@ import { branchMealClient, cateringClient } from '@weact/api'
 import {
   dispatch,
   readStaffMenu,
+  readMealFacts,
   submitStaffMeal,
   returnMealLine,
   simulateMealBridge,
@@ -17,6 +18,7 @@ import {
 import { createMockApi } from '../packages/mocks/src/engine'
 import { sharedLedger } from '../packages/mocks/src/ledger'
 import { MemoryStorage } from './memory'
+import { readMealPage } from '../apps/subbranch/src/pages/mealQuery'
 
 const orders = '/Subbranch/CateOrder/'
 const bills = '/Subbranch/CateBill/'
@@ -782,4 +784,139 @@ test('门店不能跨店代点，结账、换桌、价格和供应变化均在�
   assert.equal(rows.length, 2)
   assert.equal(rows.find((r) => r.staffOrdered)?.total_price, 26)
   assert.equal(rows.find((r) => r.order_id === first)?.total_price, 28)
+})
+
+test('203 张餐单跨越 Java 的 100 条上限，先按本店编号筛选，再按接单状态分页', async () => {
+  const { shop, storage, place, trace } = await setup()
+  await place('sample')
+  const ledger = sharedLedger(storage)
+  const db = ledger.snapshot()
+  const source = db.meals!.orders[0]
+  const rows = Array.from({ length: 203 }, (_, i) => ({
+    ...source,
+    orderId: 'r' + i,
+    visualNumber: 'C+7-' + i,
+    orderTime: source.orderTime - i * 1000,
+    receiveStatus: i < 200 ? 1 : 0,
+  }))
+  db.meals!.orders = [
+    ...rows,
+    { ...source, visualNumber: 'C+7-hidden', branchId: 'other' },
+    { ...source, visualNumber: 'C+7-unpaid', delivery: true },
+    { ...source, visualNumber: 'C+7-deleted', deleted: true },
+    { ...source, visualNumber: 'different' },
+  ]
+  ledger.persist(db)
+  const query = { number: 'C+7-', filter: '0', page: 2, size: 2 } as const
+  const last = await readMealPage(shop.list, query)
+  assert.equal(last?.total, 3)
+  assert.equal(last?.page, 2)
+  assert.deepEqual(
+    last?.rows.map((r) => r.order_id),
+    ['r202'],
+  )
+  assert.deepEqual(
+    trace,
+    [1, 2, 3, 1, 2, 3].map((page) => [
+      'get',
+      orders + 'conditionSearchOrder',
+      { page: String(page), rows: '100', searchcontent: query.number },
+    ]),
+  )
+  await shop.receive(['r202'])
+  const clamped = await readMealPage(shop.list, query)
+  assert.equal(clamped?.total, 2)
+  assert.equal(clamped?.page, 1)
+  assert.deepEqual(
+    clamped?.rows.map((r) => r.order_id),
+    ['r200', 'r201'],
+  )
+  trace.length = 0
+  const unfiltered = await readMealPage(shop.list, { ...query, filter: 'all', page: 1, number: '' })
+  assert.equal(unfiltered?.total, 204)
+  assert.deepEqual(trace, [['get', orders + 'read', { page: '1', rows: '2' }]])
+})
+
+test('翻页期间总数、接单状态变动会重查，重复主键和残缺页不产生假总数，失效请求及时停止', async () => {
+  const { shop, place } = await setup()
+  await place('sample')
+  const [original] = (await shop.list()).rows
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    ...original,
+    order_id: 'r' + i,
+    receive_status: i === 100 ? 0 : 1,
+  }))
+  const query = { number: '', filter: '0', page: 1, size: 10 } as const
+  const firstPage = rows.slice(0, 100)
+  let iteration = 0
+  const changed = await readMealPage(async (page) => {
+    if (page === 1) iteration++
+    return page === 1
+      ? { total: 101, rows: firstPage }
+      : { total: 101, rows: [{ ...rows[100], receive_status: iteration === 1 ? 0 : 1 }] }
+  }, query)
+  assert.equal(changed?.total, 0)
+  assert.equal(iteration, 3)
+  iteration = 0
+  const contracted = await readMealPage(
+    async () => (++iteration === 1 ? { total: 101, rows: firstPage } : { total: 0, rows: [] }),
+    query,
+  )
+  assert.deepEqual(contracted, { page: 1, total: 0, rows: [] })
+  await assert.rejects(
+    readMealPage(
+      async (page) => ({
+        total: 101,
+        rows: page === 1 ? firstPage : [firstPage[0]],
+      }),
+      query,
+    ),
+    /分页不完整/,
+  )
+  await assert.rejects(
+    readMealPage(async () => ({ total: 100, rows: [] }), query),
+    /分页不完整/,
+  )
+  let running = true
+  const cancelled = await readMealPage(
+    async () => {
+      running = false
+      return { total: 101, rows: firstPage }
+    },
+    query,
+    () => running,
+  )
+  assert.equal(cancelled, undefined)
+})
+
+test('分店演示只补可见餐单的昵称及实付，缺失实付不回填总价且不改 HTTP 响应', async () => {
+  const { shop, storage, place, token, login } = await setup()
+  const id = await place('sample')
+  const ledger = sharedLedger(storage)
+  const db = ledger.snapshot()
+  const r = db.meals!.orders[0]
+  assert.deepEqual((await readMealFacts(token, [id], storage)).get(id), { nickname: '小岚', paid: 0 })
+  r.isPayed = true
+  r.payIndeed = 20
+  db.meals!.orders.push(
+    { ...r, orderId: 'unknown', userId: 'unknown', payIndeed: undefined },
+    { ...r, orderId: 'other-store', branchId: 'other' },
+    { ...r, orderId: 'other-tenant', tenantId: 'other' },
+    { ...r, orderId: 'deleted', deleted: true },
+    { ...r, orderId: 'delivery', delivery: true, isPayed: false },
+  )
+  ledger.persist(db)
+  const facts = await readMealFacts(
+    token,
+    db.meals!.orders.map((o) => o.orderId),
+    storage,
+  )
+  assert.equal(facts.size, 2)
+  assert.deepEqual(facts.get(id), { nickname: '小岚', paid: 20 })
+  assert.deepEqual(facts.get('unknown'), { nickname: undefined, paid: undefined })
+  const result = (await shop.list()).rows.find((x) => x.order_id === id)!
+  assert.equal(result.total_price, 28)
+  assert.equal('pay_indeed' in result || 'nick_name' in result, false)
+  const other = await login('subbranch', 'jinhua.chen')
+  await assert.rejects(readMealFacts(other.token, [id], storage))
 })

@@ -14,6 +14,9 @@ const {
   archived,
   error,
   term,
+  filters,
+  queryError,
+  querying,
   period,
   status,
   readable,
@@ -67,6 +70,7 @@ function clear() {
       :allow-hide="profile.permissions.includes('order:cancel')"
       v-model:archived="archived"
       v-model:term="term"
+      v-model:filters="filters"
       v-model:period="period"
       :api="api"
       :rows="filtered"
@@ -76,6 +80,8 @@ function clear() {
       :status="status"
       :counts="counts"
       :loading="busy"
+      :querying="querying"
+      :query-error="queryError"
       :error="error"
       :batch="profile.permissions.includes('order:write')"
       :filter-key="store"
@@ -93,7 +99,8 @@ function clear() {
       <template #ownership>
         <el-table-column label="门店 / 下单人" min-width="119">
           <template #default="{ row }"
-            >{{ row.storeName }}<small>{{ row.customer }}</small></template
+            >{{ row.storeName }}<small>{{ row.customer }}</small
+            ><small v-if="row.customerPhone">{{ row.customerPhone }}</small></template
           >
         </el-table-column>
       </template>

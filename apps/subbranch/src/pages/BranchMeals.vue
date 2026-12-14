@@ -12,6 +12,7 @@ import type {
   Profile,
 } from '@weact/api'
 import { errorText } from './inventory'
+import { readMealPage, type MealFilter } from './mealQuery'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
 const demo = __WEACT_BACKEND__ !== 'api'
@@ -32,16 +33,11 @@ const page = ref(1)
 const size = ref(10)
 const query = ref('')
 const applied = ref('')
-const filter = ref('all')
+const filter = ref<MealFilter>('all')
+type MealFacts = { nickname?: string; paid?: number }
+const facts = ref(new Map<string, MealFacts>())
 const selection = ref<string[]>([])
-const visible = computed(() =>
-  rows.value.filter((r) => {
-    if (filter.value === 'all') return true
-    if (r.fullyReturned) return filter.value === 'returned'
-    return r.receive_status === Number(filter.value)
-  }),
-)
-const checked = computed(() => visible.value.filter((r) => selection.value.includes(r.order_id)))
+const checked = computed(() => rows.value.filter((r) => selection.value.includes(r.order_id)))
 const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
 const date = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -212,24 +208,52 @@ async function checkPending() {
   }
 }
 
-async function readList(next = page.value, search = applied.value, limit = size.value): Promise<void> {
-  generation++
-  selection.value = []
+async function readList(
+  next = page.value,
+  search = applied.value,
+  limit = size.value,
+  background?: () => boolean,
+) {
+  if (!background) {
+    generation++
+    selection.value = []
+    applied.value = search
+    size.value = limit
+  }
+  const stamp = generation
+  const current = () => stamp === generation && (!background || background())
   try {
     const [list, count] = await Promise.all([
-      api.branchMeals.list(next, limit, search),
+      readMealPage(
+        api.branchMeals.list,
+        { page: next, size: limit, number: search, filter: filter.value },
+        current,
+      ),
       api.branchMeals.newCount().catch(() => undefined),
     ])
-    const last = Math.max(1, Math.ceil(list.total / limit))
-    if (next > last) return await readList(last, search, limit)
-    page.value = next
-    size.value = limit
+    if (!current() || !list) return
+    let info = new Map<string, MealFacts>()
+    if (__WEACT_BACKEND__ !== 'api' && list.rows.length) {
+      const { readMealFacts } = await import('@weact/mocks')
+      info = await readMealFacts(
+        await staffToken(),
+        list.rows.map((r) => r.order_id),
+      )
+    }
+    if (!current()) return
+    facts.value = info
+    page.value = list.page
     total.value = list.total
-    applied.value = search
     pending.value = count?.newordernumber
     countChanged.value = false
     rows.value = list.rows
   } catch (error) {
+    if (!current()) return
+    if (background) {
+      countChanged.value = true
+      return
+    }
+    facts.value.clear()
     rows.value = []
     total.value = 0
     pending.value = undefined
@@ -244,33 +268,20 @@ async function reload(next = page.value, search = applied.value, limit = size.va
   busy.value = false
 }
 function search(reset = false) {
-  if (reset) query.value = ''
+  if (reset) {
+    query.value = ''
+    filter.value = 'all'
+  }
   if (!reset && !query.value.trim()) {
     failure.value = '请输入订单编号。'
     return
   }
-  filter.value = 'all'
   void reload(1, query.value.trim())
 }
 // 顾客下单、追加或选付款方式时及时反映。保留勾选、收款核对和正在编辑的备注。
 useDiningRefresh(
   () => demo && !busy.value && !sheet.value && !selection.value.length,
-  async (current) => {
-    const stamp = generation
-    const [list, count] = await Promise.all([
-      api.branchMeals.list(page.value, size.value, applied.value),
-      api.branchMeals.newCount(),
-    ])
-    if (!current() || stamp !== generation) return
-    if (page.value > 1 && !list.rows.length) {
-      await reload(1)
-      return
-    }
-    rows.value = list.rows
-    total.value = list.total
-    pending.value = count.newordernumber
-    countChanged.value = false
-  },
+  (current) => readList(page.value, applied.value, size.value, current),
   false,
 )
 onMounted(() => {
@@ -446,7 +457,7 @@ async function submit() {
       </div>
       <el-button link type="primary" @click="receipt = undefined">收起回执</el-button>
     </aside>
-    <p v-if="countChanged" class="feedback">待接餐单数量有变化，请刷新餐单。</p>
+    <p v-if="countChanged" class="feedback">餐单信息可能已变化，请刷新餐单后核对。</p>
 
     <section class="panel controls" aria-label="餐单查询">
       <form class="line" @submit.prevent="search()">
@@ -457,17 +468,23 @@ async function submit() {
           aria-label="订单编号"
           placeholder="输入订单编号"
           clearable
+          @clear="reload(1, '')"
         />
         <el-button :disabled="busy" native-type="submit" type="primary" plain>查询</el-button>
         <el-button :disabled="busy" @click="search(true)">重置</el-button>
       </form>
       <div class="line">
         <label
-          >本页筛选
-          <select v-model="filter" :disabled="busy" @change="selection = []">
+          >接单状态
+          <select
+            v-model="filter"
+            aria-label="接单状态"
+            :disabled="busy"
+            @change="reload(1, query.trim())"
+          >
             <option value="all">全部餐单</option>
-            <option value="0">待接单</option>
-            <option value="1">已接单</option>
+            <option value="0">新提交 · 待接单</option>
+            <option value="1">已接收 · 已接单</option>
             <option v-if="demo" value="returned">已全退</option>
           </select>
         </label>
@@ -490,21 +507,26 @@ async function submit() {
       </p>
     </section>
 
+    <p v-if="busy && !sheet && !ordering && filter !== 'all'" class="minor" role="status">
+      正在核对全部匹配餐单…
+    </p>
     <el-skeleton v-if="busy && !rows.length" :rows="4" animated />
-    <section v-else-if="!visible.length && !failure" class="panel blank">
+    <section v-else-if="!rows.length && !failure" class="panel blank">
       <Coffee :size="32" />
       <h2>
-        {{ rows.length ? '本页没有符合条件的餐单' : applied ? '未找到这个订单编号' : '等待顾客点餐' }}
+        {{ filter !== 'all' ? '没有符合条件的餐单' : applied ? '未找到这个订单编号' : '等待顾客点餐' }}
       </h2>
       <p>
         {{
-          rows.length || applied ? '请调整筛选条件或重置查询。' : '顾客下单后，这里会自动显示待接餐单。'
+          filter !== 'all' || applied
+            ? '请调整筛选条件或重置查询。'
+            : '顾客下单后，这里会自动显示待接餐单。'
         }}
       </p>
     </section>
     <section v-else class="tickets" aria-label="本店餐单">
       <article
-        v-for="r in visible"
+        v-for="r in rows"
         :key="r.order_id"
         class="panel meal-ticket"
         :class="{
@@ -540,10 +562,16 @@ async function submit() {
           <span>订单号 {{ number(r) }}</span>
           <span>{{ r.order_time == null ? '—' : date.format(r.order_time * 1000) }}</span>
         </div>
+        <div v-if="demo" class="spread minor meal-facts">
+          <span>顾客昵称　{{ facts.get(r.order_id)?.nickname ?? '—' }}</span>
+          <span>实收　{{ yuan(facts.get(r.order_id)?.paid ?? null) }}</span>
+        </div>
         <p v-if="r.is_outsend === 1 && r.send_address" class="memo">{{ r.send_address }}</p>
         <p v-if="r.remark" class="memo">整单备注　{{ r.remark }}</p>
         <div class="spread price-row">
-          <strong>{{ yuan(r.total_price) }}</strong>
+          <span
+            >总价 <strong>{{ yuan(r.total_price) }}</strong></span
+          >
           <span v-if="r.fullyReturned">无需收款</span>
           <span v-else>
             {{ method(r.pay_method) }} ·
@@ -627,6 +655,7 @@ async function submit() {
           :disabled="busy"
           @change="reload(1, applied, Number(($event.target as HTMLSelectElement).value))"
         >
+          <option v-if="demo" value="2">每页 2 张</option>
           <option v-for="n in [5, 10, 20]" :key="n" :value="n">每页 {{ n }} 张</option>
         </select>
       </label>

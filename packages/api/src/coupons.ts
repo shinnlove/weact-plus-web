@@ -85,7 +85,9 @@ export interface CouponRedeem extends CouponCheck {
   remark: string
 }
 
-export interface CouponRecord extends CouponDiscount {
+export interface CouponRecord extends Omit<CouponDiscount, 'amount'> {
+  /** 线下表单仅登记使用，不能从活动面值推算实际抵扣。 */
+  amount?: number
   pri?: 0 | 1
   serialSuffix?: string
   customerId?: string

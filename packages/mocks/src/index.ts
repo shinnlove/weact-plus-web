@@ -1,5 +1,6 @@
 export { challenge, verifyChallenge, changePassword } from './signIn'
 export { officeTransaction } from './office'
+export * from './openAuthorization'
 import { handleDish } from './merchantDishes'
 export { dishEditor } from './merchantDishes'
 import { mealOrderRequest } from './mealOrders'
@@ -7,18 +8,21 @@ import { mealPaymentRequest } from './mealPayment'
 export { simulateMealBridge } from './mealPayment'
 import { mealRequest, placeStaffMeal, staffMenu, type StaffTarget, type StaffMeal } from './meal'
 import { branchMenu, cateringStore, customerMenu } from './catering'
-import { applyMealReturn, branchMealRequest, type ReturnMealLine } from './branchMeals'
+import { applyMealReturn, branchMealRequest, mealFacts, type ReturnMealLine } from './branchMeals'
+import { branchCouponRequest } from './coupons'
 import { authority, services } from './authority'
 import { manageDirectory, customerDirectory, shopUpload } from './directory'
 import { addresses } from './addresses'
 import { customerId } from './mall'
 import { feedbackRequest } from './questions'
+import { scoreRequest } from './score'
 import { changeScoreShelf } from './scoreShelf'
 import { distributionRequest } from './distribution'
 import { trade } from './trade'
 import { postage } from './postage'
 import { merchantEvents, manifest } from './merchantOrder'
 import { negotiate } from './orderDesk'
+import { searchMerchantOrders } from './merchantOrderQuery'
 import { fail } from './inventory'
 import { handleMall } from './mall'
 import type { Ledger } from './fixtures'
@@ -45,6 +49,7 @@ async function route(
   api: Omit<
     MerchantApi,
     | 'feedback'
+    | 'score'
     | 'scoreShelf'
     | 'distribution'
     | 'postage'
@@ -52,6 +57,7 @@ async function route(
     | 'authority'
     | 'catering'
     | 'branchMeals'
+    | 'branchCoupons'
   >,
   { method, path, body }: MockRequest,
 ) {
@@ -305,13 +311,14 @@ function staffOperation<T>(
   storage: Storage,
   write: boolean,
   action: (db: Ledger, actor: { tenantId: string; branchId: string; userId: string }) => T,
+  permission: 'cate-order-read' | 'cate-order-receive' = 'cate-order-receive',
 ) {
   return inOrder(storage, async () => {
     const profile = await createMockApi('subbranch', () => token, storage).me()
     if (
       profile.scope !== 'subbranch' ||
       profile.storeId !== 'cafe-jinhua' ||
-      !profile.permissions.includes('cate-order-receive')
+      !profile.permissions.includes(permission)
     )
       fail(403, '请使用有餐单权限的本店账号')
     const ledger = sharedLedger(storage)
@@ -322,6 +329,15 @@ function staffOperation<T>(
     if (write) ledger.persist(db)
     return result
   })
+}
+export function readMealFacts(token: string, orderIds: string[], storage: Storage = localStorage) {
+  return staffOperation(
+    token,
+    storage,
+    false,
+    (db, actor) => mealFacts(db, actor, orderIds),
+    'cate-order-read',
+  )
 }
 export function returnMealLine(
   { token, ...input }: ReturnMealLine & { token: string },
@@ -381,6 +397,19 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
         if (methodName === 'POST' && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
         const { snapshot, persist } = sharedLedger(storage)
         const db = snapshot()
+        if (req.path.startsWith('/Subbranch/CouponEnroll/')) {
+          if (!profile || scope !== 'subbranch') fail(403, '请使用分店账号登录')
+          const result = branchCouponRequest(db, profile, methodName, req)
+          if ('status' in result) persist(db)
+          return result
+        }
+        const oldRules = JSON.stringify(db.scoreRules)
+        const score = scoreRequest(db, profile, customerId, methodName, req)
+        if (score) {
+          if (!score.errCode && (methodName === 'POST' || JSON.stringify(db.scoreRules) !== oldRules))
+            persist(db)
+          return score
+        }
         if (req.path.startsWith('/Admin/CateManageRequest/')) {
           const { pathname, searchParams: fields } = new URL(req.path, 'https://weact.invalid')
           if (methodName === 'POST' && req.contentType?.startsWith('application/x-www-form-urlencoded'))
@@ -546,6 +575,7 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
           if (
             [
               '/Admin/OrderManageRequest/getOrderStatus',
+              '/Admin/OrderManageRequest/conditionSearchOrder',
               '/Admin/OrderManageRequest/deliverConfirm',
               '/Admin/OrderManageRequest/negotiateCancelOrder',
             ].includes(req.path)
@@ -553,6 +583,8 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
             if (scope !== 'admin' || !profile) fail(403, '请使用商家身份')
             const form = Object.fromEntries(new URLSearchParams(req.body))
             if (req.path.endsWith('/getOrderStatus')) return merchantEvents(db, profile, form)
+            if (req.path.endsWith('/conditionSearchOrder'))
+              return searchMerchantOrders(db, profile, form)
             const result = req.path.endsWith('/negotiateCancelOrder')
               ? negotiate(db, profile, form.nego)
               : manifest(db, profile, form)
