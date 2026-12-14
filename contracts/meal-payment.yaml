@@ -3,7 +3,7 @@ info:
   title: 微动餐饮 · 单张餐单微信付款
   version: '15.1'
   description: >-
-    对应 weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的
+    对应 weact-plus aadd06424ba733d2ccb985e2ea09908ced15fa5d 的
     CateIndustryWeChatPayController、CatePaymentAttemptService 和 CateringCashierManager。
     顾客在 CateOrder/payMethodConfirm 选择 2，再按原餐单申请网页付款。
     服务端从会话、原餐单和支付台账核对付款人及金额。余额、金额和企业编号不由页面提交。

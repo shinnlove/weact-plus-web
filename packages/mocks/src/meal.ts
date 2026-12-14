@@ -10,6 +10,8 @@ export type Round = Scope & {
   orderId: string
   visualNumber: string
   orderTime: number
+  memberLevel?: number
+  staffRequest?: { operatorId: string; requestId: string; content: string }
   modifiedAt?: number
   remark?: string
   address: string
@@ -30,6 +32,8 @@ export type Round = Scope & {
   total: number
   lines: (Recipe & {
     detailId: string
+    // amount、price 为原始快照。退菜只累计退回份数。
+    returnedAmount?: number
     name: string | null
     unitName: string | null
     price: number
@@ -44,6 +48,7 @@ export type MealState = {
   sessions: Dining[]
   // 兼容旧演示账本。分店事件与合结明细不透传给顾客。
   events?: import('./branchMeals').MealEvent[]
+  returns?: import('./branchMeals').MealReturn[]
   bills?: import('./branchMeals').MealBill[]
   selections: (Scope & { deviceId: string; tableId: string; expiresAt: number })[]
   moves: (Scope & {
@@ -110,6 +115,29 @@ function lookup(store: CateringState | null, dishId: string) {
   return { dish, available }
 }
 
+function priceRow(
+  store: CateringState | null,
+  memberLevel: number,
+  line: Recipe & { cartId: string },
+): MealRow {
+  const { dish, available } = lookup(store, line.dishId)
+  const price = dish?.price ?? null
+  const member = dish?.memberPrice ?? null
+  const unit = memberLevel > 0 && member !== null && member > 0 ? member : price
+  return {
+    cart_id: line.cartId,
+    cate_id: line.dishId,
+    cate_name: dish?.name ?? null,
+    unit_name: dish?.unitName ?? null,
+    price,
+    member_price: member,
+    unit_price: unit,
+    amount: line.amount,
+    special_mark: line.specialMark,
+    available: available && unit !== null && unit >= 0,
+  }
+}
+
 // 旧无店餐车与本店餐车分开读写。缺失或停售菜仍保留原行供移除。
 async function quote(
   state: MealState,
@@ -122,22 +150,7 @@ async function quote(
     .filter(belongs({ ...s, branchId: cartBranch }))
     .sort((a, b) => compare(a.dishId, b.dishId) || compare(a.cartId, b.cartId))
     .map((line) => {
-      const { dish, available } = lookup(store, line.dishId)
-      const price = dish?.price ?? null
-      const member = dish?.memberPrice ?? null
-      const unit = memberLevel > 0 && member !== null && member > 0 ? member : price
-      return {
-        cart_id: line.cartId,
-        cate_id: line.dishId,
-        cate_name: dish?.name ?? null,
-        unit_name: dish?.unitName ?? null,
-        price,
-        member_price: member,
-        unit_price: unit,
-        amount: line.amount,
-        special_mark: line.specialMark,
-        available: available && unit !== null && unit >= 0,
-      }
+      return priceRow(store, memberLevel, line)
     })
   return { rows, cartToken: await fingerprint(s, rows) }
 }
@@ -178,10 +191,27 @@ function selected(state: MealState, s: Scope, deviceId: string) {
   )
 }
 
+export function remaining(line: Round['lines'][number]) {
+  const count = line.returnedAmount ?? 0
+  if (!Number.isSafeInteger(count) || count < 0 || count > line.amount)
+    fail(409, '退菜数量异常，请核对原单')
+  return line.amount - count
+}
+
+export function fullyReturned(order: Round) {
+  return (
+    !!order.lines?.length && order.lines.every((line) => !!line.returnedAmount && remaining(line) === 0)
+  )
+}
+
 function currentDining(state: MealState, s: Scope) {
   const own = belongs(s)
-  const dineIn = state.orders.filter((r) => own(r) && !r.delivery && !r.deleted)
-  const active = dineIn.filter((r) => r.sessionId !== null && (!r.isSend || !r.isPayed))
+  // 本次确认的堂食规则。已付未上齐留在厨房待办，不能参与新点单或跟随新单换桌。
+  const dineIn = state.orders.filter(
+    (r) => own(r) && !r.delivery && !r.deleted && !r.isPayed && !fullyReturned(r),
+  )
+  if (dineIn.some((r) => r.wxPay?.state === 'SUCCESS')) fail(409, '微信已付款，请先查单核对收款结果')
+  const active = dineIn.filter((r) => r.sessionId !== null)
   const pending = active.filter((r) => !r.isSend)
   if (!active.length)
     return { session: null, pending, legacy: dineIn.filter((r) => r.sessionId === null && !r.isSend) }
@@ -260,6 +290,70 @@ function attach(state: MealState, s: Scope, requested: string, order: Round) {
   order.orderedTableId = order.tableId = current.tableId
 }
 
+// 顾客和店员经同一处按成交价冻结明细，分配用餐记录和轮次。此处不接触任何人的餐车。
+function placeRound(
+  state: MealState,
+  s: Scope,
+  tableId: string,
+  address: string,
+  rows: MealRow[],
+  memberLevel: number,
+) {
+  let cents = 0
+  const lines = rows.map((r) => {
+    const price = r.unit_price
+    if (
+      !r.available ||
+      price === null ||
+      !Number.isFinite(price) ||
+      price > 9999999.99 ||
+      Number(price.toFixed(2)) !== price ||
+      !Number.isInteger(r.amount) ||
+      r.amount < 1 ||
+      r.amount > 999
+    )
+      fail(409, '菜品已停售、价格或数量无效，请刷新餐车')
+    cents += Math.round(price * 100) * r.amount
+    if (!Number.isSafeInteger(cents)) fail(409, '餐单合计超限')
+    return {
+      detailId: id(),
+      dishId: r.cate_id,
+      name: r.cate_name,
+      unitName: r.unit_name,
+      price,
+      amount: r.amount,
+      specialMark: r.special_mark,
+    }
+  })
+  const orderId = id()
+  const orderTime = Date.now()
+  const order: Round = {
+    ...s,
+    memberLevel,
+    orderId,
+    orderTime,
+    visualNumber: String(orderTime) + orderId.slice(0, 6),
+    address,
+    delivery: !!address,
+    tableId,
+    orderedTableId: null,
+    sessionId: null,
+    roundNo: null,
+    receiveStatus: 0,
+    isPayed: false,
+    isSend: false,
+    payMethod: 0,
+    payIndeed: 0,
+    customerHidden: false,
+    deleted: false,
+    total: cents / 100,
+    lines,
+  }
+  if (!order.delivery) attach(state, s, tableId, order)
+  state.orders.push(order)
+  return order
+}
+
 // 请求记录保存的是提交时的原始桌号，后续换桌不能改变同键重试的判定。
 async function checkout(
   state: MealState,
@@ -304,63 +398,32 @@ async function checkout(
   }
   if (!store?.open) fail(409, '请选择营业中的门店')
   const own = belongs(s)
-  if (state.orders.some((r) => own(r) && !r.deleted && !r.isPayed && r.receiveStatus === 0))
+  // 仅本店可定位到用餐记录的堂食放开待接限制。外送和无归属的历史单保持原规则。
+  if (
+    state.orders.some(
+      (r) =>
+        own(r) &&
+        !r.deleted &&
+        !r.isPayed &&
+        !fullyReturned(r) &&
+        r.receiveStatus === 0 &&
+        (address || r.delivery || !r.sessionId),
+    )
+  )
     fail(409, '本店还有未支付且未接收的餐单，请先处理')
+  // 仅演示的显式追加键。先处理同键重放，再在写锁内校验会话，避免顾客挑菜时门店已结账。
+  if (key.startsWith('extra.')) {
+    const target = /^extra\.([a-f0-9]{32})\.[a-f0-9]{24}$/.exec(key)
+    if (!target || address) fail(400, '请核对本轮追加信息')
+    if (currentDining(state, s).session?.sessionId !== target[1])
+      fail(409, '本次用餐已结束，请返回我的订单核对，重新点餐将开新单。')
+  }
   const cartBranch = cartToken ? s.branchId : ''
   const cart = await quote(state, s, store, actor.memberLevel, cartBranch)
   if (!cart.rows.length) fail(409, '餐车为空，请确认当前门店')
   if (cartToken && cart.cartToken !== cartToken) fail(409, '餐车内容或价格已变化，请刷新后重新确认')
 
-  let cents = 0
-  const lines = cart.rows.map((r) => {
-    const price = r.unit_price
-    if (
-      !r.available ||
-      price === null ||
-      !Number.isFinite(price) ||
-      price > 9999999.99 ||
-      Number(price.toFixed(2)) !== price ||
-      !Number.isInteger(r.amount) ||
-      r.amount < 1 ||
-      r.amount > 999
-    )
-      fail(409, '菜品已停售、价格或数量无效，请刷新餐车')
-    cents += Math.round(price * 100) * r.amount
-    return {
-      detailId: id(),
-      dishId: r.cate_id,
-      name: r.cate_name,
-      unitName: r.unit_name,
-      price,
-      amount: r.amount,
-      specialMark: r.special_mark,
-    }
-  })
-  const orderId = id()
-  const orderTime = Date.now()
-  const order: Round = {
-    ...s,
-    orderId,
-    orderTime,
-    visualNumber: String(orderTime) + orderId.slice(0, 6),
-    address,
-    delivery: !!address,
-    tableId,
-    orderedTableId: null,
-    sessionId: null,
-    roundNo: null,
-    receiveStatus: 0,
-    isPayed: false,
-    isSend: false,
-    payMethod: 0,
-    payIndeed: 0,
-    customerHidden: false,
-    deleted: false,
-    total: cents / 100,
-    lines,
-  }
-  if (!order.delivery) attach(state, s, tableId, order)
-  state.orders.push(order)
+  const { orderId } = placeRound(state, s, tableId, address, cart.rows, actor.memberLevel)
   const original = belongs({ ...s, branchId: cartBranch })
   state.carts = state.carts.filter((r) => !original(r))
   state.requests.push({ ...s, orderId, key, tableId, address, cartToken })
@@ -410,4 +473,113 @@ export async function mealRequest(
   }
   db.meals = state
   return result
+}
+
+// 门店代点仅用于演示。不得拿店员身份调用顾客接口，不按桌号猜测顾客或操作顾客餐车。
+export type StaffTarget = { orderId: string; mode: 'append' | 'new' }
+export type StaffMeal = StaffTarget & {
+  tableId: string | null
+  requestId: string
+  items: (Recipe & { unitPrice: number })[]
+}
+type Staff = { tenantId: string; branchId: string; userId: string }
+
+function staffTarget(db: Ledger, staff: Staff, target: StaffTarget) {
+  const { tenantId, branchId } = staff
+  const store = cateringStore(db, tenantId, branchId)
+  if (!staff.userId || !store?.grant || !store.open) fail(403, '门店不可用或服务授权已失效')
+  const state = db.meals
+  if (!state) fail(404, '找不到原餐单')
+  const origins = state.orders.filter(
+    (r) =>
+      r.tenantId === tenantId &&
+      r.branchId === branchId &&
+      r.orderId === target.orderId &&
+      !r.deleted &&
+      !r.delivery,
+  )
+  if (origins.length !== 1) fail(404, '找不到本店堂食原单')
+  const origin = origins[0]
+  const s = { tenantId, branchId, userId: origin.userId }
+  const session = state.sessions.find((r) => belongs(s)(r) && r.sessionId === origin.sessionId)
+  if (!s.userId || !session || fullyReturned(origin)) fail(409, '请从有效的堂食餐单操作')
+  const current = currentDining(state, s).session
+  if (target.mode === 'append') {
+    if (origin.isPayed || current?.sessionId !== origin.sessionId)
+      fail(409, '原餐单已结账，请核对后另开新单')
+  } else if (target.mode === 'new') {
+    if (!origin.isPayed || current) fail(409, '顾客还有未结餐单，请从未结餐单加菜')
+  } else fail(400, '请核对点餐方式')
+  return { state, store, s, memberLevel: origin.memberLevel ?? 0, tableId: session.tableId }
+}
+
+export function staffMenu(db: Ledger, staff: Staff, target: StaffTarget) {
+  const { store, memberLevel, tableId } = staffTarget(db, staff, target)
+  const dishes = store.menu.dishes.flatMap((d) => {
+    const row = priceRow(store, memberLevel, {
+      cartId: '',
+      dishId: d.dishId,
+      amount: 1,
+      specialMark: '',
+    })
+    if (!row.available || row.unit_price == null) return []
+    const category = store.menu.categories.find((c) => c.categoryId === d.categoryId)!.name
+    return [
+      { dishId: d.dishId, name: d.name, unitName: d.unitName, unitPrice: row.unit_price, category },
+    ]
+  })
+  return { tableId, dishes }
+}
+
+export function placeStaffMeal(db: Ledger, staff: Staff, input: StaffMeal) {
+  const { orderId, mode, requestId, tableId, items } = input
+  if (!/^[!-~]{1,64}$/.test(requestId ?? '') || !Array.isArray(items) || !items.length)
+    fail(400, '请选择要点的菜品')
+  const content = JSON.stringify([
+    orderId,
+    mode,
+    tableId,
+    items.map((i) => [i.dishId, i.amount, i.specialMark, i.unitPrice]),
+  ])
+  const previous = db.meals?.orders.find(
+    (r) =>
+      r.tenantId === staff.tenantId &&
+      r.branchId === staff.branchId &&
+      r.staffRequest?.requestId === requestId,
+  )
+  if (previous?.staffRequest) {
+    if (previous.staffRequest.operatorId !== staff.userId || previous.staffRequest.content !== content)
+      fail(409, '该请求标识已用于其他代点')
+    return { orderId: previous.orderId, roundNo: previous.roundNo! }
+  }
+  const target = staffTarget(db, staff, input)
+  if (tableId !== target.tableId) fail(409, '桌号已变更，请重新核对')
+  const { state, store, s, memberLevel } = target
+  const rows: MealRow[] = []
+  for (const item of items) {
+    if (
+      typeof item.dishId !== 'string' ||
+      !item.dishId ||
+      typeof item.specialMark !== 'string' ||
+      trimmed(item.specialMark).length > 255 ||
+      !Number.isSafeInteger(item.amount) ||
+      item.amount < 1 ||
+      item.amount > 999
+    )
+      fail(400, '请核对菜品、制作要求和份数')
+    const row = priceRow(store, memberLevel, {
+      cartId: '',
+      dishId: item.dishId,
+      amount: item.amount,
+      specialMark: trimmed(item.specialMark),
+    })
+    if (!row.available || row.unit_price !== item.unitPrice)
+      fail(409, '菜品供应或价格已变化，请重新选菜')
+    const same = rows.find((r) => r.cate_id === row.cate_id && r.special_mark === row.special_mark)
+    if (same) same.amount += row.amount
+    else rows.push(row)
+  }
+  const round = placeRound(state, s, tableId ?? '', '', rows, memberLevel)
+  round.staffRequest = { operatorId: staff.userId, requestId, content }
+  return { orderId: round.orderId, roundNo: round.roundNo! }
 }

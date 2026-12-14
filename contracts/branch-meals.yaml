@@ -4,12 +4,20 @@ info:
   version: '16'
   description: >-
     对照 weact 020584f279c299cc27a8891aea372d0259f98486 的 Subbranch/CateOrder_orderView.html、
-    CateOrderAction，以及 weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的
+    CateOrderAction，以及 weact-plus aadd06424ba733d2ccb985e2ea09908ced15fa5d 的
     SubbranchController、SubbranchService、SubbranchDaoMapper.xml、CateBillController 和 CateBillService。
     全部请求使用浏览器 BRANCH 会话和 Accept 为 application/json 的请求头，租户、分店和操作员由服务端认定。
     POST 之前按 catering.yaml 的 GET /auth/status 取本次 CSRF 令牌。
     读餐单和搜索也接受旧式 POST，本客户端按 Java GET 请求。JSON 接口只按展示编号搜索，
     不传原 PHP 的任意 searchcondition 或 Java 服务器渲染页面的筛选参数。
+  x-weact-demo:
+    scope: 仅 MSW 和离线演示。店员代点、按份退菜没有 Java 写入契约，未新增 HTTP 路由。
+    optionalOrderFields:
+      staffOrdered: boolean，门店代点
+      fullyReturned: boolean，整轮已退
+    optionalLineFields:
+      returnedAmount: integer，已退份数，amount 返回剩余数量
+      returnLineId: string，仅本店可退明细用于模拟退菜
 paths:
   /Subbranch/CateOrder/read:
     get:

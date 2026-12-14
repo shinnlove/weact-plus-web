@@ -88,6 +88,10 @@ export interface MealCart {
 }
 // CateDaoMapper 的历史查询和详情使用不同投影，旧餐单上的可空字段不能补成当前门店值。
 interface MealOrderStatus {
+  /** 仅本地演示。全退轮次保留原单，既非已付也不再待收。 */
+  fullyReturned?: boolean
+  /** 仅本地演示。区分顾客自助和本店代点，不展示店员账号。 */
+  staffOrdered?: boolean
   order_id: string
   total_price: number | null
   receive_status: number | null
@@ -108,6 +112,9 @@ export interface MealOrderHeader extends MealOrderStatus {
   cus_mark_del: number | null
 }
 export interface MealOrderLine {
+  /** 仅本地演示。amount 为尚保留的份数。明细标识仅随可退的分店行下发。 */
+  returnedAmount?: number
+  returnLineId?: string
   cate_id: string
   cate_name: string | null
   amount: number | null

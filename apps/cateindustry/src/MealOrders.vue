@@ -17,6 +17,7 @@ import Scenery from './Scenery.vue'
 import MealPayment from './MealPayment.vue'
 import RoundAction from './RoundAction.vue'
 import { useDiningRefresh } from '@weact/ui/useDiningRefresh'
+import type { Addition } from './menuEntry'
 
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
@@ -30,12 +31,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   history: [page: number]
   detail: [oid: string, page: number]
-  menu: []
+  menu: [branchId?: string]
   basket: [branchId?: string]
-  extra: [branchId: string, previousTable: string]
+  extra: [branchId: string, addition: Addition]
 }>()
 
 const size = 20
+const historyLimit = 100
+const demo = __WEACT_BACKEND__ !== 'api'
 const records = ref<MealHistoryRow[]>([])
 const detail = ref<MealOrderDetail>()
 const order = computed(() => detail.value?.order)
@@ -58,17 +61,26 @@ const siblings = computed(() => {
     .filter((other) => other.order_id !== row.order_id && sameMeal(row, other))
     .sort((a, b) => (a.round_no ?? 0) - (b.round_no ?? 0))
 })
-// 同店还有未接未付餐单时，只给出刷新入口。加餐仍通过原餐车下单，轮次由服务端决定。
+// 顾客可以直接给本次堂食追加。真实 Java 仍有待接单限制，不能把演示能力当作已上线。
 function showAction(row: MealHistoryRow, list = records.value) {
-  if (!row.consume_subbranch_id || row.is_payed !== 0 || row.is_outsend !== 0) return false
-  if (row.receive_status === 0) return true
-  if (row.receive_status !== 1 || !row.session_id) return false
-  return !list.some((other) => {
-    if (other.consume_subbranch_id !== row.consume_subbranch_id || other.is_payed !== 0) return false
-    if (other.receive_status === 0) return true
-    // 历史页只在最新一轮待付餐单上给入口，详情页可从任一在途餐单回店。
-    return !props.oid && sameMeal(row, other) && (other.round_no ?? 0) > (row.round_no ?? 0)
-  })
+  if (
+    !row.consume_subbranch_id ||
+    !row.session_id ||
+    row.is_payed !== 0 ||
+    row.is_outsend !== 0 ||
+    row.fullyReturned
+  )
+    return false
+  if (demo) return true
+  return (
+    row.receive_status === 1 &&
+    !list.some(
+      (other) =>
+        other.consume_subbranch_id === row.consume_subbranch_id &&
+        other.is_payed === 0 &&
+        other.receive_status === 0,
+    )
+  )
 }
 const openRow = ref<MealOrderDetail>()
 const viewport = ref<HTMLElement>()
@@ -84,14 +96,50 @@ type Prompt =
 const prompt = ref<Prompt>()
 const counter = ref<1 | 3>()
 type Order = MealHistoryRow | MealOrderHeader
-const cancellable = (o: Order) => o.is_payed === 0 && (o.receive_status === 0 || o.is_outsend === 1)
+const unpaid = (o: Order) => o.is_payed === 0 && !o.fullyReturned
+const cancellable = (o: Order) => unpaid(o) && (o.receive_status === 0 || o.is_outsend === 1)
 const complete = (o: Order) => o.is_payed === 1 && o.is_send === 1 && o.receive_status === 1
 const payment = (o: Order) =>
-  ['未选择', '现金支付', '微信支付', '刷卡支付'][o.pay_method ?? -1] ?? '未记录'
-const status = (o: Order) => (o.is_payed === 1 ? '已支付' : o.is_payed === 0 ? '未支付' : '付款状态待核')
+  o.fullyReturned
+    ? '无需支付'
+    : (['未选择', '现金支付', '微信支付', '刷卡支付'][o.pay_method ?? -1] ?? '未记录')
+const status = (o: Order) =>
+  o.fullyReturned
+    ? '已全部退菜'
+    : o.is_payed === 1
+      ? '已支付'
+      : o.is_payed === 0
+        ? '未支付'
+        : '付款状态待核'
 const received = (o: Order) =>
   o.receive_status === 1 ? '已接收' : o.receive_status === 0 ? '等待接收' : '接收状态待核'
 const amount = (value: number | null) => (value == null ? '—' : '¥' + value.toFixed(2))
+const staffRound = computed(() => {
+  if (!demo || !summary.value) return
+  const current = summary.value.round_no ?? 0
+  return siblings.value.filter((row) => row.staffOrdered && (row.round_no ?? 0) > current).at(-1)
+})
+// 仅作顾客核对。按同店、同次用餐的未付轮次汇总，不作为任何收款请求的金额。
+// historyOrder 不返回总数，取满一页时无法判断是否还有较早的餐单，不能把小计写成合计。
+const partialHistory = computed(() => records.value.length >= historyLimit)
+const mealBalance = computed(() => {
+  const row = summary.value
+  if (!demo || !row || !siblings.value.length || partialHistory.value) return
+  let cents = 0
+  let count = 0
+  const seen = new Set<string>()
+  for (const item of [row, ...siblings.value]) {
+    if (seen.has(item.order_id)) return
+    seen.add(item.order_id)
+    if (item.fullyReturned || item.is_payed === 1) continue
+    const total = item.total_price
+    if (!unpaid(item) || total === null || total < 0 || Math.round(total * 100) / 100 !== total) return
+    cents += Math.round(total * 100)
+    if (!Number.isSafeInteger(cents)) return
+    count++
+  }
+  return count ? { count, total: cents / 100 } : undefined
+})
 const moment = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
   year: 'numeric',
@@ -107,13 +155,13 @@ const month = new Intl.DateTimeFormat('zh-CN', {
   month: 'long',
 })
 const when = (time?: number | null) => (time ? moment.format(time * 1000) : '时间未记录')
+const roundLabel = (n: number | null) => (n ? '第 ' + n + ' 轮' + (n > 1 ? ' · 追加' : '') : '')
 const place = (record: MealHistoryRow) => {
   const shop = record.consume_subbranch_id
   const name = props.example && shop === 'cafe-jinhua' ? '金华店' : shop
   const table =
     record.is_outsend === 1 ? '外卖' : record.consume_table_id ? record.consume_table_id + ' 桌' : null
-  const round = record.round_no ? '第 ' + record.round_no + ' 轮' : null
-  return [name, table, round].filter(Boolean).join(' · ')
+  return [name, table, roundLabel(record.round_no)].filter(Boolean).join(' · ')
 }
 const groups = computed(() => {
   const data = new Map<string, MealHistoryRow[]>()
@@ -132,8 +180,17 @@ async function readOrder(id: string) {
     throw Error('未找到该订单，请返回我的订单。')
   return data
 }
-// 详情的历史页定位有可能因为后来新下单而偏移。只允许用原单号找回顾客本人的摘要。
 async function summaryRows(oid: string, page: number) {
+  if (!demo || !oid) return nearbyRows(oid, page)
+  // 顾客留在某一轮详情时，店员追加可能把原单挤到次页。先取包含新轮次的一份快照。
+  const { rows } = await props.api.historyOrders(1, historyLimit)
+  if (rows.length < historyLimit || rows.some((r) => r.order_id === oid)) return rows
+  const nearby = await nearbyRows(oid, page)
+  const ids = new Set(rows.map((r) => r.order_id))
+  return rows.concat(nearby.filter((r) => !ids.has(r.order_id)))
+}
+// 详情的历史页定位有可能因为后来新下单而偏移。只允许用原单号找回顾客本人的摘要。
+async function nearbyRows(oid: string, page: number) {
   const list = await props.api.historyOrders(page, size)
   if (!oid || list.rows.some((r) => r.order_id === oid)) return list.rows
   const pages = new Set([1, page + 1, page - 1])
@@ -153,30 +210,34 @@ function syncSummary(rows: MealHistoryRow[], data: MealOrderDetail) {
       is_outsend: data.order.is_outsend,
       is_send: data.order.is_send,
       pay_method: data.order.pay_method,
+      fullyReturned: data.order.fullyReturned,
+      staffOrdered: data.order.staffOrdered,
+      total_price: data.order.total_price,
     })
 }
-const activeMeal = computed(
-  () => !!summary.value && summary.value.receive_status === 1 && showAction(summary.value),
-)
+const activeMeal = computed(() => !!summary.value && showAction(summary.value))
+const otherRound = computed(() => siblings.value.find((item) => showAction(item)))
 useDiningRefresh(
   () =>
     !busy.value &&
     !prompt.value &&
     (props.oid
-      ? !!order.value &&
-        (order.value.is_payed === 0 || order.value.receive_status === 0 || order.value.is_send === 0)
-      : records.value.some((row) => !complete(row))),
+      ? !!order.value && ((!order.value.fullyReturned && !complete(order.value)) || !!otherRound.value)
+      : records.value.some((row) => !row.fullyReturned && !complete(row))),
   async (current) => {
     const { oid, page } = props
     const previous = version
+    // 历史中展开的明细也须重读，防止门店退菜后总价已变、份数仍是旧值。
+    const id = oid || openRow.value?.order.order_id
     const [list, info] = await Promise.all([
       summaryRows(oid, page),
-      oid ? readOrder(oid) : Promise.resolve(undefined),
+      id ? readOrder(id) : Promise.resolve(undefined),
     ])
     if (!current() || previous !== version) return
-    if (info) {
+    if (info && (oid || openRow.value?.order.order_id === id)) {
       syncSummary(list, info)
-      detail.value = info
+      if (oid) detail.value = info
+      else openRow.value = info
     }
     if (openRow.value && !list.some((r) => r.order_id === openRow.value?.order.order_id))
       openRow.value = undefined
@@ -262,14 +323,17 @@ function extra(entry: MealHistoryRow) {
     const fresh = list.find((row) => row.order_id === entry.order_id)
     if (
       !fresh?.consume_subbranch_id ||
-      fresh.receive_status !== 1 ||
+      !fresh.session_id ||
       !sameMeal(entry, fresh) ||
       !showAction(fresh, list)
     ) {
       await refresh('餐单状态已更新，请重新查看。')
       return
     }
-    emit('extra', fresh.consume_subbranch_id, fresh.consume_table_id || '')
+    emit('extra', fresh.consume_subbranch_id, {
+      sessionId: fresh.session_id,
+      table: fresh.consume_table_id || '',
+    })
   })
 }
 function confirm() {
@@ -312,12 +376,7 @@ function toggle(entry: MealHistoryRow) {
     if (current === version) {
       openRow.value = data
       // 展开明细的同时刷新该行的收款及接收状态。
-      Object.assign(entry, {
-        is_payed: data.order.is_payed,
-        receive_status: data.order.receive_status,
-        is_send: data.order.is_send,
-        pay_method: data.order.pay_method,
-      })
+      syncSummary(records.value, data)
     }
   })
 }
@@ -328,7 +387,7 @@ watch(
     paying.value = false
     acting.value = false
     document.title = (props.oid ? '订单详情' : '我的订单') + (props.example ? ' · 山岚咖啡' : '')
-    void refresh(props.submitted ? '您的订单已经提交，可在「我的订单」中查看。' : '')
+    void refresh(props.submitted ? '您的订单已经提交，可在我的订单查看。' : '')
   },
   { immediate: true },
 )
@@ -368,29 +427,55 @@ onBeforeUnmount(() => {
         <article class="orderinfo" :data-id="oid">
           <div class="content2">
             <div class="conTop"></div>
-            <div class="conCenter">
+            <div class="conCenter" :class="{ 'staff-details': demo && order.staffOrdered }">
               <div class="ticket-label">
-                <span class="table">{{
-                  (summary && place(summary)) || (order.is_outsend === 1 ? '外卖' : '餐单')
-                }}</span>
+                <span class="table">
+                  {{ (summary && place(summary)) || (order.is_outsend === 1 ? '外卖' : '餐单') }}
+                  <strong v-if="demo && order.staffOrdered" class="staff-badge">门店代点</strong>
+                </span>
                 <span class="pay_status" :class="{ paid: order.is_payed === 1 }">{{
                   status(order)
                 }}</span>
+              </div>
+              <div v-if="demo" aria-live="polite">
+                <button
+                  v-if="staffRound"
+                  type="button"
+                  class="staff-round-link"
+                  :disabled="busy"
+                  @click="emit('detail', staffRound.order_id, page)"
+                >
+                  <strong>门店代点 · {{ roundLabel(staffRound.round_no) }}</strong>
+                  查看明细<ChevronRight :size="14" aria-hidden="true" />
+                </button>
               </div>
               <h2 class="total">
                 {{ summary?.session_id ? '本轮餐单金额' : '本次消费总金额' }}
                 <em>{{ amount(order.total_price) }}</em>
               </h2>
               <p v-if="summary" class="buyTime">{{ when(summary.order_time) }}</p>
-              <RoundAction
-                v-if="summary && summary.receive_status === 0 && showAction(summary)"
-                :waiting="summary.receive_status === 0"
-                :busy="busy"
-                @refresh="refresh()"
-                @extra="extra(summary)"
-              />
-              <p v-else-if="activeMeal" class="extra-tip" aria-live="polite">
-                门店已接单，点底部「继续加餐」可在原桌再点。
+              <div v-if="mealBalance" class="meal-balance">
+                <span>本次用餐未结合计</span>
+                <em>{{ amount(mealBalance.total) }}</em>
+                <small>
+                  共 {{ mealBalance.count }} 轮未结{{ unpaid(order) ? '，下方付款仅限本轮' : '' }}
+                </small>
+              </div>
+              <p v-else-if="demo && summary?.session_id && partialHistory" class="buyTime">
+                仅显示部分记录，暂不统计未结合计。
+              </p>
+              <p v-if="activeMeal" class="extra-tip" aria-live="polite">
+                {{ order.receive_status === 0 ? '等待门店接单' : '门店已接单' }}，可直接追加菜品。
+              </p>
+              <p v-else-if="otherRound" class="extra-tip">
+                本次用餐还有未结餐单，可在未结餐单中继续加餐。
+              </p>
+              <p v-else-if="order.fullyReturned" class="extra-tip">本轮菜品已全部退回，无需支付。</p>
+              <p
+                v-else-if="demo && !partialHistory && order.is_payed === 1 && summary?.session_id"
+                class="extra-tip"
+              >
+                本轮已支付，重新点餐将开新单。
               </p>
               <table class="details-table">
                 <tbody>
@@ -398,11 +483,13 @@ onBeforeUnmount(() => {
                     <th>订单号</th>
                     <td>{{ summary?.visual_number || oid }}</td>
                   </tr>
-                  <tr>
+                  <tr v-if="!order.fullyReturned">
                     <th>接收状态</th>
                     <td>{{ received(order) }}</td>
                   </tr>
-                  <tr v-if="order.receive_status === 1 && order.is_send !== null">
+                  <tr
+                    v-if="!order.fullyReturned && order.receive_status === 1 && order.is_send !== null"
+                  >
                     <th>{{ order.is_outsend === 1 ? '配送状态' : '上餐状态' }}</th>
                     <td>
                       {{
@@ -425,13 +512,17 @@ onBeforeUnmount(() => {
               <p
                 class="notable"
                 v-if="
-                  summary && order.is_outsend === 0 && !summary.consume_table_id && order.is_send === 0
+                  summary &&
+                  !order.fullyReturned &&
+                  order.is_outsend === 0 &&
+                  !summary.consume_table_id &&
+                  order.is_send === 0
                 "
               >
                 请扫描桌号绑定订单。
               </p>
               <p
-                v-if="order.is_payed === 0 && (order.pay_method === 1 || order.pay_method === 3)"
+                v-if="unpaid(order) && (order.pay_method === 1 || order.pay_method === 3)"
                 class="counter-info"
               >
                 请等候店员{{
@@ -447,6 +538,9 @@ onBeforeUnmount(() => {
                     <span class="seq">{{ index + 1 }}</span>{{ item.cate_name || item.cate_id }}
                     <span class="units">× {{ item.amount ?? '—' }}</span>
                     <small v-if="item.special_mark">{{ item.special_mark }}</small>
+                    <small class="returned-count" v-if="item.returnedAmount"
+                      >已退 {{ item.returnedAmount }} {{ item.unit_name || '份' }}</small
+                    >
                   </p>
                   <em
                     >{{ amount(item.price)
@@ -456,7 +550,12 @@ onBeforeUnmount(() => {
               </ul>
               <p v-if="!detail.rows.length" class="hint">暂无菜品明细</p>
               <section class="rounds" v-if="siblings.length">
-                <h3 class="dishes-title">本次用餐的其他餐单<span>本页记录</span></h3>
+                <h3 class="dishes-title">
+                  本次用餐的其他餐单
+                  <span>{{
+                    !demo ? '本页记录' : partialHistory ? '部分记录' : siblings.length + ' 轮'
+                  }}</span>
+                </h3>
                 <button
                   type="button"
                   v-for="item in siblings"
@@ -465,10 +564,11 @@ onBeforeUnmount(() => {
                   @click="emit('detail', item.order_id, page)"
                 >
                   <span>
-                    {{
-                      item.round_no ? '第 ' + item.round_no + ' 轮' : item.visual_number || item.order_id
-                    }}
-                    <small>{{ received(item) }} · {{ status(item) }}</small>
+                    {{ roundLabel(item.round_no) || item.visual_number || item.order_id }}
+                    <strong v-if="demo && item.staffOrdered" class="staff-badge">门店代点</strong>
+                    <small
+                      >{{ item.fullyReturned ? '' : received(item) + ' · ' }}{{ status(item) }}</small
+                    >
                   </span>
                   <em>{{ amount(item.total_price) }}</em>
                   <ChevronRight :size="16" aria-hidden="true" />
@@ -500,7 +600,7 @@ onBeforeUnmount(() => {
                       class="small ui-color-button blue editorder"
                       type="button"
                       :disabled="busy"
-                      v-if="item.is_payed === 0 && item.pay_method === 0"
+                      v-if="unpaid(item) && item.pay_method === 0"
                       @click="edit(item)"
                     >
                       编辑
@@ -515,7 +615,10 @@ onBeforeUnmount(() => {
                       删除
                     </button>
                   </div>
-                  <p class="table" v-if="place(item)">{{ place(item) }}</p>
+                  <p class="table" v-if="place(item)">
+                    {{ place(item) }}
+                    <strong v-if="demo && item.staffOrdered" class="staff-badge">门店代点</strong>
+                  </p>
                   <p class="buyTime">订单号 {{ item.visual_number || item.order_id }}</p>
                   <p class="buyTime">下单时间 {{ when(item.order_time) }}</p>
                   <table class="orderstatus">
@@ -535,13 +638,16 @@ onBeforeUnmount(() => {
                         </td>
                         <td class="paymethod">{{ payment(item) }}</td>
                         <td class="paystatus" :class="{ paid: item.is_payed === 1 }">
-                          {{ status(item) }}<small class="thisreceived">{{ received(item) }}</small>
+                          {{ status(item)
+                          }}<small v-if="!item.fullyReturned" class="thisreceived">{{
+                            received(item)
+                          }}</small>
                         </td>
                       </tr>
                     </tbody>
                   </table>
                   <p
-                    v-if="item.is_payed === 0 && (item.pay_method === 1 || item.pay_method === 3)"
+                    v-if="unpaid(item) && (item.pay_method === 1 || item.pay_method === 3)"
                     class="counter-info"
                   >
                     已选择{{ item.pay_method === 1 ? '现金' : '刷卡' }}，请等候店员结账。
@@ -550,7 +656,6 @@ onBeforeUnmount(() => {
                     v-if="showAction(item)"
                     :waiting="item.receive_status === 0"
                     :busy="busy"
-                    @refresh="refresh()"
                     @extra="extra(item)"
                   />
                   <ul v-if="openRow?.order.order_id === item.order_id">
@@ -558,6 +663,9 @@ onBeforeUnmount(() => {
                       <p>
                         {{ line.cate_name || line.cate_id }} × {{ line.amount ?? '—'
                         }}<small v-if="line.special_mark">{{ line.special_mark }}</small>
+                        <small class="returned-count" v-if="line.returnedAmount"
+                          >已退 {{ line.returnedAmount }} {{ line.unit_name || '份' }}</small
+                        >
                       </p>
                       <em
                         >{{ amount(line.price)
@@ -622,7 +730,7 @@ onBeforeUnmount(() => {
       <button type="button" class="historyorder" :disabled="busy" @click="emit('history', page)">
         我的订单
       </button>
-      <template v-if="order && order.is_payed === 0">
+      <template v-if="order && unpaid(order)">
         <button
           v-if="activeMeal && summary"
           type="button"
@@ -659,8 +767,23 @@ onBeforeUnmount(() => {
           @refresh="refresh($event)"
         />
       </template>
-      <button type="button" v-else class="cateshop" :disabled="busy" @click="emit('menu')">
-        继续点餐
+      <button
+        v-else-if="otherRound"
+        type="button"
+        class="cateshop"
+        :disabled="busy"
+        @click="emit('detail', otherRound.order_id, page)"
+      >
+        查看未结餐单
+      </button>
+      <button
+        type="button"
+        v-else
+        class="cateshop"
+        :disabled="busy"
+        @click="emit('menu', summary?.consume_subbranch_id || undefined)"
+      >
+        {{ order?.is_payed === 1 || order?.fullyReturned ? '重新点餐' : '继续点餐' }}
       </button>
     </footer>
     <footer class="footFix" v-else>

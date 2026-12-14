@@ -5,9 +5,9 @@ export { dishEditor } from './merchantDishes'
 import { mealOrderRequest } from './mealOrders'
 import { mealPaymentRequest } from './mealPayment'
 export { simulateMealBridge } from './mealPayment'
-import { mealRequest } from './meal'
+import { mealRequest, placeStaffMeal, staffMenu, type StaffTarget, type StaffMeal } from './meal'
 import { branchMenu, cateringStore, customerMenu } from './catering'
-import { branchMealRequest } from './branchMeals'
+import { applyMealReturn, branchMealRequest, type ReturnMealLine } from './branchMeals'
 import { authority, services } from './authority'
 import { manageDirectory, customerDirectory, shopUpload } from './directory'
 import { addresses } from './addresses'
@@ -21,6 +21,7 @@ import { merchantEvents, manifest } from './merchantOrder'
 import { negotiate } from './orderDesk'
 import { fail } from './inventory'
 import { handleMall } from './mall'
+import type { Ledger } from './fixtures'
 import { sharedLedger } from './ledger'
 import { AxiosError, type AxiosAdapter } from 'axios'
 import type { MerchantApi, Scope } from '@weact/api'
@@ -296,6 +297,49 @@ async function inOrder<T>(storage: Storage, task: () => Promise<T>) {
     done()
     if (pending.get(storage) === tail) pending.delete(storage)
   }
+}
+
+// 和微信模拟桥一样，仅由演示入口调用。与 MSW / 离线交易共用写锁，不新增 HTTP 路由。
+function staffOperation<T>(
+  token: string,
+  storage: Storage,
+  write: boolean,
+  action: (db: Ledger, actor: { tenantId: string; branchId: string; userId: string }) => T,
+) {
+  return inOrder(storage, async () => {
+    const profile = await createMockApi('subbranch', () => token, storage).me()
+    if (
+      profile.scope !== 'subbranch' ||
+      profile.storeId !== 'cafe-jinhua' ||
+      !profile.permissions.includes('cate-order-receive')
+    )
+      fail(403, '请使用有餐单权限的本店账号')
+    const ledger = sharedLedger(storage)
+    const db = ledger.snapshot()
+    const actor = { tenantId: 'demo-cafe', branchId: profile.storeId, userId: profile.username }
+    if (!cateringStore(db, actor.tenantId, actor.branchId)?.grant) fail(403, '门店服务授权已失效')
+    const result = action(db, actor)
+    if (write) ledger.persist(db)
+    return result
+  })
+}
+export function returnMealLine(
+  { token, ...input }: ReturnMealLine & { token: string },
+  storage: Storage = localStorage,
+) {
+  return staffOperation(token, storage, true, (db, actor) => applyMealReturn(db, actor, input))
+}
+export function readStaffMenu(
+  { token, ...input }: StaffTarget & { token: string },
+  storage: Storage = localStorage,
+) {
+  return staffOperation(token, storage, false, (db, actor) => staffMenu(db, actor, input))
+}
+export function submitStaffMeal(
+  { token, ...input }: StaffMeal & { token: string },
+  storage: Storage = localStorage,
+) {
+  return staffOperation(token, storage, true, (db, actor) => placeStaffMeal(db, actor, input))
 }
 
 export async function dispatch(scope: MockScope, req: MockRequest, storage: Storage) {

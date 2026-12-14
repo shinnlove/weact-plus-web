@@ -24,6 +24,7 @@ import Scenery from './Scenery.vue'
 import MealBasket from './MealBasket.vue'
 import { useMealMenu } from './useMealMenu'
 import { usePressAmount } from './usePressAmount'
+import type { Addition } from './menuEntry'
 
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
@@ -35,7 +36,7 @@ const props = defineProps<{
   entryError: string
   example: boolean
   openCart: boolean
-  previousTable?: string
+  addition?: Addition
 }>()
 const emit = defineEmits<{ history: []; submitted: [oid: string] }>()
 const menu = ref<CateMenu>()
@@ -215,11 +216,11 @@ onMounted(async () => {
       </div>
     </header>
     <div class="bar">
-      <h2>{{ previousTable !== undefined ? '本次加餐' : '门店菜单' }}</h2>
+      <h2>{{ addition ? '追加菜品' : '门店菜单' }}</h2>
       <span v-if="menu && cart?.selectedTableId" class="table-name"
         ><ScanLine :size="14" aria-hidden="true" />{{ cart.selectedTableId }} 桌</span
       >
-      <span v-else-if="menu && previousTable" class="table-name">上次 {{ previousTable }} 桌</span>
+      <span v-else-if="menu && addition?.table" class="table-name">上次 {{ addition.table }} 桌</span>
       <button
         v-if="eid && !entryError && !pendingTable"
         class="order-shortcut"
@@ -404,7 +405,7 @@ onMounted(async () => {
     :api="api"
     :branch-id="branchId"
     :cart="cart"
-    :previous-table="previousTable"
+    :addition="addition"
     :menu="menu"
     :session="session"
     :example="example"

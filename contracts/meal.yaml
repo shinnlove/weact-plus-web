@@ -3,12 +3,15 @@ info:
   title: 微动餐饮 · 顾客餐车与堂食点单
   version: '15'
   description: >-
-    核对 shinnlove/weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的
+    核对 shinnlove/weact-plus aadd06424ba733d2ccb985e2ea09908ced15fa5d 的
     ClientLoginController、MealOrderController、CateIndustryController、MealCartService、
     MealCheckoutService 和 DiningSessionService。金额单位为元，顾客身份与设备从微动会话取得。
     本版限定有门店的顾客餐车，始终传 subbranch_id。Java 读车、改量、移除及清车省略门店时
     使用早期无门店餐车，确认时空 cart_token 也会切到该范围，当前入口不使用这两种兼容方式。
     请求 Accept 为 application/json，写前通过 /auth/status 获取 CSRF 令牌。
+  x-weact-demo:
+    scope: 仅演示。堂食未付时可直接追加，不以接单为前提。结清后新建用餐记录。
+    idempotency: 显式追加用原 Idempotency-Key 位置携带模拟用餐标识和随机后缀，旧会话冲突返回 409。
 security:
   - CustomerSession: []
 paths:

@@ -6,7 +6,14 @@ import Ajv, { type ValidateFunction } from 'ajv'
 import { AxiosError, type AxiosAdapter } from 'axios'
 import { parse } from 'yaml'
 import { branchMealClient, cateringClient } from '@weact/api'
-import { dispatch, type MockScope } from '../packages/mocks/src'
+import {
+  dispatch,
+  readStaffMenu,
+  submitStaffMeal,
+  returnMealLine,
+  simulateMealBridge,
+  type MockScope,
+} from '../packages/mocks/src'
 import { createMockApi } from '../packages/mocks/src/engine'
 import { sharedLedger } from '../packages/mocks/src/ledger'
 import { MemoryStorage } from './memory'
@@ -127,6 +134,8 @@ test('分店餐单按展示编号分页，详情保留制作要求，门店备�
   assert.equal(page.rows.length, 1)
   assert.deepEqual(page.rows[0], { ...original, send_address: '', remark: '' })
   const detail = await shop.detail(id)
+  const lineId = detail.rows[0].returnLineId
+  assert.match(lineId!, /^[a-f0-9]{32}$/)
   assert.deepEqual(detail, {
     order: {
       order_id: id,
@@ -138,6 +147,7 @@ test('分店餐单按展示编号分页，详情保留制作要求，门店备�
     },
     rows: [
       {
+        returnLineId: lineId,
         cate_id: 'cafe-latte',
         cate_name: '拿铁咖啡',
         amount: 2,
@@ -152,7 +162,12 @@ test('分店餐单按展示编号分页，详情保留制作要求，门店备�
   assert.deepEqual(await shop.list(1, 5, search), { total: 1, rows: [{ ...page.rows[0], remark }] })
   assert.deepEqual(await shop.list(2, 1), { total: 1, rows: [] })
   assert.deepEqual(await shop.list(1, 5, remark), { total: 0, rows: [] })
-  assert.deepEqual((await guest.orderInfo(id)).rows, detail.rows)
+  const guestRows = (await guest.orderInfo(id)).rows
+  assert.equal(guestRows[0].returnLineId, undefined)
+  assert.deepEqual(
+    guestRows.map((r) => ({ ...r, returnLineId: lineId })),
+    detail.rows,
+  )
   assert.deepEqual(trace, [
     ['get', orders + 'read', { page: '1', rows: '20' }],
     ['get', orders + 'getOrderDetail', { order_id: id }],
@@ -169,8 +184,8 @@ test('分店餐单按展示编号分页，详情保留制作要求，门店备�
   await assert.rejects(shop.list(0, 10), { status: 400 })
 })
 
-// MealCheckoutService 的未付且未接单限制与 DiningSessionService 的同次用餐归属。
-test('首轮待接时保留第二轮餐车，接单后无需收款或上齐即可同桌加餐，整单上齐不代替结账', async () => {
+// 用户确认的模拟行为。真实 MealCheckoutService 仍有待接限制。
+test('首轮仍待接可直接追加，前后两次确认只建一个追加单，整单上齐不代替结账', async () => {
   const { shop, guest, place, trace } = await setup()
   const first = await place('round-1')
   await guest.payMethod(first, 1)
@@ -178,12 +193,14 @@ test('首轮待接时保留第二轮餐车，接单后无需收款或上齐即�
   await guest.setQuantity(branch, 'cafe-latte', 2, '热饮')
   const cart = await guest.cart(branch)
   const add = () => guest.confirmMeal(branch, table, cart.cartToken, 'round-2')
-  await assert.rejects(add(), { status: 409 })
-  assert.deepEqual(await guest.cart(branch), cart)
+  const second = (await add()).data.newOrderId
+  assert.equal((await shop.newCount()).newordernumber, 2)
+  assert.deepEqual((await guest.cart(branch)).rows, [])
   await assert.rejects(shop.serve([first]), { status: 409 })
   assert.deepEqual(await shop.receive([first]), ok)
-  assert.deepEqual(await shop.newCount(), { errCode: 0, newordernumber: 0 })
+  assert.deepEqual(await shop.newCount(), { errCode: 0, newordernumber: 1 })
   assert.deepEqual(trace, [
+    ['get', orders + 'checkNewOrder', {}],
     ['get', orders + 'checkNewOrder', {}],
     ['post', orders + 'sendAllConfirm', { orderlist: first }],
     ['post', orders + 'orderReceiveConfirm', { orderlist: first }],
@@ -191,7 +208,6 @@ test('首轮待接时保留第二轮餐车，接单后无需收款或上齐即�
   ])
   assert.equal((await guest.editOrderCheck(first)).errCode, 10000)
   await assert.rejects(guest.cancelOrder(first), { status: 409 })
-  const second = (await add()).data.newOrderId
   assert.notEqual(first, second)
   assert.equal((await add()).data.newOrderId, second)
   assert.deepEqual((await guest.cart(branch)).rows, [])
@@ -488,4 +504,282 @@ test('单笔和整餐同时收第一轮，只能一方成功，另一方收到�
     saved.orders.map((r) => r.payIndeed),
     [28, together ? 28 : 0],
   )
+})
+
+test('连续两次追加均无需接单，付款时未上齐也从新用餐的第一轮开始，旧追加键不能串单', async () => {
+  const { shop, guest, place } = await setup()
+  const first = await place('open')
+  const session = (await guest.historyOrders()).rows[0].session_id
+  const key = 'extra.' + session + '.' + 'b'.repeat(24)
+  await guest.setQuantity(branch, 'cafe-latte', 1, '温热')
+  const cart = await guest.cart(branch)
+  const extra = () => guest.confirmMeal(branch, table, cart.cartToken, key)
+  const second = (await extra()).data.newOrderId
+  const third = await place('third')
+  const ids = [first, second, third]
+  assert.equal((await shop.newCount()).newordernumber, 3)
+  const history = (await guest.historyOrders()).rows
+  assert.deepEqual(
+    ids.map((id) => history.find((r) => r.order_id === id)?.round_no),
+    [1, 2, 3],
+  )
+  assert.ok(history.every((r) => r.session_id === session))
+  await shop.receive(ids)
+  for (const id of ids) await guest.payMethod(id, 1)
+  await shop.confirm(first, await shop.preview(first), 'pay')
+  assert.equal((await extra()).data.newOrderId, second)
+  await guest.setQuantity(branch, 'cafe-latte', 1, '少冰')
+  const next = await guest.cart(branch)
+  await assert.rejects(
+    guest.confirmMeal(branch, table, next.cartToken, key.replace(/b$/, 'a')),
+    /本次用餐已结束/,
+  )
+  assert.deepEqual(await guest.cart(branch), next)
+  const fresh = (await guest.confirmMeal(branch, table, next.cartToken, 'fresh')).data.newOrderId
+  const open = (await guest.historyOrders()).rows.find((r) => r.order_id === fresh)!
+  assert.notEqual(open.session_id, session)
+  assert.equal(open.round_no, 1)
+  await guest.scanTable(branch, '8')
+  await shop.serve(ids)
+  const rows = (await shop.list()).rows
+  assert.ok(
+    rows.filter((r) => ids.includes(r.order_id)).every((r) => r.is_send && r.consume_table_id === table),
+  )
+  assert.equal(rows.find((r) => r.order_id === fresh)?.consume_table_id, '8')
+})
+
+test('分店按做法退一杯，重试、并发、串单与越权不多退，合结按剩余份数并使旧预览失效', async () => {
+  const { shop, guest, place, token, storage, login } = await setup()
+  await guest.setQuantity(branch, 'cafe-latte', 1, '热饮')
+  const first = await place('first', 2)
+  const second = await place('more')
+  const before = (await shop.detail(first)).rows
+  const lineId = before.find((r) => r.special_mark === '少冰')!.returnLineId!
+  const otherId = before.find((r) => r.special_mark === '热饮')!.returnLineId!
+  const input = {
+    token,
+    orderId: first,
+    lineId,
+    expectedAmount: 2,
+    expectedTotalFen: 8400,
+    quantity: 1,
+    requestId: 'first-return',
+  }
+  const send = (change: Partial<typeof input> = {}) => returnMealLine({ ...input, ...change }, storage)
+  for (const [scope, name] of [
+    ['admin', 'suchuan.ops'],
+    ['subbranch', 'jinhua.chen'],
+  ] as const)
+    await assert.rejects(send({ token: (await login(scope, name)).token }))
+  await assert.rejects(send({ orderId: second }), { status: 409 })
+  for (const quantity of [-1, 0, 0.5, 3]) await assert.rejects(send({ quantity }), { status: 400 })
+  await assert.rejects(send({ expectedTotalFen: 5600 }), { status: 409 })
+  await Promise.all([send(), send()])
+  await assert.rejects(send({ lineId: otherId }), { status: 409 })
+  await assert.rejects(send({ requestId: 'stale' }), { status: 409 })
+  const receipt = await guest.orderInfo(first)
+  assert.equal(receipt.order.total_price, 56)
+  assert.equal(receipt.rows.find((r) => r.special_mark === '少冰')?.returnedAmount, 1)
+  assert.equal(receipt.rows.find((r) => r.special_mark === '热饮')?.amount, 1)
+  await shop.receive([first, second])
+  await shop.serve([first, second])
+  for (const id of [first, second]) await guest.payMethod(id, 1)
+  const old = await shop.preview(second)
+  assert.equal(old.amountFen, 8400)
+  const race = await Promise.allSettled(
+    ['r2', 'r3'].map((requestId) => send({ requestId, expectedAmount: 1, expectedTotalFen: 5600 })),
+  )
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1)
+  await assert.rejects(shop.confirm(second, old, 'old'), { status: 409 })
+  const bill = await shop.preview(first)
+  assert.equal(bill.amountFen, 5600)
+  await shop.confirm(first, bill, 'done')
+  await assert.rejects(send({ requestId: 'too-late', expectedAmount: 1, lineId: otherId }), {
+    status: 409,
+  })
+  const state = sharedLedger(storage).snapshot().meals!
+  assert.equal(state.returns?.length, 2)
+  assert.equal(state.bills?.[0].items.length, 2)
+  assert.ok(state.bills?.[0].items.every((i) => i.detailId !== lineId))
+  assert.equal(state.orders[0].lines.find((l) => l.detailId === lineId)?.amount, 2)
+})
+
+test('整轮退完保留明细和其他待收轮次，未接撤销只将剩余数量放回餐车', async () => {
+  const { shop, guest, place, token, storage } = await setup()
+  const first = await place('open')
+  const second = await place('more', 3)
+  const remove = async (id: string, count: number) => {
+    const row = (await shop.detail(id)).rows[0]
+    await returnMealLine(
+      {
+        token,
+        orderId: id,
+        lineId: row.returnLineId!,
+        expectedAmount: row.amount!,
+        quantity: count,
+        requestId: 'remove-' + id,
+      },
+      storage,
+    )
+  }
+  await remove(first, 1)
+  assert.equal((await shop.newCount()).newordernumber, 1)
+  const info = await guest.orderInfo(first)
+  assert.equal(info.order.fullyReturned, true)
+  assert.equal(info.order.total_price, 0)
+  assert.equal(info.order.is_payed, 0)
+  assert.equal(info.rows[0].returnedAmount, 1)
+  assert.equal(info.rows[0].amount, 0)
+  await assert.rejects(shop.receive([first, second]), { status: 409 })
+  assert.equal((await shop.detail(second)).order.receive_status, 0)
+  await assert.rejects(guest.payMethod(first, 1), { status: 409 })
+  await assert.rejects(guest.cancelOrder(first), { status: 409 })
+  const third = await place('third')
+  await remove(second, 2)
+  await guest.cancelOrder(second)
+  assert.equal((await guest.cart(branch)).rows[0].amount, 1)
+  await shop.receive([third])
+  await guest.payMethod(third, 1)
+  const bill = await shop.preview(third)
+  assert.deepEqual(bill.orderIds, [third])
+  assert.equal(bill.amountFen, 2800)
+  assert.equal((await shop.list()).rows.find((r) => r.order_id === third)?.round_no, 3)
+})
+
+test('微信凭据占用时不可退菜，到账未回查不把新菜挂到原单，查单后按第一轮下单', async () => {
+  const { shop, guest, place, token, storage } = await setup()
+  const first = await place('open')
+  const line = (await shop.detail(first)).rows[0]
+  const remove = () =>
+    returnMealLine(
+      {
+        token,
+        orderId: first,
+        lineId: line.returnLineId!,
+        expectedAmount: 1,
+        quantity: 1,
+        requestId: 'refund',
+      },
+      storage,
+    )
+  await guest.payMethod(first, 2)
+  const ticket = await guest.payment.jsapi(first)
+  await assert.rejects(remove(), { status: 409 })
+  assert.equal((await shop.detail(first)).rows[0].returnLineId, undefined)
+  await simulateMealBridge(ticket, storage)
+  await assert.rejects(place('wait'), { status: 409 })
+  await guest.payment.query(first, ticket.pay_id)
+  await assert.rejects(remove(), { status: 409 })
+  const second = await place('next')
+  assert.equal((await shop.list()).rows.find((r) => r.order_id === second)?.round_no, 1)
+})
+
+test('门店加菜和顾客自助共用同次用餐，店员不读写顾客餐车；全结后代点另开新单', async () => {
+  const { guest, shop, storage, token, place } = await setup()
+  const first = await place('first')
+  await guest.setQuantity(branch, 'cafe-latte', 1, '半糖')
+  const cart = await guest.cart(branch)
+  const target = { token, orderId: first, mode: 'append' as const }
+  const menu = await readStaffMenu(target, storage)
+  assert.equal(menu.tableId, table)
+  const americano = menu.dishes.find((d) => d.name === '美式咖啡')!
+  const item = {
+    dishId: americano.dishId,
+    unitPrice: americano.unitPrice,
+    amount: 1,
+    specialMark: '少冰',
+  }
+  const request = {
+    ...target,
+    tableId: menu.tableId,
+    items: [item, { ...item, specialMark: '热饮' }],
+    requestId: 'staff-extra',
+  }
+  const [second, replayed] = await Promise.all([
+    submitStaffMeal(request, storage),
+    submitStaffMeal(request, storage),
+  ])
+  assert.deepEqual(second, replayed)
+  assert.equal(second.roundNo, 2)
+  assert.deepEqual(await guest.cart(branch), cart)
+  const info = await guest.orderInfo(second.orderId)
+  assert.equal(info.order.staffOrdered, true)
+  assert.equal(info.order.total_price, 44)
+  assert.deepEqual(info.rows.map((l) => l.special_mark).sort(), ['少冰', '热饮'])
+  await assert.rejects(submitStaffMeal({ ...request, items: [item] }, storage), { status: 409 })
+  const third = (await guest.confirmMeal(branch, table, cart.cartToken, 'third')).data.newOrderId
+  const ids = [first, second.orderId, third]
+  const list = await shop.list()
+  assert.equal(new Set(list.rows.map((r) => r.session_id)).size, 1)
+  assert.equal(list.rows.filter((r) => r.staffOrdered).length, 1)
+  assert.ok(list.rows.every((r) => r.receive_status === 0))
+  await shop.receive(ids)
+  for (const id of ids) await guest.payMethod(id, 1)
+  const old = await shop.preview(first)
+  const fourth = await submitStaffMeal(
+    { ...request, requestId: 'after-receive', items: [item] },
+    storage,
+  )
+  await assert.rejects(shop.confirm(first, old, 'stale-bill'), { status: 409 })
+  assert.equal(fourth.roundNo, 4)
+  await shop.receive([fourth.orderId])
+  await guest.payMethod(fourth.orderId, 1)
+  const bill = await shop.preview(first)
+  assert.equal(bill.amountFen, 12200)
+  await shop.confirm(first, bill, 'settled')
+  assert.deepEqual(await submitStaffMeal(request, storage), second)
+  await assert.rejects(submitStaffMeal({ ...request, requestId: 'stale' }, storage), { status: 409 })
+  const fresh = await submitStaffMeal({ ...request, mode: 'new', requestId: 'new' }, storage)
+  assert.equal(fresh.roundNo, 1)
+  const rows = (await guest.historyOrders()).rows
+  assert.notEqual(rows.find((r) => r.order_id === fresh.orderId)?.session_id, list.rows[0].session_id)
+  assert.equal(rows.filter((r) => r.is_payed).length, 4)
+  await assert.rejects(readStaffMenu({ ...target, mode: 'new' }, storage), { status: 409 })
+})
+
+test('门店不能跨店代点，结账、换桌、价格和供应变化均在提交时复核', async () => {
+  const { place, guest, token, storage, login } = await setup()
+  const first = await place('order')
+  const item = { dishId: 'cafe-latte', unitPrice: 28, amount: 1, specialMark: '' }
+  const req = {
+    token,
+    orderId: first,
+    mode: 'append' as const,
+    tableId: table,
+    items: [item],
+    requestId: 'staff',
+  }
+  for (const [scope, name] of [
+    ['admin', 'suchuan.ops'],
+    ['subbranch', 'jinhua.chen'],
+  ] as const) {
+    const other = { ...req, token: (await login(scope, name)).token }
+    await assert.rejects(readStaffMenu(other, storage))
+    await assert.rejects(submitStaffMeal(other, storage))
+  }
+  await assert.rejects(submitStaffMeal({ ...req, orderId: 'missing' }, storage), { status: 404 })
+  await assert.rejects(submitStaffMeal({ ...req, mode: 'new' }, storage), { status: 409 })
+  for (const invalid of [
+    { unitPrice: 0.01 },
+    { amount: 0 },
+    { amount: 1.1 },
+    { amount: 1000 },
+    { specialMark: '无'.repeat(256) },
+    { dishId: 'made-up' },
+  ])
+    await assert.rejects(submitStaffMeal({ ...req, items: [{ ...item, ...invalid }] }, storage))
+  await guest.scanTable(branch, '8')
+  await assert.rejects(submitStaffMeal(req, storage), { status: 409 })
+  const ledger = sharedLedger(storage)
+  const db = ledger.snapshot()
+  db.meals!.orders[0].memberLevel = 1
+  ledger.persist(db)
+  const current = await readStaffMenu(req, storage)
+  assert.equal(current.dishes.find((d) => d.dishId === item.dishId)?.unitPrice, 26)
+  await assert.rejects(submitStaffMeal({ ...req, tableId: '8' }, storage), { status: 409 })
+  await submitStaffMeal({ ...req, tableId: '8', items: [{ ...item, unitPrice: 26 }] }, storage)
+  const rows = (await guest.historyOrders()).rows
+  assert.equal(rows.length, 2)
+  assert.equal(rows.find((r) => r.staffOrdered)?.total_price, 26)
+  assert.equal(rows.find((r) => r.order_id === first)?.total_price, 28)
 })

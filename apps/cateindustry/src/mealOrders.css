@@ -114,6 +114,66 @@ nav,
   color: var(--pine);
   font-weight: 600;
 }
+.ticket-label .table {
+  font-size: clamp(12px, 3.75vw, 14px);
+  word-break: keep-all;
+}
+.staff-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  font-size: 12px;
+  border-radius: 7px;
+  color: var(--gold);
+  background: #fbf1dc;
+}
+/* 从门店代点提示进入时先展示菜品和制作要求，单号等辅助信息随后。 */
+.staff-details {
+  display: flex;
+  flex-direction: column;
+}
+.staff-details .details-table {
+  order: 1;
+}
+.staff-details .rounds {
+  order: 2;
+}
+.staff-round-link {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 44px;
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #fdfbf2;
+  background: var(--pine);
+  white-space: nowrap;
+}
+.staff-round-link strong {
+  flex: 1;
+  text-align: left;
+  white-space: normal;
+}
+.meal-balance {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  background: var(--base);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.meal-balance em {
+  font-weight: 700;
+}
+.meal-balance small {
+  grid-column: 1/-1;
+  color: var(--subtle);
+  font-size: 12px;
+}
 .pay_status {
   flex-shrink: 0;
   font-size: 13px;
@@ -294,6 +354,11 @@ ul {
 }
 .content2 .fixed p small {
   margin-left: 16px;
+}
+.fixed p small.returned-count {
+  color: var(--red);
+  background: #fbeee9;
+  font-weight: 600;
 }
 .content3 .conCenter {
   padding-block: 6px 11px;
