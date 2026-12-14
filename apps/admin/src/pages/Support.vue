@@ -11,9 +11,11 @@ import {
 } from '@weact/api'
 import { failureText, orderTime } from '@weact/ui/OrderList'
 import SupportConversation from './SupportConversation.vue'
+import Feedback from './official/Feedback.vue'
 import SupportReplies from './SupportReplies.vue'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
+const demo = __WEACT_BACKEND__ !== 'api'
 const canRead = profile.scope === 'admin' && profile.permissions.includes('support:read')
 const threads = ref<SupportThread[]>([])
 const snippets = ref<SavedReply[]>([])
@@ -91,7 +93,7 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+if (demo) onMounted(load)
 </script>
 <template>
   <el-result v-if="!canRead" icon="warning" title="暂无客服查看权限" />
@@ -105,12 +107,14 @@ onMounted(load)
           }}
         </p>
       </div>
-      <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
+      <el-button v-if="demo" :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
     </header>
+    <Feedback :api="api" :profile="profile" />
+    <h3 v-if="demo" style="margin-bottom: 12px">演示扩展 · 分店咨询与快捷回复</h3>
     <el-alert v-if="failure" type="error" :title="failure" :closable="false" show-icon
       ><el-button @click="load">重新加载</el-button></el-alert
     >
-    <template v-else>
+    <template v-else-if="demo">
       <div class="stats">
         <button
           type="button"

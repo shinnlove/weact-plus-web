@@ -37,10 +37,20 @@ const addressHint = ref('')
 const express = ref({ receiver: '', phone: '', address: '' })
 const pickup = ref({ receiver: '', phone: '', address: '' })
 const contact = computed(() => (mode.value === 'express' ? express.value : pickup.value))
-const balance = computed(() => (member.value?.points || 0) - (points.value || 0))
+const amount = ref(1)
+const total = computed(() => (points.value || 0) * amount.value)
+const balance = computed(() => (member.value?.points || 0) - total.value)
 const blocked = computed(() => {
   if (!member.value?.enabled) return '会员已停用，暂时无法兑换'
   if (!points.value) return '本店暂无适合你当前等级的换购规则'
+  if (
+    !Number.isInteger(amount.value) ||
+    amount.value < 1 ||
+    amount.value > 999999999 ||
+    total.value > 2147483647
+  )
+    return '积分或数量超出有效范围'
+  if (selected.value && selected.value.stock < amount.value) return '所选规格库存不足，请调整数量'
   if (balance.value < 0) return '还差 ' + -balance.value + ' 分'
   if (!product.value || !available(product.value)) return '本店暂无库存'
   if (!selected.value?.stock) return '请选择有库存的规格'
@@ -145,6 +155,7 @@ async function submit() {
     productId,
     skuId: sku.id,
     expectedPoints: points.value,
+    ...(amount.value > 1 && { amount: amount.value }),
     expectedLevel: member.value.level,
     deliveryMethod: mode.value,
     receiver,
@@ -157,11 +168,11 @@ async function submit() {
     await showConfirmDialog({
       title: '确认积分兑换',
       message:
-        [item.name, sku.color, sku.size, '× 1'].filter(Boolean).join(' ') +
+        [item.name, sku.color, sku.size, '× ' + amount.value].filter(Boolean).join(' ') +
         '\n' +
         (mode.value === 'express' ? '快递配送 · 包邮' : '到店自提 · ' + shop.store?.name) +
         '\n将扣除 ' +
-        draft.expectedPoints +
+        total.value +
         ' 积分，预计剩余 ' +
         balance.value +
         ' 分。',
@@ -227,7 +238,7 @@ async function send(draft: RedemptionDraft) {
           <img :src="product.image" :alt="product.name" />
           <div class="stretch">
             <h2>{{ product.name }}</h2>
-            <p class="accent">{{ points ? points + ' 积分' : '暂无兑换规则' }}　× 1</p>
+            <p class="accent">{{ points ? points + ' 积分' : '暂无兑换规则' }}　× {{ amount }}</p>
             <p class="muted">商品详情与普通购买</p>
           </div>
           <ChevronRight :size="17" />
@@ -256,6 +267,26 @@ async function send(draft: RedemptionDraft) {
             {{ sku.size || '标准' }}
           </button>
           <span v-if="selected" class="muted">余 {{ selected.stock }} 件</span>
+        </div>
+        <div v-if="demo" class="quantity">
+          <span>兑换数量</span>
+          <button
+            type="button"
+            aria-label="减少兑换数量"
+            :disabled="loading || locked || amount <= 1"
+            @click="amount--"
+          >
+            −
+          </button>
+          <b>{{ amount }}</b>
+          <button
+            type="button"
+            aria-label="增加兑换数量"
+            :disabled="loading || locked || amount >= (selected?.stock || 0)"
+            @click="amount++"
+          >
+            ＋
+          </button>
         </div>
       </section>
       <section class="panel account-form">
@@ -328,7 +359,7 @@ async function send(draft: RedemptionDraft) {
           </button>
         </div>
       </section>
-      <p class="muted note">一次兑换一件，提交后扣除积分。未发货或未交付前可取消并退回积分。</p>
+      <p class="muted note">每单仅支持同一规格，提交后扣除积分。未发货或未交付前可取消并退回积分。</p>
       <footer class="fixed-bar">
         <p v-if="error" role="alert" class="failure">{{ error }}</p>
         <div class="split" v-if="uncertain">
@@ -342,7 +373,7 @@ async function send(draft: RedemptionDraft) {
         </div>
         <div class="split" v-else>
           <div>
-            <strong class="price">{{ points }} 积分</strong>
+            <strong class="price">{{ total }} 积分</strong>
             <p class="muted">兑换后预计剩余 {{ balance }} 分</p>
           </div>
           <button class="button" :disabled="saving || loading" @click="submit">
@@ -357,6 +388,25 @@ async function send(draft: RedemptionDraft) {
   </main>
 </template>
 <style scoped>
+.quantity {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.quantity span {
+  margin-right: auto;
+}
+.quantity button {
+  background: #f4f2ec;
+  color: var(--accent);
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+.quantity button:disabled {
+  opacity: 0.4;
+}
 main {
   padding-bottom: calc(130px + var(--safe));
   overflow-wrap: anywhere;

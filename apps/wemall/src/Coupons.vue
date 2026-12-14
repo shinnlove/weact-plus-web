@@ -14,6 +14,9 @@ const shop = useShop()
 const route = useRoute()
 const router = useRouter()
 const { wallet, loading, claiming, failure, refresh, claim } = useWallet()
+const available = computed(() =>
+  wallet.value.campaigns.filter((c) => !route.query.campaign || route.query.campaign === c.id),
+)
 const mine = computed(() => route.query.tab === 'mine')
 const states = { available: '待使用', locked: '已锁定', used: '已使用', expired: '已过期' }
 const filter = ref<CouponTicket['status']>('available')
@@ -91,9 +94,14 @@ onUnmounted(() => document.removeEventListener('visibilitychange', visibility))
     <Notice v-if="loading || failure" :busy="loading" title="优惠券暂时无法更新" :hint="failure">
       <button class="button outline" @click="refresh">重新加载</button>
     </Notice>
-    <div v-else-if="!mine && wallet.campaigns.length" class="list">
-      <p class="muted">本店可领 · 每款限领一张</p>
-      <CouponCard v-for="campaign in wallet.campaigns" :key="campaign.id" :campaign="campaign">
+    <div v-else-if="!mine && route.query.campaign && !available.length" class="list">
+      <p class="muted">本店暂无此券可领，请查看我的优惠券或切换适用门店。</p>
+      <button class="button outline" @click="tab(true)">查看我的券</button
+      ><button class="link" @click="tab(false)">全部可领优惠券</button>
+    </div>
+    <div v-else-if="!mine && available.length" class="list">
+      <p class="muted">本店可领 · 每款限领一次</p>
+      <CouponCard v-for="campaign in available" :key="campaign.id" :campaign="campaign">
         <button class="button small" :disabled="!!claiming" @click="collect(campaign.id)">
           {{ claiming === campaign.id ? '领取中…' : '立即领取' }}
         </button>

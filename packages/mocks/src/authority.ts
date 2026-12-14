@@ -29,7 +29,7 @@ function grants(db: Ledger): Grant[] {
 const uuid = () => crypto.randomUUID().replaceAll('-', '')
 const bytes = new TextEncoder()
 // 演示只留本地校验值，真实服务自行处理密码，接口不回显任何校验值。
-async function derive(value: string, salt: string) {
+export async function derive(value: string, salt: string) {
   const key = await crypto.subtle.importKey('raw', bytes.encode(value), 'PBKDF2', false, ['deriveBits'])
   const bits = await crypto.subtle.deriveBits(
     { name: 'PBKDF2', hash: 'SHA-256', iterations: 180000, salt: bytes.encode(salt) },

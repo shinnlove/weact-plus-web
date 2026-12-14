@@ -121,6 +121,11 @@ const demo = __WEACT_BACKEND__ !== 'api'
         <dt>物流信息</dt>
         <dd v-if="order.logistics">
           {{ order.logistics.carrier }}　{{ order.logistics.trackingNo }}
+          <small v-if="order.logistics.carrierCode">快递代码　{{ order.logistics.carrierCode }}</small>
+          <small v-if="order.logistics.senderAddress"
+            >发货地址　{{ order.logistics.senderAddress }}</small
+          >
+          <small v-if="order.logistics.shippingNote">快递备注　{{ order.logistics.shippingNote }}</small>
           <small>发货时间　{{ orderTime(order.logistics.shippedAt) }}</small>
         </dd>
         <dd v-else>暂无物流信息</dd>

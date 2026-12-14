@@ -1,5 +1,6 @@
 import { directoryMall } from './directory'
 import { tradeClient } from './trade'
+import {feedbackMember} from './questions'
 import type { GiftClaim, GiftReceipt, GiftWallet } from './gifts'
 import axios, { type AxiosAdapter } from 'axios'
 import type { CouponDiscount, CouponTicket, CouponWallet, RefundApplication } from './types'
@@ -135,6 +136,7 @@ export interface MallApi {
   products(storeId: string): Promise<MallProduct[]>
   product(storeId: string, id: string): Promise<MallProduct>
   directory: ReturnType<typeof directoryMall>
+  feedback: ReturnType<typeof feedbackMember>
   trade: ReturnType<typeof tradeClient>
   wallet(storeId: string): Promise<CouponWallet>
   claimCoupon(id: string, storeId: string): Promise<CouponTicket>
@@ -205,6 +207,7 @@ export function createMallClient(options: {
     products: (id) => get(store(id) + '/products'),
     product: (storeId, id) => get(store(storeId) + '/products/' + encodeURIComponent(id)),
     directory: directoryMall(options),
+    feedback:feedbackMember(options),
     trade: tradeClient(options),
     wallet: (storeId) => get(store(storeId) + '/coupons'),
     claimCoupon: (id, storeId) => post('/coupons/' + encodeURIComponent(id) + '/claim', { storeId }),

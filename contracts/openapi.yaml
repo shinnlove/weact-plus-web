@@ -23,8 +23,8 @@ paths:
       - $ref: '#/components/parameters/Scope'
     get:
       operationId: categories
-      summary: 总店商品编辑与分类管理的末级分类
-      description: 需总店 product:read。先服装后普通商品，各类型内按排序值升序，同值按名称排列。引用数包含回收站。
+      summary: 总店商品分类树（演示）
+      description: 演示账本，非 Java 原生接口。需总店 product:read。子类、上级依次返回，各自按商品类型、排序值、名称排列。直接引用数包含回收站。
       responses:
         '200':
           description: 按商品类型和顺序排列的分类
@@ -79,7 +79,7 @@ paths:
       - { in: path, name: id, required: true, schema: { type: string, example: coat } }
     put:
       operationId: updateCategory
-      summary: 总店编辑末级分类的名称、说明和排序
+      summary: 总店编辑分类名称、上级、图标、说明和排序
       description: 需总店 category:write 和 product:write。不可跨类型。同步在库和回收站商品，不改历史订单。
       requestBody:
         required: true
@@ -114,8 +114,8 @@ paths:
       - { in: path, name: id, required: true, schema: { type: string, example: home } }
     post:
       operationId: deleteCategory
-      summary: 总店删除无引用的末级分类
-      description: 需总店 category:write 和 product:write。版本过期、仍有商品关联均返回冲突。
+      summary: 总店删除分类
+      description: 需总店 category:write 和 product:write。若为唯一子类，显式确认关联款数可移回上级。版本过期、有子类、未确认迁移或另有同级分类时拒绝删除有关联的分类。
       requestBody:
         required: true
         content:
@@ -126,6 +126,7 @@ paths:
               required: [version]
               properties:
                 version: { type: integer, minimum: 1 }
+                moveProducts: { type: integer, minimum: 1 }
               example: { version: 1 }
       responses:
         '204': { description: 已删除 }
@@ -2441,6 +2442,9 @@ components:
       additionalProperties: false
       required: [kind, name, description, sortOrder]
       properties:
+        moveProducts: { type: integer, minimum: 1 }
+        parentId: { type: string, minLength: 1 }
+        icon: { type: string, maxLength: 350000 }
         kind: { type: string, enum: [apparel, general] }
         name: { type: string, minLength: 1, maxLength: 32, pattern: '^(?!.*[\x00-\x1F])(?=.*\S).+$' }
         description: { type: string, maxLength: 250 }
@@ -2451,6 +2455,8 @@ components:
       additionalProperties: false
       required: [kind, name, description, sortOrder, version]
       properties:
+        parentId: { type: string, minLength: 1 }
+        icon: { type: string, maxLength: 350000 }
         kind: { type: string, enum: [apparel, general] }
         name: { type: string, minLength: 1, maxLength: 32, pattern: '^(?!.*[\x00-\x1F])(?=.*\S).+$' }
         description: { type: string, maxLength: 250 }
@@ -2462,6 +2468,9 @@ components:
       additionalProperties: false
       required: [kind, name, description, sortOrder, id, version, references, recycled]
       properties:
+        isRoot: { type: boolean }
+        parentId: { type: string, minLength: 1 }
+        icon: { type: string, maxLength: 350000 }
         kind: { type: string, enum: [apparel, general] }
         name: { type: string, minLength: 1, maxLength: 32, pattern: '^(?!.*[\x00-\x1F])(?=.*\S).+$' }
         description: { type: string, maxLength: 250 }
@@ -2552,10 +2561,10 @@ components:
       type: object
       required: [color, size, stock]
       properties:
-        color: { type: string, minLength: 1, maxLength: 24 }
-        size: { type: string, minLength: 1, maxLength: 24 }
+        color: { type: string, minLength: 1, maxLength: 50 }
+        size: { type: string, minLength: 1, maxLength: 50 }
         stock: { type: integer, minimum: 0, description: 可用库存 }
-        barcode: { type: string, maxLength: 40, description: 规格条码，保留前导零 }
+        barcode: { type: string, maxLength: 50, description: 规格条码，保留前导零 }
     SkuInput:
       allOf:
         - $ref: '#/components/schemas/SkuFields'
@@ -2572,6 +2581,18 @@ components:
             id: { type: string }
             transit: { type: integer, minimum: 0, description: 在途库存 }
             sold: { type: integer, minimum: 0, readOnly: true, description: 当前库存点已售量 }
+            receipts:
+              type: array
+              readOnly: true
+              description: 当前演示库存点实际留存的手动入库记录，不补算期初或缺失历史
+              items:
+                type: object
+                required: [at, operator, reason, quantity]
+                properties:
+                  at: { type: string, format: date-time }
+                  operator: { type: string }
+                  reason: { type: string, minLength: 1, maxLength: 100 }
+                  quantity: { type: integer, minimum: 1, maximum: 999999 }
             lastReceipt:
               type: object
               required: [at, operator, reason, quantity]
@@ -2752,14 +2773,14 @@ components:
                 categoryId:
                   {
                     type: string,
-                    pattern: '^(coat|jeans|knit|jacket|trousers|tee|dress|outerwear|tops|apparel-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$',
+                    pattern: '^(nav-clothing|nav-bottoms|coat|jeans|knit|jacket|trousers|tee|dress|outerwear|tops|apparel-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$',
                   }
             - properties:
                 kind: { type: string, enum: [general] }
                 categoryId:
                   {
                     type: string,
-                    pattern: '^(home|care|accessories|bags|lifestyle|general-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$',
+                    pattern: '^(nav-living|nav-carry|home|care|accessories|bags|lifestyle|general-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$',
                   }
                 skus:
                   type: array
@@ -2787,6 +2808,7 @@ components:
             skus:
               type: array
               minItems: 1
+              maxItems: 500
               items: { $ref: '#/components/schemas/SkuInput' }
       example: &productForm
         code: SC-26103
@@ -2843,6 +2865,8 @@ components:
         - type: object
           required: [id, skus, tags, warningThreshold]
           properties:
+            score_onshelf: { type: integer, enum: [0, 1], description: 积分商城上下架，独立于普通销售和等级规则 }
+            score_onshelf_time: { type: integer, description: 上架秒级时间戳，下架为 -1 }
             categoryOrder: { type: integer, minimum: 0, maximum: 999999 }
             tags:
               type: array
@@ -3000,6 +3024,10 @@ components:
       properties:
         carrier: { type: string, minLength: 1, maxLength: 30 }
         trackingNo: { type: string, pattern: '^(?=.*[A-Za-z0-9])[A-Za-z0-9-]{6,40}$' }
+        carrierCode: { type: string, maxLength: 8 }
+        senderAddress: { type: string, maxLength: 280 }
+        shippingNote: { type: string, maxLength: 200 }
+        expressId: { type: string }
         shippedAt: { type: string, format: date-time }
     OrderStatus:
       type: string
@@ -3171,6 +3199,11 @@ components:
             source: { type: string, enum: [merchant] }
           not:
             required: [claimableAt]
+    CommunityPreview:
+      type: string
+      maxLength: 350000
+      pattern: '^$|^data:image/(jpeg|png|webp);base64,[a-zA-Z0-9+/]+={0,2}$'
+      description: 仅演示使用的本地缩略图
     CouponRules:
       type: object
       required:
@@ -3188,9 +3221,14 @@ components:
           originalOnly,
         ]
       properties:
+        daysAfterClaim: { type: integer, minimum: 1, maximum: 99999 }
+        perClaim: { type: integer, minimum: 1, maximum: 100000 }
+        cover: { $ref: '#/components/schemas/CommunityPreview' }
+        advertise: { type: string, maxLength: 255 }
+        instruction: { type: string, maxLength: 255 }
         name: { type: string, minLength: 1, maxLength: 36, pattern: '\S' }
-        kind: { type: string, enum: [cash, discount] }
-        value: { type: number, description: 满减券填元，折扣券填折数，如 8.5 表示八五折 }
+        kind: { type: string, enum: [cash, discount, special] }
+        value: { type: number, description: 特价券填每件用券价，满减券填元，折扣券填折数，如 8.5 表示八五折 }
         threshold: { type: number, minimum: 0, maximum: 999999.99, multipleOf: 0.01 }
         startsAt: { type: string, format: date-time, description: 含生效时刻 }
         endsAt: { type: string, format: date-time, description: 不含失效时刻 }
@@ -3216,10 +3254,18 @@ components:
         - properties:
             kind: { type: string, enum: [discount] }
             value: { type: number, minimum: 0.1, maximum: 9.9, multipleOf: 0.1 }
+        - required: [instruction]
+          properties:
+            kind: { type: string, enum: [special] }
+            value: { type: integer, minimum: 1, maximum: 999999 }
+            productIds: { type: array, minItems: 1 }
+            instruction: { type: string, minLength: 1 }
     CouponIssue:
       type: object
       required: [limit]
       properties:
+        maxRecipients: { type: integer, minimum: 0, maximum: 100000 }
+        internalRemark: { type: string, maxLength: 300 }
         limit: { type: integer, minimum: 1, maximum: 100000, description: 活动发行量 }
     CouponIdentity:
       type: object
@@ -3229,11 +3275,33 @@ components:
         status: { type: string, enum: [upcoming, active, stopped, ended, exhausted] }
     CouponDraft:
       allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            name: {}
+            kind: {}
+            value: {}
+            threshold: {}
+            startsAt: {}
+            endsAt: {}
+            channel: {}
+            storeIds: {}
+            productIds: {}
+            ownStoreOnly: {}
+            originalOnly: {}
+            daysAfterClaim: {}
+            perClaim: {}
+            advertise: {}
+            instruction: {}
+            cover: {}
+            limit: {}
+            maxRecipients: {}
+            internalRemark: {}
         - $ref: '#/components/schemas/CouponRules'
         - $ref: '#/components/schemas/CouponIssue'
         - type: object
           description: 仅提交活动规则，不接受标识、状态或核销统计字段
-          maxProperties: 12
+          maxProperties: 19
       example:
         name: 金华店冬装满减券
         kind: cash
@@ -3250,19 +3318,81 @@ components:
     CouponOffer:
       description: 顾客可见的活动规则与状态，隐藏品牌发券总量、已领、锁定和已用数量
       allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            name: {}
+            kind: {}
+            value: {}
+            threshold: {}
+            startsAt: {}
+            endsAt: {}
+            channel: {}
+            storeIds: {}
+            productIds: {}
+            ownStoreOnly: {}
+            originalOnly: {}
+            daysAfterClaim: {}
+            perClaim: {}
+            advertise: {}
+            instruction: {}
+            cover: {}
+            id: {}
+            status: {}
         - $ref: '#/components/schemas/CouponRules'
         - $ref: '#/components/schemas/CouponIdentity'
         - type: object
-          maxProperties: 13
+          maxProperties: 18
     CouponCampaign:
       allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            name: {}
+            kind: {}
+            value: {}
+            threshold: {}
+            startsAt: {}
+            endsAt: {}
+            channel: {}
+            storeIds: {}
+            productIds: {}
+            ownStoreOnly: {}
+            originalOnly: {}
+            daysAfterClaim: {}
+            perClaim: {}
+            advertise: {}
+            instruction: {}
+            cover: {}
+            limit: {}
+            maxRecipients: {}
+            internalRemark: {}
+            id: {}
+            status: {}
+            claimed: {}
+            locked: {}
+            used: {}
+            recipients: {}
         - $ref: '#/components/schemas/CouponRules'
         - $ref: '#/components/schemas/CouponIssue'
         - $ref: '#/components/schemas/CouponIdentity'
         - type: object
-          maxProperties: 17
+          maxProperties: 25
           required: [claimed, locked, used]
           properties:
+            recipients:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [customerId, storeId, claimedAt, count, used]
+                properties:
+                  customerId: { type: string }
+                  name: { type: string }
+                  storeId: { type: string }
+                  claimedAt: { type: string, format: date-time }
+                  count: { type: integer, minimum: 1 }
+                  used: { type: integer, minimum: 0 }
             claimed: { $ref: '#/components/schemas/NonnegativeCount' }
             locked: { $ref: '#/components/schemas/NonnegativeCount' }
             used: { $ref: '#/components/schemas/NonnegativeCount' }
@@ -3341,6 +3471,7 @@ components:
       additionalProperties: false
       required: [code, pin, productId, quantity]
       properties:
+        pri: { type: integer, enum: [0, 1], description: 折扣价为 0，正价为 1 }
         code: { $ref: '#/components/schemas/CouponCode' }
         pin: { $ref: '#/components/schemas/CouponPin' }
         productId: { type: string, minLength: 1 }
@@ -3361,6 +3492,7 @@ components:
       additionalProperties: false
       required: [code, pin, productId, quantity, expectedPayable, remark]
       properties:
+        pri: { type: integer, enum: [0, 1], description: 折扣价为 0，正价为 1 }
         code: { $ref: '#/components/schemas/CouponCode' }
         pin: { $ref: '#/components/schemas/CouponPin' }
         productId: { type: string, minLength: 1 }
@@ -3379,6 +3511,9 @@ components:
       additionalProperties: false
       required: [id, name, amount, campaignId, channel, storeId, usedAt, operator, remark]
       properties:
+        pri: { type: integer, enum: [0, 1], description: 折扣价为 0，正价为 1 }
+        customerId: { type: string }
+        serialSuffix: { type: string, pattern: '^[0-9]{4}$' }
         id: { $ref: '#/components/schemas/TicketId' }
         name: { type: string }
         amount: { $ref: '#/components/schemas/PositiveAmount' }
@@ -3419,6 +3554,10 @@ components:
             type: { type: string, enum: [ship, logistics] }
             carrier: { type: string, minLength: 1, maxLength: 30 }
             trackingNo: { type: string, pattern: '^(?=.*[A-Za-z0-9])[A-Za-z0-9-]{6,40}$' }
+            carrierCode: { type: string, maxLength: 8 }
+            senderAddress: { type: string, maxLength: 280 }
+            shippingNote: { type: string, maxLength: 200 }
+            shippedAt: { type: string, format: date-time }
         - type: object
           required: [remark]
           properties:
@@ -3525,6 +3664,7 @@ components:
           address,
         ]
       properties:
+        amount: { type: integer, minimum: 1, maximum: 999999999, description: 单一规格的换购件数，默认一件 }
         requestId:
           { type: string, pattern: '^[A-Za-z0-9_-]{8,80}$', description: 同一顾客同一次兑换的重试标识 }
         productId: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
@@ -3612,7 +3752,7 @@ components:
       not:
         properties: { storeId: { enum: [online] }, deliveryMethod: { enum: [pickup] } }
       additionalProperties: false
-      description: 每单固定兑换一件，保留兑换时的规格、等级、积分和收件信息。delivered 表示已发货或已交付，completed 表示顾客已确认收货。
+      description: 每单兑换同规格一件或多件，保留兑换时的规格、等级、积分和收件信息。delivered 表示已发货或已交付，completed 表示顾客已确认收货。
       required:
         [
           id,
@@ -3649,7 +3789,8 @@ components:
         skuId: { type: string }
         color: { type: string }
         size: { type: string }
-        points: { type: integer, minimum: 1, maximum: 999999 }
+        amount: { type: integer, minimum: 1, maximum: 999999999 }
+        points: { type: integer, minimum: 1, maximum: 2147483647, description: 兑换时单件积分乘以数量 }
         levelName: { type: string }
         deliveryMethod: { type: string, enum: [express, pickup] }
         receiver: { type: string, minLength: 1, maxLength: 40 }
@@ -3994,10 +4135,11 @@ components:
       additionalProperties: false
       required: [level, name, minPoints, benefit]
       properties:
+        removed: { type: boolean }
         level: { $ref: '#/components/schemas/MemberLevel' }
-        name: { type: string, minLength: 1, maxLength: 20, pattern: '\S' }
+        name: { type: string, minLength: 1, maxLength: 50, pattern: '\S' }
         minPoints: { type: integer, minimum: 0, maximum: 999999 }
-        benefit: { type: string, minLength: 1, maxLength: 120, pattern: '\S' }
+        benefit: { type: string, minLength: 1, maxLength: 5000, pattern: '\S' }
       oneOf:
         - properties:
             level: { type: integer, enum: [1] }
@@ -4010,10 +4152,12 @@ components:
       additionalProperties: false
       required: [version, cardName, theme, benefits, tiers]
       properties:
+        cover: { $ref: '#/components/schemas/CommunityPreview' }
+        privilegeImage: { $ref: '#/components/schemas/CommunityPreview' }
         version: { $ref: '#/components/schemas/RecordVersion' }
         cardName: { type: string, minLength: 1, maxLength: 30, pattern: '\S' }
         theme: { type: string, enum: [ink, gold, jade] }
-        benefits: { type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
+        benefits: { type: string, minLength: 1, maxLength: 10000, pattern: '\S' }
         tiers:
           type: array
           minItems: 3
@@ -4285,6 +4429,7 @@ components:
       type: object
       required: [storeId, number, name, nickname, phone, sex, birthday, level, role, introduction]
       properties:
+        avatar: { $ref: '#/components/schemas/CommunityPreview' }
         storeId: { $ref: '#/components/schemas/PhysicalStoreId' }
         number:
           { type: string, pattern: '^[A-Za-z0-9_-]{1,20}$', description: 工号在品牌内唯一，不区分大小写 }
@@ -4303,9 +4448,23 @@ components:
         introduction: { type: string, maxLength: 120 }
     GuideDraft:
       allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            storeId: {}
+            number: {}
+            name: {}
+            nickname: {}
+            phone: {}
+            sex: {}
+            birthday: {}
+            level: {}
+            role: {}
+            introduction: {}
+            avatar: {}
         - $ref: '#/components/schemas/GuideProfile'
         - type: object
-          maxProperties: 10
+          maxProperties: 11
           properties:
             phone: { $ref: '#/components/schemas/Phone' }
       example:
@@ -4321,9 +4480,24 @@ components:
         introduction: 擅长通勤搭配
     GuideEdit:
       allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            storeId: {}
+            number: {}
+            name: {}
+            nickname: {}
+            phone: {}
+            sex: {}
+            birthday: {}
+            level: {}
+            role: {}
+            introduction: {}
+            avatar: {}
+            version: {}
         - $ref: '#/components/schemas/GuideProfile'
         - type: object
-          maxProperties: 11
+          maxProperties: 12
           required: [version]
           properties:
             phone: { $ref: '#/components/schemas/Phone' }
@@ -4369,9 +4543,33 @@ components:
         commission: { type: number, minimum: 0, multipleOf: 0.01 }
     Guide:
       allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            storeId: {}
+            number: {}
+            name: {}
+            nickname: {}
+            phone: {}
+            sex: {}
+            birthday: {}
+            level: {}
+            role: {}
+            introduction: {}
+            avatar: {}
+            id: {}
+            version: {}
+            active: {}
+            storeName: {}
+            createdAt: {}
+            customers: {}
+            completedCount: {}
+            sales: {}
+            commission: {}
+            recentOrders: {}
         - $ref: '#/components/schemas/GuideProfile'
         - type: object
-          maxProperties: 20
+          maxProperties: 21
           required:
             [
               id,
@@ -4408,6 +4606,7 @@ components:
       required:
         [id, storeId, name, nickname, level, role, introduction, version, selected, hasPreference]
       properties:
+        avatar: { $ref: '#/components/schemas/CommunityPreview' }
         id: { type: string, minLength: 1 }
         storeId: { $ref: '#/components/schemas/PhysicalStoreId' }
         name: { type: string, minLength: 1, maxLength: 20 }
@@ -4892,6 +5091,17 @@ components:
             'carrier:manage',
             'refund:review',
             'coupon:manage',
+            'office:official',
+            'office:sites',
+            'office:promos',
+            'office:community',
+            'office:catalog',
+            'office:codes',
+            'office:security',
+            'office:service',
+            'office:payments',
+            'office:express',
+
           ]
         menus:
           - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }
@@ -4929,6 +5139,43 @@ components:
           - { key: movements, title: 单据记录, icon: movements, path: /movements }
           - { key: branches, title: 分店管理, icon: branches, path: /branches }
           - { key: authority, title: 分店授权, icon: authority, path: /authority }
+          - key: group-storefront
+            icon: storefront
+            title: 微站与商城
+            children:
+              - { key: storefront, title: 商城陈列, path: /storefront }
+              - { key: navigation, title: 导航管理, path: /navigation }
+              - { key: microsite, title: 微站内容, path: /microsite }
+          - key: group-wechat
+            icon: wechat
+            title: 公众号管理
+            children:
+              - { key: official, title: 菜单与回复, path: /official }
+              - { key: materials, title: 素材管理, path: /materials }
+              - { key: followers, title: 粉丝与分组, path: /followers }
+              - { key: enterprise, title: 企业与绑定, path: /enterprise }
+          - key: group-marketing
+            icon: marketing
+            title: 营销与权益
+            children:
+              - { key: activities, title: 活动管理, path: /activities }
+              - { key: plugins, title: 互动活动, path: /plugins }
+              - { key: benefits, title: 优惠与福利, path: /benefits }
+              - { key: privileges, title: 会员卡与权益, path: /privileges }
+              - { key: distributors, title: 分销商管理, path: /distributors }
+          - key: group-finance
+            icon: finance
+            title: 收银与流水
+            children:
+              - { key: trade, title: 交易流水, path: /trade }
+              - { key: counter, title: 微动收银, path: /counter }
+              - { key: payments, title: 支付通知, path: /payments }
+          - key: group-settings
+            icon: settings
+            title: 商户设置
+            children:
+              - { key: shop-codes, title: 门店二维码, path: /shop-codes }
+              - { key: security, title: 安全中心, path: /security }
     BranchProfile:
       value: &branchProfile
         scope: subbranch

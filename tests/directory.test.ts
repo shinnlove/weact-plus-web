@@ -180,3 +180,33 @@ test('分店档案写权限、CSRF、媒体类型和无效图片均在 Mock 端�
     403,
   )
 })
+
+test('门店地址局部更新保留原编码，删除须没有导购、商品或订单且属于本企业', async () => {
+  const { admin, mall, storage, token } = await setup()
+  const inserted = await admin.save(form)
+  assert.ok('sid' in inserted && typeof inserted.sid === 'string')
+  const sid = inserted.sid
+  const { sn, prov, city, area, sd } = form
+  await admin.locate(sid, { sn, prov, city, area, sd, addr: '试验地址', lngx: '119.64', laty: '29.08' })
+  const shop = (await admin.read(1, 'subbranch_id', sid)).rows[0]
+  assert.equal(shop.subbranch_address, '试验地址')
+  assert.equal(shop.subbranch_code, form.sc)
+  assert.equal((await mall.detail('demo', sid)).store.subbranch_address, '试验地址')
+  const remove = (id: string) =>
+    dispatch(
+      'admin',
+      {
+        method: 'POST',
+        path: root + 'delSubbranch',
+        body: new URLSearchParams({ sid: id }).toString(),
+        csrf: 'mock-csrf-admin',
+        contentType: 'application/x-www-form-urlencoded',
+        authorization: 'Bearer ' + token,
+      },
+      storage,
+    )
+  assert.equal((await remove('jinhua')).status, 409)
+  assert.deepEqual(await admin.remove(sid), { errCode: 0 })
+  assert.equal((await remove(sid)).status, 404)
+  assert.equal((await admin.read(1, 'subbranch_id', sid)).total, 0)
+})

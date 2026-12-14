@@ -1,0 +1,185 @@
+openapi: 3.0.3
+info:
+  title: 云总店餐饮商品
+  version: '204ff64'
+  description: 按 CateManageController 和 CateManageService 核对。使用商家会话，不适用于分店菜单。
+paths:
+  /auth/status:
+    get:
+      operationId: merchantDishSession
+      responses:
+        '200':
+          description: 登录会话
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated, csrfToken]
+                properties:
+                  authenticated: { type: boolean }
+                  csrfToken: { type: string, nullable: true }
+  /Admin/CateManageRequest/read:
+    get:
+      operationId: readMerchantDishes
+      parameters: &filters
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 100000, default: 1 } }
+        - { name: rows, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: searchcontent, in: query, schema: { type: string } }
+      responses: &page
+        '200':
+          description: 本企业未删除的菜品，按添加时间倒序
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, rows]
+                properties:
+                  total: { type: integer }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        [
+                          cate_id,
+                          nav_id,
+                          cate_name,
+                          price,
+                          member_price,
+                          off_shell,
+                          unit_name,
+                          hot_level,
+                        ]
+                      properties:
+                        cate_id: { type: string }
+                        nav_id: { type: string }
+                        cate_name: { type: string }
+                        price: { type: number }
+                        member_price: { type: number }
+                        off_shell: { type: integer, enum: [0, 1] }
+                        unit_name: { type: string }
+                        hot_level: { type: integer }
+        '400': { description: 分页越界 }
+        '403': { description: 未授权 }
+  /Admin/CateManageRequest/searchCate:
+    get:
+      operationId: searchMerchantDishes
+      parameters: *filters
+      responses: *page
+  /Admin/CateManageRequest/addCateConfirm:
+    post:
+      operationId: addMerchantDish
+      parameters: &csrf
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/Dish' }
+      responses: &saved
+        '200':
+          description: 本次写入的菜品
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [errCode, cate_id]
+                properties:
+                  errCode: { type: integer, enum: [0] }
+                  cate_id: { type: string }
+        '400': { description: 缺少字段、格式、价格或图片路径错误 }
+        '403': { description: 商家身份或 CSRF 不符 }
+        '404': { description: 菜品或导航不存在 }
+        '409': { description: 非叶子节点或历史数据重复 }
+  /Admin/CateManageRequest/editCateConfirm:
+    post:
+      operationId: editMerchantDish
+      parameters: *csrf
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/Dish' }
+                - { type: object, required: [cid] }
+      responses: *saved
+  /Admin/CateManageRequest/cateFromShelf:
+    post:
+      operationId: listMerchantDish
+      parameters: *csrf
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [rowdata, type]
+              properties:
+                rowdata:
+                  &ids { type: string, minLength: 1, maxLength: 3300, description: 逗号分隔的菜品编号 }
+                type: { type: string, enum: ['on', 'off'] }
+      responses: &action
+        '200':
+          description: 整批成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [errCode, errMsg]
+                properties:
+                  errCode: { type: integer, enum: [0] }
+                  errMsg: { type: string, enum: [ok] }
+        '400': { description: 参数错误 }
+        '403': { description: 无权限或没有 CSRF }
+        '404': { description: 任一菜品不属于当前商家或已删除 }
+  /Admin/CateManageRequest/cateMarkPop:
+    post:
+      operationId: popularityMerchantDish
+      parameters: *csrf
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [rowdata, lable]
+              properties:
+                rowdata: *ids
+                lable: { type: string, enum: [ok, 'no'] }
+      responses: *action
+  /Admin/CateManageRequest/delCate:
+    post:
+      operationId: deleteMerchantDish
+      parameters: *csrf
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [rowdata]
+              properties:
+                rowdata: *ids
+      responses: *action
+components:
+  schemas:
+    Dish:
+      type: object
+      required: [cun, cna, cpr]
+      properties:
+        cid: { type: string, maxLength: 32 }
+        cun: { type: string, maxLength: 32, description: 本企业叶子导航 }
+        cna: { type: string, maxLength: 50 }
+        cct: { type: string }
+        cuu: { type: string }
+        una: { type: string }
+        cpr: &price { type: string, description: 元，非负，最多七位整数和两位小数 }
+        mpr: *price
+        brd: { type: string }
+        des: { type: string }
+        crl: { type: string }
+        chl: { type: string }
+        checked: { type: string }
+        mip: &image { type: string, maxLength: 255, description: 站内路径 }
+        mii: *image

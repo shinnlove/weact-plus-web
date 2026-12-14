@@ -1,14 +1,24 @@
+export { challenge, verifyChallenge, changePassword } from './signIn'
+export { officeTransaction } from './office'
+import { handleDish } from './merchantDishes'
+export { dishEditor } from './merchantDishes'
 import { mealOrderRequest } from './mealOrders'
 import { mealPaymentRequest } from './mealPayment'
 export { simulateMealBridge } from './mealPayment'
 import { mealRequest } from './meal'
-import { branchMenu, customerMenu } from './catering'
+import { branchMenu, cateringStore, customerMenu } from './catering'
+import { branchMealRequest } from './branchMeals'
 import { authority, services } from './authority'
 import { manageDirectory, customerDirectory, shopUpload } from './directory'
 import { addresses } from './addresses'
 import { customerId } from './mall'
+import { feedbackRequest } from './questions'
+import { changeScoreShelf } from './scoreShelf'
+import { distributionRequest } from './distribution'
 import { trade } from './trade'
 import { postage } from './postage'
+import { merchantEvents, manifest } from './merchantOrder'
+import { negotiate } from './orderDesk'
 import { fail } from './inventory'
 import { handleMall } from './mall'
 import { sharedLedger } from './ledger'
@@ -31,7 +41,17 @@ interface MockRequest {
 }
 
 async function route(
-  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'>,
+  api: Omit<
+    MerchantApi,
+    | 'feedback'
+    | 'scoreShelf'
+    | 'distribution'
+    | 'postage'
+    | 'directory'
+    | 'authority'
+    | 'catering'
+    | 'branchMeals'
+  >,
   { method, path, body }: MockRequest,
 ) {
   const data = body ? JSON.parse(body) : {}
@@ -308,12 +328,82 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
             csrfToken,
             role: profile ? (scope === 'admin' ? 'MERCHANT' : 'BRANCH') : 'CUSTOMER',
             userId: profile?.username ?? 'demo-customer',
-            tenantId: profile?.storeId === 'cafe-jinhua' ? 'demo-cafe' : 'demo',
+            tenantId:
+              profile?.storeId === 'cafe-jinhua' || profile?.storeId === 'cafe-cloud'
+                ? 'demo-cafe'
+                : 'demo',
             branchId: profile?.storeId ?? null,
           }
         if (methodName === 'POST' && req.csrf !== csrfToken) fail(403, '请先获取本次访问的 CSRF 令牌')
         const { snapshot, persist } = sharedLedger(storage)
         const db = snapshot()
+        if (req.path.startsWith('/Admin/CateManageRequest/')) {
+          const { pathname, searchParams: fields } = new URL(req.path, 'https://weact.invalid')
+          if (methodName === 'POST' && req.contentType?.startsWith('application/x-www-form-urlencoded'))
+            new URLSearchParams(req.body).forEach((v, k) => fields.set(k, v))
+          const result = handleDish(
+            db,
+            profile,
+            pathname.slice('/Admin/CateManageRequest/'.length),
+            methodName,
+            fields,
+          )
+          if (methodName === 'POST') persist(db)
+          return result
+        }
+        if (
+          /^\/(Admin\/CustomerServiceRequest\/|Home\/MemberHandle\/(?:onlineQuestionSubmit|myQuestions|questionDetail|followQuestion)(?:\?|$))/.test(
+            req.path,
+          )
+        ) {
+          const result = feedbackRequest(db, scope, profile, customerId, methodName, req)
+          if (result.changed) persist(db)
+          return result.body
+        }
+        if (/^\/Subbranch\/Cate(?:Order|Bill)\//.test(req.path)) {
+          const { pathname: path, searchParams: form } = new URL(req.path, 'https://weact.invalid')
+          const op = path.slice('/Subbranch/'.length)
+          const methods: Record<string, string[]> = {
+            'CateOrder/read': ['GET', 'POST'],
+            'CateOrder/conditionSearchOrder': ['GET', 'POST'],
+            'CateOrder/checkNewOrder': ['GET'],
+            'CateOrder/getOrderDetail': ['GET'],
+            'CateOrder/orderReceiveConfirm': ['POST'],
+            'CateOrder/sendAllConfirm': ['POST'],
+            'CateOrder/orderPayedConfirm': ['POST'],
+            'CateOrder/remarkOrder': ['POST'],
+            'CateBill/preview': ['GET'],
+            'CateBill/confirm': ['POST'],
+          }
+          if (!methods[op]) fail(404, '未找到餐单操作')
+          if (!methods[op].includes(methodName)) fail(405, '请求方法不匹配')
+          const cash = op.startsWith('CateBill/') || op === 'CateOrder/orderPayedConfirm'
+          const change = methodName === 'POST' && methods[op].length === 1
+          const permission = cash
+            ? 'cate-order-collect'
+            : change
+              ? 'cate-order-receive'
+              : 'cate-order-read'
+          if (
+            scope !== 'subbranch' ||
+            !profile ||
+            profile.storeId !== 'cafe-jinhua' ||
+            !profile.permissions.includes(permission)
+          )
+            fail(403, '请使用有餐单权限的本店账号')
+          const actor = { tenantId: 'demo-cafe', branchId: profile.storeId, userId: profile.username }
+          const store = cateringStore(db, actor.tenantId, actor.branchId)
+          if (!store?.grant) fail(403, '门店服务授权已失效')
+          if (methodName === 'POST') {
+            const type = req.contentType?.split(';')[0].trim().toLowerCase()
+            if (type === 'application/x-www-form-urlencoded')
+              new URLSearchParams(req.body).forEach((v, k) => form.append(k, v))
+            else if (op === 'CateBill/confirm') fail(415, '请使用表单提交合结')
+          }
+          const result = await branchMealRequest(db, actor, path, form, req.idempotencyKey ?? '')
+          if (change) persist(db)
+          return result
+        }
         if (req.path.startsWith('/Subbranch/CateMenu/')) {
           if (
             scope !== 'subbranch' ||
@@ -358,6 +448,30 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
           if ('errCode' in result && result.errCode === 0) persist(db)
           return result
         }
+        if (
+          req.path.startsWith('/Admin/ScoreExchangeRequest/') ||
+          req.path === '/Admin/ScoreProductManageRequest/delProductExchangeRule'
+        ) {
+          const result = changeScoreShelf(db, profile, methodName, req.path, req.body, req.contentType)
+          if (result.errCode === 0) persist(db)
+          return result
+        }
+        if (
+          req.path.startsWith('/Admin/ProductManageRequest/getAllCategory?') ||
+          req.path.startsWith('/Admin/SubbranchProduct/') ||
+          req.path.startsWith('/Admin/SubbranchProductRequest/')
+        ) {
+          const result = distributionRequest(
+            db,
+            profile,
+            methodName,
+            req.path,
+            req.body,
+            req.contentType,
+          )
+          if (methodName === 'POST') persist(db)
+          return result
+        }
         if (req.path.startsWith('/Admin/SubbranchRequest/') && methodName === 'POST') {
           if (scope !== 'admin' || !profile?.permissions.includes('directory:manage'))
             fail(403, '无权管理该品牌的分店')
@@ -385,11 +499,27 @@ export async function dispatch(scope: MockScope, req: MockRequest, storage: Stor
           if (req.contentType?.split(';')[0] !== expected) fail(415, '请求格式不匹配')
         }
         if (req.path.startsWith('/Admin/OrderManageRequest/') && methodName === 'POST') {
+          if (
+            [
+              '/Admin/OrderManageRequest/getOrderStatus',
+              '/Admin/OrderManageRequest/deliverConfirm',
+              '/Admin/OrderManageRequest/negotiateCancelOrder',
+            ].includes(req.path)
+          ) {
+            if (scope !== 'admin' || !profile) fail(403, '请使用商家身份')
+            const form = Object.fromEntries(new URLSearchParams(req.body))
+            if (req.path.endsWith('/getOrderStatus')) return merchantEvents(db, profile, form)
+            const result = req.path.endsWith('/negotiateCancelOrder')
+              ? negotiate(db, profile, form.nego)
+              : manifest(db, profile, form)
+            if (!result.errCode) persist(db)
+            return result
+          }
           if (scope !== 'admin' || !profile?.permissions.includes('order:write'))
             fail(403, '当前账号无此操作权限')
           const op = req.path.split('/').pop()!
           const result = postage(db, op, Object.fromEntries(new URLSearchParams(req.body)))
-          if (!['read', 'getModeDetail'].includes(op)) persist(db)
+          if (!['read', 'searchMode', 'getModeDetail'].includes(op)) persist(db)
           return result
         }
         if (scope !== 'wemall') fail(403, '请使用顾客身份')

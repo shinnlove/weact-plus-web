@@ -1,0 +1,78 @@
+import { test, expect, type Page } from '@playwright/test'
+const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
+test('原注册表单只验资料，不自动登录。验证码更换后原码无效，改密后仅新密码可登录', async ({
+  page: p,
+}) => {
+  await p.goto('/admin/')
+  await button(p, '商家注册').click()
+  const dialog = p.getByRole('dialog')
+  for (const [i, v] of [
+    'demo_brand',
+    'abcd1234',
+    'abcd1234',
+    '虚构商家',
+    '12345678',
+    'invalid',
+  ].entries())
+    await dialog.locator('input').nth(i).fill(v)
+  await button(p, '校验注册资料').click()
+  await expect(dialog).toContainText('邮箱格式不正确')
+  await dialog.locator('input').last().fill('shop@example.invalid')
+  await button(p, '校验注册资料').click()
+  await expect(dialog).toContainText('资料校验通过')
+  await button(p, '返回登录').click()
+  const verify = p.locator('#verify'),
+    code = await verify.inputValue()
+  await button(p, '更换验证码').click()
+  await verify.fill(code)
+  await button(p, '进入云总店后台').click()
+  await expect(p.locator('.error')).toContainText('验证码错误')
+  await verify.fill((await button(p, '更换验证码').innerText()).trim())
+  await button(p, '进入云总店后台').click()
+  await p.getByLabel('查找菜单').fill('安全')
+  await p.getByRole('menuitem', { name: '安全中心', exact: true }).click()
+  for (const [i, v] of ['weact123', 'testOnly9', 'testOnly9'].entries())
+    await p.locator('.password input').nth(i).fill(v)
+  await button(p, '修改密码').click()
+  await button(p, '确认修改').click()
+  await expect(p).toHaveURL(/login$/)
+  await button(p, '进入云总店后台').click()
+  await expect(p.locator('.error')).toContainText('账号或密码不正确')
+  await p.locator('#password').fill('testOnly9')
+  await button(p, '进入云总店后台').click()
+  await expect(p).toHaveURL(/dashboard$/)
+})
+test('餐饮商家维护菜品，表单、会员价、批量上架及人气不改变分店自营菜单', async ({ page: p }) => {
+  await p.goto('/admin/')
+  await p.locator('#username').fill('cafe.owner')
+  await button(p, '进入云总店后台').click()
+  await expect(p).toHaveURL(/dishes$/)
+  await expect(p.getByRole('menuitem', { name: '全部订单' })).toHaveCount(0)
+  const row = p.getByRole('row').filter({ hasText: '山岚拿铁' })
+  await row.getByText('编辑').click()
+  await p.getByLabel('菜品会员价', { exact: true }).fill('-1')
+  await button(p, '保存菜品').click()
+  await expect(p.locator('.el-drawer')).toContainText('最多两位小数')
+  await p.getByLabel('菜品会员价', { exact: true }).fill('23.50')
+  await button(p, '保存菜品').click()
+  const req = p.waitForRequest((r) => r.url().endsWith('/Admin/CateManageRequest/editCateConfirm'))
+  await button(p, '确认保存').click()
+  const saved = await req
+  expect(saved.headers()['content-type']).toContain('application/x-www-form-urlencoded')
+  expect(saved.headers()['x-csrf-token']).toBeTruthy()
+  expect(new URLSearchParams(saved.postData()!).get('mpr')).toBe('23.50')
+  await expect(row).toContainText('23.50')
+  await row.locator('.el-checkbox').click()
+  await button(p, '下架').click()
+  await button(p, '确认下架').click()
+  await expect(row).toContainText('已下架')
+  await p.reload()
+  await expect(row).toContainText('23.50')
+  await expect(row).toContainText('已下架')
+  await row.locator('.el-checkbox').click()
+  await button(p, '取消人气').click()
+  await button(p, '确认取消人气').click()
+  await expect(row).not.toContainText('人气')
+  await p.goto('/admin/#/orders')
+  await expect(p).toHaveURL(/dishes$/)
+})

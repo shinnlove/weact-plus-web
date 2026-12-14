@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { LockKeyhole, UserRound, ArrowRight } from '@lucide/vue'
 import type { ConsoleSession } from './session'
 import Logo from './Logo.vue'
@@ -26,6 +26,18 @@ function choose(id: string) {
     error.value = ''
   }
 }
+const verify = ref(''),
+  picture = ref('')
+async function renew(fill = false) {
+  if (__WEACT_BACKEND__ === 'api') return
+  const { challenge } = await import('@weact/mocks')
+  picture.value = challenge(sessionStorage, props.session.scope)
+  verify.value = fill ? picture.value : ''
+}
+onMounted(() => {
+  choose(props.session.suggestedAccount())
+  void renew(true)
+})
 async function submit() {
   if (busy.value) return
   if (!username.value.trim() || !password.value) {
@@ -35,9 +47,18 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
+    if (__WEACT_BACKEND__ !== 'api') {
+      const { verifyChallenge } = await import('@weact/mocks')
+      verifyChallenge(sessionStorage, props.session.scope, verify.value)
+    }
     await props.session.login(username.value.trim(), password.value)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '登录失败，请重试'
+    if (
+      __WEACT_BACKEND__ !== 'api' &&
+      !sessionStorage.getItem('weact:mock:verify:' + props.session.scope)
+    )
+      await renew(true)
   } finally {
     busy.value = false
   }
@@ -97,16 +118,51 @@ async function submit() {
           autocomplete="current-password"
           show-password
         />
+        <template v-if="accounts.length">
+          <label for="verify">验证码 <small>演示已预填</small></label>
+          <div class="code-line">
+            <el-input
+              id="verify"
+              v-model="verify"
+              maxlength="4"
+              size="large"
+              autocomplete="off"
+              inputmode="numeric"
+              placeholder="四位验证码"
+            />
+            <button type="button" aria-label="更换验证码" title="点击更换验证码" @click="renew()">
+              {{ picture }}
+            </button>
+          </div>
+        </template>
         <div role="alert" class="error">{{ error }}</div>
         <el-button native-type="submit" type="primary" size="large" :loading="busy"
           >进入{{ title }}<ArrowRight :size="17"
         /></el-button>
         <small v-if="accounts.length">切换身份可体验套餐和手工授权差异。套餐分档仅供本地演示。</small>
+        <slot v-if="accounts.length" />
       </form>
     </section>
   </main>
 </template>
 <style scoped>
+.code-line {
+  display: flex;
+  gap: 12px;
+}
+.code-line button {
+  border: none;
+  background: var(--soft);
+  color: var(--deep);
+  font:
+    bold italic 20px Georgia,
+    serif;
+  letter-spacing: 6px;
+  border-radius: 8px;
+  min-width: 110px;
+  cursor: pointer;
+}
+
 .login-page {
   display: grid;
   grid-template-columns: 51% 49%;

@@ -5,6 +5,29 @@ import App from './App.vue'
 // 本应用只编译自身拥有的业务页面。服务端菜单只能启用已登记的路由。
 void start('admin', App, {
   '/dashboard': Dashboard,
+  '/dishes': () => import('./pages/Dishes.vue'),
+  '/trade': () => import('./pages/payments/Trade.vue'),
+  // PHP 有依据但仍使用本地数据的页面不注册到联调构建。
+  ...(__WEACT_BACKEND__ === 'api'
+    ? {}
+    : {
+        '/storefront': () => import('./pages/sites/Design.vue'),
+        '/navigation': () => import('./pages/sites/Navigation.vue'),
+        '/microsite': () => import('./pages/sites/Microsite.vue'),
+        '/official': () => import('./pages/official/Official.vue'),
+        '/materials': () => import('./pages/official/Content.vue'),
+        '/followers': () => import('./pages/official/Followers.vue'),
+        '/enterprise': () => import('./pages/official/Account.vue'),
+        '/activities': () => import('./pages/promos/Activity.vue'),
+        '/plugins': () => import('./pages/promos/Games.vue'),
+        '/benefits': () => import('./pages/promos/Benefits.vue'),
+        '/privileges': () => import('./pages/community/Privileges.vue'),
+        '/distributors': () => import('./pages/sites/Distributors.vue'),
+        '/counter': () => import('./pages/payments/Counter.vue'),
+        '/payments': () => import('./pages/payments/Payments.vue'),
+        '/shop-codes': () => import('./pages/ShopCodes.vue'),
+        '/security': () => import('./pages/Security.vue'),
+      }),
   '/authority': () => import('./pages/Authority.vue'),
   '/branches': () => import('./pages/Branches.vue'),
   '/postage': () => import('./pages/Postage.vue'),

@@ -3,6 +3,8 @@ import { reactive, ref } from 'vue'
 import type { Guide, GuideDraft, MerchantApi, Store } from '@weact/api'
 import { failureText, orderTime } from './OrderList'
 
+import LocalPhoto from './LocalPhoto.vue'
+const demo = __WEACT_BACKEND__ !== 'api'
 const { api, guide, stores, storeId, branch } = defineProps<{
   api: MerchantApi
   guide?: Guide
@@ -21,6 +23,7 @@ const draft = reactive<GuideDraft>({
   birthday: guide?.birthday ?? '',
   role: guide?.role ?? '普通导购',
   level: guide?.level ?? '普通',
+  ...(guide?.avatar && { avatar: guide.avatar }),
   introduction: guide?.introduction ?? '',
 })
 const busy = ref(false)
@@ -148,6 +151,9 @@ async function save() {
           <el-radio-button value="大堂经理">大堂经理</el-radio-button>
         </el-radio-group>
       </el-form-item>
+      <el-form-item v-if="demo" label="导购头像"
+        ><LocalPhoto label="选择头像" v-model="draft.avatar"
+      /></el-form-item>
       <el-form-item label="服务介绍" for="guide-intro">
         <el-input
           v-model="draft.introduction"

@@ -11,7 +11,7 @@ defineProps<{ order: Redemption }>()
     </div>
     <div class="price">
       <strong>{{ order.points }} 积分</strong>
-      <p class="muted">× 1</p>
+      <p class="muted">× {{ order.amount ?? 1 }}</p>
     </div>
   </div>
 </template>

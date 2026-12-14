@@ -1,4 +1,5 @@
 import type { Order, OrderAction, OrderLine, OrderStatus, Profile, Refund, Sku } from '@weact/api'
+import { expressCode } from '@weact/api'
 import { orderGuideId } from './guides'
 import { storeName, type Ledger } from './fixtures'
 import { productImage, demoPhoto } from './images'
@@ -140,6 +141,8 @@ export function seedOrders(): Order[] {
       const logistics = shipped
         ? {
             carrier: '顺丰速运',
+            carrierCode: 'CNSF',
+            expressId: 'DEMO-EXP-' + id,
             trackingNo: 'SF20261213' + suffix,
             shippedAt: at(45),
           }
@@ -354,11 +357,43 @@ function execute(db: Ledger, order: Order, action: OrderAction, timestamp: strin
       if (!/^[A-Za-z0-9-]{6,40}$/.test(trackingNo) || !/[A-Za-z0-9]/.test(trackingNo)) {
         fail(400, '物流单号应为 6–40 位字母、数字或连字符')
       }
-      if (order.logistics?.carrier === carrier && order.logistics.trackingNo === trackingNo) {
+      const previous = order.logistics
+      const carrierCode = expressCode(carrier)
+      if (action.carrierCode && carrierCode !== action.carrierCode) fail(400, '快递公司与代码不符')
+      const senderAddress = field(
+        action.senderAddress ?? previous?.senderAddress ?? '',
+        '寄件地址',
+        280,
+        false,
+      )
+      const shippingNote = field(
+        action.shippingNote ?? previous?.shippingNote ?? '',
+        '快递备注',
+        200,
+        false,
+      )
+      const shippedAt = action.shippedAt ?? previous?.shippedAt ?? timestamp
+      if (typeof shippedAt !== 'string' || !Number.isFinite(Date.parse(shippedAt)))
+        fail(400, '发货时间格式有误')
+      if (
+        previous?.carrier === carrier &&
+        previous.trackingNo === trackingNo &&
+        (previous.senderAddress ?? '') === senderAddress &&
+        (previous.shippingNote ?? '') === shippingNote &&
+        Date.parse(previous.shippedAt) === Date.parse(shippedAt)
+      )
         fail(409, '物流信息未变化')
+      order.logistics = {
+        carrier,
+        trackingNo,
+        shippedAt,
+        ...(previous?.expressId || action.senderAddress !== undefined || action.carrierCode
+          ? { expressId: previous?.expressId ?? 'DEMO-EXP-' + order.id }
+          : {}),
+        ...(carrierCode ? { carrierCode } : {}),
+        ...(senderAddress ? { senderAddress } : {}),
+        ...(shippingNote ? { shippingNote } : {}),
       }
-      const shippedAt = order.logistics?.shippedAt ?? timestamp
-      order.logistics = { carrier, trackingNo, shippedAt }
       order.status = 'shipped'
       return (action.type === 'ship' ? '确认发货' : '更新物流') + ' · ' + carrier + ' ' + trackingNo
     }

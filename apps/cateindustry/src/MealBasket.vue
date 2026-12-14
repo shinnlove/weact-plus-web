@@ -8,6 +8,7 @@ import DishPicture from './DishPicture.vue'
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
   branchId: string
+  previousTable?: string
   cart: MealCart
   menu: CateMenu
   example: boolean
@@ -24,6 +25,7 @@ const closeButton = ref<HTMLButtonElement>()
 const cancelButton = ref<HTMLButtonElement>()
 const submitted = ref(false)
 const tableInput = ref('')
+// 老餐单的桌号仅作提示。未重新扫码时传空值，DiningSessionService 沿用本餐当前桌位。
 const table = computed(() => props.cart.selectedTableId || tableInput.value.trim())
 const busy = ref(false)
 const needsRefresh = ref(false)
@@ -66,7 +68,7 @@ const confirmation = computed(() => {
     )
   }
   return (
-    (table.value ? '桌号 ' + table.value + ' · ' : '') +
+    (table.value ? '桌号 ' + table.value + ' · ' : props.previousTable ? '沿用本餐桌位 · ' : '') +
     '共 ' +
     count.value +
     ' 份，合计 ' +
@@ -411,8 +413,15 @@ async function submit() {
           <p>餐车里还没有菜品</p>
         </section>
         <div class="table-field" v-else>
-          <label for="meal-table">{{ cart.selectedTableId ? '已扫码桌号' : '桌号（选填）' }}</label>
-          <input v-if="cart.selectedTableId" id="meal-table" :value="cart.selectedTableId" readonly />
+          <label for="meal-table">{{
+            cart.selectedTableId ? '已扫码桌号' : previousTable ? '上次下单桌号' : '桌号（选填）'
+          }}</label>
+          <input
+            v-if="cart.selectedTableId || previousTable"
+            id="meal-table"
+            :value="cart.selectedTableId || previousTable"
+            readonly
+          />
           <input
             v-else
             id="meal-table"
@@ -423,6 +432,7 @@ async function submit() {
             autocomplete="off"
           />
           <p v-if="cart.selectedTableId">换桌请扫描新桌的二维码。</p>
+          <p v-else-if="previousTable">加餐沿用本次用餐的桌位。如已扫码换桌，以新桌号为准。</p>
         </div>
       </section>
       <footer class="meal-foot footFix">

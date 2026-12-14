@@ -7,9 +7,10 @@
     <style>
       :root {
         font:
-          14px/1.6 system-ui,
+          14px/1.6 -apple-system,
           'PingFang SC',
           'Microsoft YaHei',
+          'Noto Sans CJK SC',
           sans-serif;
         color: #1a3331;
         --green: #10554c;
@@ -161,6 +162,7 @@
         min-height: 0;
       }
       main {
+        position: relative;
         display: flex;
         justify-content: center;
       }
@@ -170,7 +172,15 @@
         border: 0;
         background: white;
       }
-      main.phone iframe {
+      /* 切换时保留后台视口宽度，避免表格从零宽重新计算列宽和行高。 */
+      main iframe[inert] {
+        visibility: hidden;
+        pointer-events: none;
+        position: absolute;
+        inset: 0;
+        margin-inline: auto;
+      }
+      main.phone iframe:is(#wemall, #cateindustry) {
         max-width: 420px;
         box-shadow: 0 0 46px #28443e22;
       }
@@ -683,6 +693,129 @@
           padding: 14px;
         }
       }
+      .launch {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .launch .secondary {
+        color: white;
+        background: #163c39ad;
+        border: 1px solid #ffffff56;
+      }
+      .launch .secondary:hover {
+        background: #23534e;
+      }
+      #map {
+        width: min(870px, 94vw);
+        max-height: 87dvh;
+      }
+      #map-close {
+        font-size: 23px;
+        padding: 0 8px;
+      }
+      .map-filters {
+        display: flex;
+        gap: 10px;
+      }
+      .map-filters > * {
+        border: 1px solid #cedbd5;
+        padding: 9px;
+        min-width: 0;
+        border-radius: 8px;
+        background: white;
+        font-size: 14px;
+      }
+      #map-term {
+        flex: 1;
+      }
+      #map-count {
+        font-size: 12px;
+        color: #537067;
+        padding: 12px 0;
+      }
+      #map-results {
+        max-height: 50dvh;
+        overflow-y: auto;
+      }
+      #map-results > div {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 13px 8px;
+        border-top: 1px solid #e4eae6;
+        font-size: 14px;
+      }
+      #map-results > div > div {
+        flex: 1;
+        overflow-wrap: anywhere;
+        min-width: 0;
+      }
+      #map-results small {
+        display: block;
+        color: #697d78;
+        padding: 4px 0;
+      }
+      #map-results span {
+        font-size: 13px;
+        color: #3f6558;
+      }
+      #map-results button {
+        color: #125849;
+        background: #e3f3eb;
+        padding: 7px 12px;
+        border-radius: 7px;
+        font-size: 13px;
+      }
+      #map-results em {
+        font-style: normal;
+        font-size: 12px;
+        color: #7b8880;
+      }
+      #pair-info {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        background: #fcf3da;
+        color: #614823;
+        font-size: 13px;
+        padding: 10px 22px;
+      }
+      #pair-info span {
+        flex: 1;
+      }
+      #pair-info button {
+        font-weight: 600;
+      }
+      main.paired #cateindustry {
+        order: -1;
+        max-width: 390px;
+        flex: 0 0 31%;
+        border-right: 1px solid #bdc6bf;
+      }
+      main.paired #subbranch {
+        flex: 1;
+        min-width: 0;
+      }
+      @media (max-width: 1080px) {
+        #pair {
+          display: none;
+        }
+        .launch {
+          gap: 6px;
+        }
+        .launch button {
+          padding: 8px 11px;
+        }
+      }
+      @media (max-width: 660px) {
+        .launch .action {
+          margin-top: 9px;
+        }
+        .launch {
+          margin-top: 12px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -701,12 +834,12 @@
       </div>
       <nav aria-label="切换演示应用">
         <button id="home" aria-pressed="true">功能总览</button>
+        <button data-app="admin">云总店</button>
+        <button data-app="subbranch">分店</button>
         <button data-app="wemall">WeMall 商城</button>
         <button data-app="cateindustry" title="CateIndustry 餐饮 H5">
           <span class="cate-name">CateIndustry </span>餐饮 H5
         </button>
-        <button data-app="admin">云总店</button>
-        <button data-app="subbranch">分店</button>
       </nav>
       <div class="tools">
         <button id="resize" hidden>宽屏</button
@@ -723,20 +856,24 @@
         <section class="hero">
           <div class="eyebrow" id="badge"></div>
           <h1>微动 · 功能总览</h1>
-          <p>体验服装商城的选购与履约，或切换到咖啡店，查看顾客菜单和分店供应。</p>
-          <button id="practice" class="action">
-            按场景体验
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <path d="M3 12h18m-7-7 7 7-7 7" />
-            </svg>
-          </button>
+          <p>从云总店分拨到门店收货，从顾客下单到店员收款。用独立账号体验两套后台，数据仅保存在本机。</p>
+          <div class="launch">
+            <button id="practice" class="action">
+              按场景体验
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path d="M3 12h18m-7-7 7 7-7 7" />
+              </svg>
+            </button>
+            <button id="map-open" class="action secondary">查原页面</button>
+            <button id="pair" class="action secondary">同屏加餐</button>
+          </div>
         </section>
         <div class="line">
           <div class="chips" role="group" aria-label="按应用筛选"></div>
@@ -771,6 +908,13 @@
         </div>
       </div>
     </section>
+    <div id="pair-info" hidden>
+      <b>同桌加餐</b
+      ><span
+        >分店用 cafe.chen
+        登录并接单。顾客端自动显示「继续加餐」。如已登录服装店，请先退出并切换身份。</span
+      ><button id="pair-close">退出同屏</button>
+    </div>
     <main hidden></main>
     <dialog aria-labelledby="guide-title">
       <div class="title">
@@ -785,6 +929,32 @@
         当前为离线 Mock。请只用虚构资料。刷新或打开新入口会放弃该端尚未保存的输入。可在后台 Ultra
         账号菜单中重置示例数据。
       </p>
+    </dialog>
+    <dialog id="map" aria-labelledby="map-title">
+      <div class="title">
+        <h2 id="map-title">原页面对照</h2>
+        <button id="map-close" aria-label="关闭对照">×</button>
+      </div>
+      <p>
+        159 份云总店模板与 9 份分店模板。详情、编辑和弹窗从所属页面进入。12
+        份样例及占位单列，入口数不代表验收通过数。
+      </p>
+      <div class="map-filters">
+        <input
+          id="map-term"
+          type="search"
+          placeholder="查找原模板、页面或操作"
+          aria-label="查找原模板"
+        />
+        <select id="map-app" aria-label="原页面范围">
+          <option value="">全部</option>
+          <option>Admin</option>
+          <option>Subbranch</option>
+          <option>样例及占位</option>
+        </select>
+      </div>
+      <div id="map-count" role="status"></div>
+      <div id="map-results"></div>
     </dialog>
     <script id="pages" type="application/json">
       __WEACT_PAGES__

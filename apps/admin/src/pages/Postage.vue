@@ -2,8 +2,77 @@
 import { ref, onMounted } from 'vue'
 import type { MerchantApi, Mode, FeeLine } from '@weact/api'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { carriers } from '@weact/api'
 import { failureText } from '@weact/ui/OrderList'
 const { api } = defineProps<{ api: MerchantApi }>()
+const query = ref<'mode_name' | 'exp_company'>('mode_name'),
+  term = ref(''),
+  chosen = ref<Mode[]>([])
+let submitted: { field: typeof query.value; term: string } | undefined
+function search(reset = false) {
+  if (busy.value) return
+  if (reset) {
+    term.value = ''
+    query.value = 'mode_name'
+  }
+  submitted = term.value.trim() ? { field: query.value, term: term.value.trim() } : undefined
+  page.value = 1
+  void run(load)
+}
+async function batch(action: 'on' | 'off' | 'delete') {
+  const selected = [...chosen.value]
+  if (!selected.length || busy.value) return
+  const titles = { on: '启用', off: '停用', delete: '删除' }
+  if (
+    !(await ElMessageBox.confirm(
+      '确认' +
+        titles[action] +
+        '选中的 ' +
+        selected.length +
+        ' 个模板？' +
+        (action === 'delete' ? '模板的地区明细也将删除。' : ''),
+      '批量' + titles[action],
+      { type: 'warning' },
+    ).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return
+  await run(async () => {
+    const ids = selected.map((m) => m.mode_id).join(',')
+    if (action === 'delete') await api.postage.remove(ids)
+    else await api.postage.toggle(ids, action === 'on')
+    await load()
+  })
+}
+async function dropLine(i: number) {
+  const line = lines.value[i]
+  if (!line?.detail_id) {
+    lines.value.splice(i, 1)
+    return
+  }
+  if (
+    !(await ElMessageBox.confirm(
+      '确认立即删除「' +
+        line.designated_area +
+        '」地区组？此操作独立保存，关闭编辑窗口也会生效。删除最后一个地区组将停用该模板。',
+      '删除地区组',
+      { type: 'warning' },
+    ).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return
+  await run(async () => {
+    await api.postage.deleteDetail(line.detail_id)
+    lines.value.splice(i, 1)
+    if (!lines.value.some((l) => l.detail_id) && draft.value) draft.value.status = 0
+    if (!lines.value.length) add()
+    await load()
+  })
+}
 const rows = ref<Mode[]>([]),
   total = ref(0),
   page = ref(1),
@@ -24,7 +93,10 @@ async function run(work: () => Promise<void>) {
   }
 }
 async function load() {
-  const result = await api.postage.list(page.value)
+  const result = submitted
+    ? await api.postage.search(submitted.field, submitted.term, page.value)
+    : await api.postage.list(page.value)
+  chosen.value = []
   rows.value = result.rows
   total.value = result.total
   if (!rows.value.length && page.value > 1) {
@@ -95,10 +167,52 @@ function closeEditor() {
       <el-button type="primary" :disabled="busy" @click="edit()">新增模板</el-button>
     </header>
     <el-alert v-if="error && !draft" :title="error" type="error" :closable="false" />
-    <el-table :data="rows" stripe>
+    <div class="controls">
+      <el-select v-model="query" aria-label="查询类型" style="width: 120px" @change="term = ''"
+        ><el-option label="模板名称" value="mode_name" /><el-option label="快递公司" value="exp_company"
+      /></el-select>
+      <el-input
+        v-if="query === 'mode_name'"
+        v-model="term"
+        clearable
+        style="width: 205px"
+        placeholder="搜索邮费模板"
+        @keyup.enter="search()"
+      />
+      <el-select
+        v-else
+        v-model="term"
+        style="width: 205px"
+        filterable
+        clearable
+        allow-create
+        default-first-option
+        placeholder="选择或输入公司"
+      >
+        <el-option
+          v-for="(label, key) of carriers"
+          :key="key"
+          :label="key + ' · ' + label"
+          :value="key"
+        />
+      </el-select>
+      <el-button :disabled="busy" @click="search()">查询</el-button>
+      <el-button :disabled="busy" @click="search(true)">重置</el-button>
+      <el-button :disabled="busy || !chosen.length" @click="batch('on')">批量启用</el-button>
+      <el-button :disabled="busy || !chosen.length" @click="batch('off')">批量停用</el-button>
+      <el-button type="danger" plain :disabled="busy || !chosen.length" @click="batch('delete')"
+        >批量删除</el-button
+      >
+    </div>
+    <el-table :data="rows" stripe @selection-change="chosen = $event">
+      <el-table-column type="selection" width="44" />
       <el-table-column prop="mode_sort" label="排序" width="72" />
       <el-table-column prop="mode_name" label="模板名称" min-width="150" />
-      <el-table-column prop="exp_company" label="快递公司" min-width="120" />
+      <el-table-column prop="exp_company" label="快递公司" min-width="120"
+        ><template #default="{ row }">{{
+          carriers[row.exp_company] || row.exp_company
+        }}</template></el-table-column
+      >
       <el-table-column prop="first_weight" label="首重 (kg)" />
       <el-table-column prop="added_weight" label="续重 (kg)" />
       <el-table-column label="状态"
@@ -148,8 +262,20 @@ function closeEditor() {
             ><el-input v-model="draft.mode_name" maxlength="50"
           /></el-form-item>
           <el-form-item label="快递公司"
-            ><el-input v-model="draft.exp_company" maxlength="50"
-          /></el-form-item>
+            ><el-select
+              v-model="draft.exp_company"
+              filterable
+              allow-create
+              default-first-option
+              placeholder="选择或输入公司"
+            >
+              <el-option
+                v-for="(label, key) of carriers"
+                :key="key"
+                :label="key + ' · ' + label"
+                :value="key"
+              /> </el-select
+          ></el-form-item>
           <el-form-item label="是否启用"
             ><el-switch v-model="draft.status" :active-value="1" :inactive-value="0"
           /></el-form-item>
@@ -174,8 +300,12 @@ function closeEditor() {
           <el-form-item label="续费 (元)"
             ><el-input-number v-model="line.added_fee" :precision="2" :min="0"
           /></el-form-item>
-          <el-button link type="danger" :disabled="lines.length === 1" @click="lines.splice(i, 1)"
-            >移除</el-button
+          <el-button
+            link
+            type="danger"
+            :disabled="busy || (!line.detail_id && lines.length === 1)"
+            @click="dropLine(i)"
+            >{{ line.detail_id ? '立即删除' : '移除' }}</el-button
           >
         </div>
         <el-button link type="primary" :disabled="lines.length >= 100" @click="add"
@@ -192,6 +322,13 @@ function closeEditor() {
   </section>
 </template>
 <style scoped>
+.controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 15px;
+}
 .postage {
   background: var(--el-bg-color);
   padding: 24px;

@@ -146,6 +146,39 @@ paths:
                   - status
         default:
           description: HTTP 400 入参错误，401/403 会话或授权失败，404 门店不可见，415 媒体类型错误
+  /Admin/SubbranchRequest/delSubbranch:
+    post:
+      operationId: delSubbranch
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                sid: { type: string }
+              required: [sid]
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  errCode: { type: integer, enum: [0] }
+                required: [errCode]
+        '404':
+          description: 门店不存在
+        '409':
+          description: 门店有导购、商品或订单
+        default:
+          description: 会话、授权、请求参数或媒体类型错误
   /Admin/SubbranchRequest/closeSubbranch:
     post:
       operationId: closeSubbranch

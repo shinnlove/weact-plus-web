@@ -1,3 +1,4 @@
+import { managedDishes } from './managedDishes'
 import { mealPaymentClient } from './mealPayment'
 import { spring, type WireOptions } from './trade'
 
@@ -159,6 +160,7 @@ export function cateringClient(options: WireOptions) {
     return result
   }
   return {
+    merchant: managedDishes(options),
     read: () => request<BranchMenu>(branch + 'read'),
     open: (name: string) => write('open', { name }),
     category: ({ categoryId, name, sort, enabled }: BranchCategoryForm) =>

@@ -1,0 +1,166 @@
+openapi: 3.0.3
+info:
+  title: 微动商家订单与邮费操作
+  version: '17'
+  description: 对照 weact-plus 204ff64f。浏览器使用 MERCHANT 已登录会话，GET /auth/status 后在表单请求携带 CSRF。模板增删改另见 checkout.yaml。
+paths:
+  /Admin/OrderManageRequest/getOrderStatus:
+    post:
+      operationId: merchantOrderEvents
+      parameters: &headers
+        - { in: header, name: X-CSRF-Token, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [oid]
+              properties:
+                oid: { type: string }
+                page: { type: integer, minimum: 1, default: 1 }
+                rows: { type: integer, minimum: 1, maximum: 500, default: 10 }
+      responses:
+        '200':
+          description: 按本企业及订单取流水，未命中返回空页
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rows, total]
+                properties:
+                  total: { type: integer }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        [
+                          record_id,
+                          order_id,
+                          add_time,
+                          remark,
+                          is_read,
+                          status_flag,
+                          normal_status,
+                          refund_status,
+                          status_text,
+                        ]
+                      properties:
+                        record_id: { type: string }
+                        order_id: { type: string }
+                        add_time: { type: string }
+                        remark: { type: string, nullable: true }
+                        is_read: { type: integer }
+                        status_flag: { type: integer }
+                        normal_status: { type: integer }
+                        refund_status: { type: integer }
+                        status_text: { type: string }
+        default: { description: 校验或权限失败 }
+  /Admin/OrderManageRequest/deliverConfirm:
+    post:
+      operationId: merchantDeliverConfirm
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [eo, en, cc]
+              properties:
+                eo: { type: string, description: 订单主键 }
+                ei: { type: string, description: 编辑时为快递主键 }
+                en: { type: string, maxLength: 50 }
+                cc: { type: string, maxLength: 100 }
+                st: { type: string, description: 北京时间年月日及时分秒 }
+                ea: { type: string }
+                er: { type: string }
+                ef: { type: number, minimum: 0, description: 首次发货运费，单位元，最多两位小数 }
+                rn: { type: string, maxLength: 50 }
+                rt: { type: string, maxLength: 18 }
+                ra: { type: string, maxLength: 280 }
+                eflag: { type: integer, enum: [0, 1] }
+      responses: &operation
+        '200':
+          description: 操作响应，成功返回提交的订单主键，业务失败以 errCode 判定
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [errCode, errMsg, data]
+                properties:
+                  errCode: { type: integer }
+                  errMsg: { type: string }
+                  data:
+                    oneOf:
+                      - { type: string }
+                      - { type: array, maxItems: 0, items: {} }
+        default: { description: 提交或权限失败 }
+  /Admin/OrderManageRequest/negotiateCancelOrder:
+    post:
+      operationId: merchantHideNegotiatedOrders
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [nego]
+              properties:
+                nego: { type: string, description: 逗号分隔订单主键，1 至 500 个，业务动作仅隐藏 }
+      responses: *operation
+  /Admin/OrderManageRequest/searchMode:
+    post:
+      operationId: merchantSearchPostage
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                page: { type: integer }
+                rows: { type: integer }
+                searchcondition: { type: string, enum: [mode_name, exp_company] }
+                searchcontent: { type: string }
+      responses:
+        '200':
+          description: 返回模板列表，字段同 read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rows, total]
+                properties:
+                  total: { type: integer }
+                  rows:
+                    { type: array, items: { type: object, required: [mode_id, mode_name, exp_company] } }
+        default: { description: 提交或权限失败 }
+  /Admin/OrderManageRequest/deleteDetail:
+    post:
+      operationId: merchantRemoveDistrict
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [delid]
+              properties:
+                delid: { type: string }
+      responses:
+        '200':
+          description: 成功删除，移除最后一条自动停用模板
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [errCode, errMsg]
+                properties:
+                  errCode: { type: integer }
+                  errMsg: { type: string }
+        default: { description: 明细不存在、版本冲突或鉴权失败 }

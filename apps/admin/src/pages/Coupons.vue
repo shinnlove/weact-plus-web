@@ -5,8 +5,27 @@ import { BadgeCheck, HandCoins, LockKeyhole, Plus, RefreshCw, Search, Ticket } f
 import type { CouponCampaign, CouponRecord, MerchantApi, Product, Profile, Store } from '@weact/api'
 import CouponRecords from '@weact/ui/CouponRecords.vue'
 import { failureText, orderTime } from '@weact/ui/OrderList'
+import EnterCoupon from './community/EnterCoupon.vue'
 import CouponEditor from './CouponEditor.vue'
 
+const demo = __WEACT_BACKEND__ !== 'api'
+function claimLink(id: string) {
+  const path = '/wemall/#/coupons?campaign=' + encodeURIComponent(id)
+  return location.protocol.startsWith('http') ? new URL(path, location.href).href : path
+}
+async function copyLink(id: string) {
+  try {
+    await navigator.clipboard.writeText(claimLink(id))
+    ElMessage.success('已复制演示领券链接')
+  } catch {
+    ElMessage.warning('浏览器未授权复制，请选中链接手动复制')
+  }
+}
+function showDetail(row: CouponCampaign) {
+  personQuery.value = ''
+  detail.value = row
+}
+const personQuery = ref('')
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const allowed = computed(
   () => props.profile.scope === 'admin' && props.profile.permissions.includes('coupon:manage'),
@@ -18,6 +37,7 @@ const products = ref<Product[]>([])
 const loading = ref(false)
 const stopping = ref('')
 const error = ref('')
+const entering = ref(false)
 const editing = ref(false)
 const detail = ref<CouponCampaign>()
 const keyword = ref('')
@@ -34,7 +54,8 @@ const labels = {
 }
 const channels = { both: '线上线下', offline: '仅门店', online: '仅商城' }
 const canStop = (c: CouponCampaign) => ['active', 'upcoming'].includes(c.status)
-const title = (c: CouponCampaign) => (c.kind === 'cash' ? '¥' + c.value : c.value + ' 折')
+const title = (c: CouponCampaign) =>
+  c.kind === 'special' ? '特价 ¥' + c.value : c.kind === 'cash' ? '¥' + c.value : c.value + ' 折'
 const minimum = (c: CouponCampaign) => (c.threshold ? '满 ' + c.threshold + ' 元' : '无门槛')
 const channelLabel = (c: CouponCampaign) => channels[c.channel]
 const statusLabel = (c: CouponCampaign) => labels[c.status]
@@ -137,6 +158,7 @@ async function stop(c: CouponCampaign) {
         <p>{{ profile.brand }} · 商城领券、线上抵扣与门店核销</p>
       </div>
       <div>
+        <el-button v-if="demo" @click="entering = true">录入优惠券</el-button>
         <el-button :icon="RefreshCw" :loading="loading" :disabled="!!stopping" @click="load"
           >刷新</el-button
         >
@@ -200,8 +222,9 @@ async function stop(c: CouponCampaign) {
           </el-table-column>
           <el-table-column label="有效期（北京）" min-width="150">
             <template #default="{ row }"
-              ><span class="date">{{ orderTime(row.startsAt) }}</span
-              ><small>{{ orderTime(row.endsAt) }}</small></template
+              ><span v-if="row.daysAfterClaim">领取后 {{ row.daysAfterClaim }} 天</span
+              ><span v-else class="date">{{ orderTime(row.startsAt) }}</span
+              ><small v-if="!row.daysAfterClaim">{{ orderTime(row.endsAt) }}</small></template
             >
           </el-table-column>
           <el-table-column label="领取 / 总量" min-width="125">
@@ -231,7 +254,7 @@ async function stop(c: CouponCampaign) {
           </el-table-column>
           <el-table-column label="操作" width="116" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" :disabled="!!stopping" @click="detail = row"
+              <el-button link type="primary" :disabled="!!stopping" @click="showDetail(row)"
                 >详情</el-button
               >
               <el-button
@@ -259,6 +282,7 @@ async function stop(c: CouponCampaign) {
         </div>
       </div>
     </div>
+    <EnterCoupon v-if="entering" @close="entering = false" />
     <CouponEditor
       v-if="editing"
       :api="api"
@@ -288,18 +312,85 @@ async function stop(c: CouponCampaign) {
           <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
         </div>
         <dl>
+          <template v-if="demo && detail.status === 'active'">
+            <dt>领券链接</dt>
+            <dd>
+              <el-input aria-label="演示领券链接" readonly :model-value="claimLink(detail.id)"
+                ><template #append
+                  ><el-button @click="copyLink(detail.id)">复制链接</el-button></template
+                ></el-input
+              ><small>仅供同一浏览器中的 WeMall 演示使用，离线汇总页请在商城领券中心查看。</small>
+            </dd>
+          </template>
           <dt>有效期</dt>
-          <dd>{{ orderTime(detail.startsAt) }} 至 {{ orderTime(detail.endsAt) }}（北京时间）</dd>
+          <dd v-if="detail.daysAfterClaim">领取后 {{ detail.daysAfterClaim }} 天</dd>
+          <dd v-else>{{ orderTime(detail.startsAt) }} 至 {{ orderTime(detail.endsAt) }}（北京时间）</dd>
           <dt>使用条件</dt>
           <dd>
             {{ channelLabel(detail) }} · {{ detail.originalOnly ? '仅正价' : '不限正价' }} ·
-            {{ detail.ownStoreOnly ? '仅限领券门店' : '适用门店通用' }} · 每人限领一张
+            {{ detail.ownStoreOnly ? '仅限领券门店' : '适用门店通用' }} · 每人
+            {{ detail.perClaim || 1 }} 张 · 限领人数 {{ detail.maxRecipients || '不限' }}
           </dd>
           <dt>适用门店</dt>
           <dd>{{ detail.storeIds.map(storeName).join('、') || '全部门店' }}</dd>
           <dt>适用商品</dt>
           <dd>{{ detail.productIds.map(productName).join('、') || '全部商品' }}</dd>
+          <template v-if="detail.cover"
+            ><dt>封面</dt>
+            <dd><img :src="detail.cover" width="192" alt="优惠券封面" /></dd
+          ></template>
+          <template v-if="detail.advertise"
+            ><dt>宣传语</dt>
+            <dd>{{ detail.advertise }}</dd></template
+          >
+          <template v-if="detail.instruction"
+            ><dt>使用说明</dt>
+            <dd style="white-space: pre-wrap">{{ detail.instruction }}</dd></template
+          >
+          <template v-if="detail.internalRemark"
+            ><dt>内部备注</dt>
+            <dd>{{ detail.internalRemark }}</dd></template
+          >
         </dl>
+        <section v-if="detail.recipients" style="margin-bottom: 24px">
+          <div class="entry">
+            <h3>领券明细 · {{ detail.recipients.length }} 人</h3>
+            <el-input
+              v-model="personQuery"
+              clearable
+              style="max-width: 220px"
+              placeholder="查找会员编号或门店"
+            />
+          </div>
+          <el-table
+            max-height="300"
+            :data="
+              detail.recipients.filter((r) =>
+                [r.name ?? '', r.customerId, storeName(r.storeId)].some((t) =>
+                  t.includes(personQuery.trim()),
+                ),
+              )
+            "
+            empty-text="暂无符合条件的领券记录"
+          >
+            <el-table-column prop="name" label="会员姓名" min-width="105" /><el-table-column
+              prop="customerId"
+              label="会员编号"
+              min-width="140"
+            />
+            <el-table-column label="领取门店" min-width="120"
+              ><template #default="{ row }">{{ storeName(row.storeId) }}</template></el-table-column
+            >
+            <el-table-column label="领取时间" min-width="160"
+              ><template #default="{ row }">{{ orderTime(row.claimedAt) }}</template></el-table-column
+            >
+            <el-table-column prop="count" width="80" label="领券数" /><el-table-column
+              prop="used"
+              width="80"
+              label="已使用"
+            />
+          </el-table>
+        </section>
         <CouponRecords :rows="details" :stores="stores" />
       </template>
     </el-drawer>

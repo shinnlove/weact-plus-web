@@ -15,9 +15,19 @@ import {
   UsersRound,
   UserRoundCheck,
   Layers,
+  Store as Storefront,
+  Radio,
+  Megaphone,
+  ReceiptText,
+  Settings,
 } from '@lucide/vue'
 defineProps<{ items: Menu[]; child?: boolean }>()
 const icons: Record<string, typeof Package> = {
+  storefront: Storefront,
+  wechat: Radio,
+  marketing: Megaphone,
+  finance: ReceiptText,
+  settings: Settings,
   catering: Coffee,
   authority: KeyRound,
   branches: Store,

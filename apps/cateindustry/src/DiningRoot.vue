@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { cateringClient } from '@weact/api'
 import App from './App.vue'
 import MealOrders from './MealOrders.vue'
-import type { menuEntry } from './menuEntry'
+import { menuEntry } from './menuEntry'
 
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
@@ -23,6 +23,7 @@ const store = ref(props.entry.branchId)
 const first = ref(true)
 const submitted = ref(false)
 const basket = ref(false)
+const previousTable = ref<string>()
 const current = ref(parse(initial))
 function parse(route: string) {
   const [path, query] = route.split('?')
@@ -49,9 +50,16 @@ function enter(route: string, replace = false) {
   if (location.protocol === 'about:') return
   const hash = '#' + route
   if (location.hash === hash) return
+  const url = new URL(location.href)
+  url.hash = hash
+  // 从历史餐单返回其他门店时，不能让扫码入口原有 sid、分类与新店的 hash 冲突。
+  if (store.value !== props.entry.branchId) {
+    for (const key of ['sid', 'subbranch_id', 'nav_id', 'nav', 'category', 'tid', 'table_id'])
+      url.searchParams.delete(key)
+  }
   try {
-    if (replace) history.replaceState(null, '', hash)
-    else history.pushState(null, '', hash)
+    if (replace) history.replaceState(null, '', url)
+    else history.pushState(null, '', url)
   } catch {
     location.hash = hash
   }
@@ -71,17 +79,26 @@ function confirmed(oid: string) {
   detail(oid)
   submitted.value = true
 }
-function backToMenu(withBasket = false, branchId?: string) {
+function setBranch(branchId: string) {
+  if (store.value === branchId) return
+  store.value = branchId
+  if (branchId) context.set('subbranch_id', branchId)
+  else context.delete('subbranch_id')
+  context.delete('nav_id')
+  context.delete('category')
+  if (menu.value.navId) context.set('nav_id', menu.value.navId)
+  if (menu.value.category) context.set('category', menu.value.category)
+}
+function backToMenu(withBasket = false, branchId?: string, previous?: string) {
+  previousTable.value = previous
   basket.value = withBasket
-  if (branchId && store.value !== branchId) {
-    store.value = branchId
-    context.set('subbranch_id', branchId)
-    context.delete('nav_id')
-    context.delete('category')
-  }
+  if (branchId) setBranch(branchId)
   enter('/MenuView/menu?' + context, withBasket)
 }
 function sync() {
+  const entry = menuEntry(__WEACT_BACKEND__ !== 'api')
+  if (!entry.entryError && entry.eid === props.entry.eid) setBranch(entry.branchId)
+  previousTable.value = undefined
   submitted.value = false
   first.value = false
   basket.value = false
@@ -106,9 +123,11 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', sync))
     @detail="detail"
     @menu="backToMenu()"
     @basket="(branch?: string) => backToMenu(true, branch)"
+    @extra="(branch, table) => backToMenu(false, branch, table)"
   />
   <App
     v-else
+    :key="store"
     :api="api"
     :eid="menu.eid"
     :branch-id="menu.branchId"
@@ -118,6 +137,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', sync))
     :entry-error="menu.entryError"
     :example="menu.example"
     :open-cart="basket"
+    :previous-table="previousTable"
     @submitted="confirmed"
     @history="orders"
   />

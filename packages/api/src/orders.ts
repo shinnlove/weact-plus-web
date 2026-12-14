@@ -32,7 +32,15 @@ export interface Address {
   address: string
 }
 
-export interface Logistics {
+export interface DispatchDetails {
+  carrierCode?: string
+  senderAddress?: string
+  shippingNote?: string
+  shippedAt?: string
+}
+
+export interface Logistics extends DispatchDetails {
+  expressId?: string
   carrier: string
   trackingNo: string
   shippedAt: string
@@ -42,7 +50,7 @@ export interface Logistics {
 export type OrderAction = { version: number } & (
   | { type: 'accept' }
   | { type: 'pickup'; confirmed: true }
-  | { type: 'ship' | 'logistics'; carrier: string; trackingNo: string }
+  | ({ type: 'ship' | 'logistics'; carrier: string; trackingNo: string } & DispatchDetails)
   | { type: 'remark'; remark: string }
   | ({ type: 'address' } & Address)
   | { type: 'price'; amount: number; reason: string }

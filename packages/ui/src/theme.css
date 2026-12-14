@@ -401,3 +401,17 @@ button.plain {
     gap: 0;
   }
 }
+.rail .nav-search {
+  --el-input-bg-color: color-mix(in srgb, var(--sidebar-text) 9%, transparent);
+  --el-input-text-color: var(--sidebar-text);
+  --el-input-border-color: transparent;
+  --el-input-placeholder-color: var(--sidebar-text);
+  padding: 0 5px;
+  margin: 0 0 10px;
+  flex-shrink: 0;
+  height: 32px;
+}
+.rail .nav-none {
+  padding: 15px;
+  color: var(--sidebar-text);
+}

@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { RefreshCw, Search } from '@lucide/vue'
 import { ElMessage } from 'element-plus'
 import type { MerchantApi, Order, Profile, Refund, RefundReview } from '@weact/api'
-import { failureText, orderCurrency as money, orderTime } from './OrderList'
+import { dateShortcuts, failureText, orderCurrency as money, orderTime } from './OrderList'
 import OrderDetail from './OrderDetail.vue'
 import RefundReviewDialog from './RefundReviewDialog.vue'
 
@@ -32,7 +32,8 @@ watch(
 )
 const period = ref<string[] | null>(null)
 const store = ref('')
-const previous = ref<Refund['previousStatus'] | ''>('')
+const previous = ref<Refund['previousStatus'] | 'reviewed' | 'waitingReview' | ''>('')
+const dateKind = ref<'placed' | 'applied' | 'resolved'>('placed')
 const term = ref('')
 const page = ref(1)
 const detail = ref<Row>()
@@ -41,9 +42,22 @@ const stores = computed(() => Array.from(new Map(rows.value.map((row) => [row.st
 const matches = computed(() =>
   rows.value.filter((row) => {
     if (store.value && store.value !== row.storeId) return false
-    if (previous.value && previous.value !== row.refund.previousStatus) return false
+    if (previous.value === 'reviewed' || previous.value === 'waitingReview') {
+      if (
+        row.refund.previousStatus !== 'completed' ||
+        Boolean(row.reviewed) !== (previous.value === 'reviewed')
+      )
+        return false
+    } else if (previous.value && previous.value !== row.refund.previousStatus) return false
     if (period.value?.length) {
-      const day = orderTime(row.refund.appliedAt).slice(0, 10)
+      const at =
+        dateKind.value === 'placed'
+          ? row.createdAt
+          : dateKind.value === 'applied'
+            ? row.refund.appliedAt
+            : row.refund.resolvedAt
+      if (!at) return false
+      const day = orderTime(at).slice(0, 10)
       if (day < period.value[0] || day > period.value[1]) return false
     }
     const query = term.value.trim().toLowerCase()
@@ -79,7 +93,7 @@ const total = computed(
       0,
     ) / 100,
 )
-watch([term, period, store, previous, status], () => {
+watch([term, period, store, previous, status, dateKind], () => {
   page.value = 1
 })
 watch(filtered, (list) => {
@@ -98,6 +112,7 @@ function reset() {
   term.value = store.value = previous.value = ''
   status.value = 'all'
   period.value = null
+  dateKind.value = 'placed'
 }
 async function reload() {
   if (!readable.value || loading.value) return
@@ -191,12 +206,20 @@ function saved(updated: Order) {
             <el-option label="待发货或待自提" value="paid" />
             <el-option label="已发货或已自提" value="shipped" />
             <el-option label="已完成" value="completed" />
+            <el-option label="已收货待评价" value="waitingReview" />
+            <el-option label="已评价" value="reviewed" />
+          </el-select>
+          <el-select v-model="dateKind" aria-label="退款日期类型">
+            <el-option label="下单时间" value="placed" />
+            <el-option label="申请时间" value="applied" />
+            <el-option label="处理时间" value="resolved" />
           </el-select>
           <el-date-picker
             v-model="period"
             value-format="YYYY-MM-DD"
             type="daterange"
-            start-placeholder="申请起始日"
+            :shortcuts="dateShortcuts"
+            start-placeholder="开始日"
             end-placeholder="结束日"
             range-separator="至"
           />

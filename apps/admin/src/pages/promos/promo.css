@@ -1,0 +1,314 @@
+.promo-area {
+  --muted: #62718a;
+  --rule: #e3e9f1;
+  color: #233451;
+  font-size: 14px;
+  line-height: 1.6;
+  min-width: 0;
+}
+.promo-area .toolbar,
+.promo-area .control-bar,
+.promo-area .field-row,
+.promo-area .pm-inline,
+.promo-area .bar-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.promo-area .toolbar,
+.promo-area .bar-end {
+  justify-content: space-between;
+}
+.promo-area .toolbar {
+  margin-bottom: 18px;
+}
+.promo-area .toolbar h1 {
+  font-size: 24px;
+  letter-spacing: 0.02em;
+  line-height: 1.45;
+}
+.promo-area p,
+.promo-area small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.promo-area .pm-block {
+  background: #fff;
+  border: 1px solid var(--rule);
+  padding: 18px 20px;
+  border-radius: 14px;
+}
+.promo-area .el-button + .el-button {
+  margin-left: 0;
+}
+.promo-area .el-button {
+  font-size: 14px;
+}
+.promo-area .pm-select,
+.promo-area input:not([type='checkbox']):not([type='radio']):not([type='file']),
+.promo-area textarea {
+  border: 1px solid #cfdae8;
+  border-radius: 7px;
+  background: white;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 11px;
+  max-width: 100%;
+  font-size: 14px;
+  color: inherit;
+}
+.promo-area :is(input, textarea, .pm-select):focus-visible,
+.promo-area .tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.promo-area :is(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--accent);
+  height: 16px;
+  width: 16px;
+  cursor: pointer;
+  vertical-align: middle;
+  margin: 0 5px 2px 0;
+}
+.promo-area .pm-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  color: #405476;
+  font-weight: 500;
+  font-size: 13px;
+  min-width: 0;
+  flex: 1 1 130px;
+}
+.promo-area .pm-field :is(input, textarea, .pm-select) {
+  width: 100%;
+  font-weight: 400;
+}
+.promo-area .pm-field input[type='file'] {
+  width: min(230px, 100%);
+}
+.promo-area textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+.promo-area .pm-fields {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.promo-area .wide {
+  grid-column: 1/-1;
+}
+.promo-area .pm-fields h3,
+.promo-area h3 {
+  font-size: 16px;
+  line-height: 1.5;
+}
+.promo-area .pm-fields h3 {
+  border-top: 1px solid var(--rule);
+  padding-top: 15px;
+}
+.promo-area .control-bar {
+  margin: 2px 0 16px;
+}
+.promo-area .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  padding-bottom: 16px;
+}
+.promo-area .tabs button {
+  border: none;
+  background: transparent;
+  padding: 10px 16px;
+  font-size: 14px;
+  border-radius: 9px;
+  color: #566787;
+  font-weight: 600;
+}
+.promo-area .tabs button:hover {
+  background: #f2f5f9;
+}
+.promo-area .tabs button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--shade);
+}
+.promo-area .pm-note,
+.promo-area .pm-alert,
+.promo-area .pm-success {
+  font-size: 13px;
+  padding: 11px 14px;
+  background: #f2f6ff;
+  border-radius: 8px;
+  color: #39578c;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.promo-area .pm-alert {
+  background: #fff0ea;
+  color: #9b341f;
+}
+.promo-area .pm-success {
+  background: #e5f6ee;
+  color: #156548;
+}
+.promo-area .table-wrap {
+  width: 100%;
+  overflow: auto;
+}
+.promo-area .pm-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 14px;
+}
+.promo-area .pm-table :is(td, th) {
+  padding: 12px 13px;
+  border-bottom: 1px solid #e9edf5;
+}
+.promo-area .pm-table th {
+  font-size: 13px;
+  background: #f6f8fb;
+  color: #687891;
+  font-weight: 500;
+}
+.promo-area .pm-table tbody tr:hover {
+  background: #f9fbff;
+}
+.promo-area .pm-table small {
+  display: block;
+}
+.promo-area .pm-table .pm-break {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 145px;
+  max-width: 350px;
+}
+.promo-area .pm-table .pm-inline {
+  flex-wrap: nowrap;
+}
+.promo-area .pm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--shade);
+  background: var(--soft);
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 3px 8px;
+  font-weight: 500;
+}
+.promo-area .pm-chip.live {
+  color: #21745d;
+  background: #e6f7ef;
+}
+.promo-area .pm-chip.past {
+  color: #657189;
+  background: #eff1f6;
+}
+.promo-area .pm-blank {
+  padding: 36px 8px;
+  text-align: center;
+}
+.promo-area .pm-blank h3 {
+  margin-bottom: 8px;
+}
+.promo-area .pm-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(354px, 100%), 1fr));
+  gap: 15px;
+}
+.promo-area .pm-card {
+  border-radius: 12px;
+  overflow: hidden;
+  background: white;
+  border: 1px solid var(--rule);
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.promo-area .pm-card .bar-end,
+.promo-area .pm-card p {
+  margin-bottom: 12px;
+}
+.promo-area .pm-card .card-actions {
+  margin-top: 16px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+.promo-area .banner {
+  background: linear-gradient(105deg, #e9f1ff, #f6f8fe);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.promo-area .banner p {
+  white-space: pre-wrap;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.promo-area img.thumb {
+  width: 43px;
+  height: 50px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f2f5f8;
+}
+.promo-area img.cover {
+  border-radius: 8px;
+  max-width: 100%;
+  max-height: 190px;
+  object-fit: contain;
+}
+.promo-area .pm-foot {
+  justify-content: flex-end;
+  margin-top: 18px;
+  border-top: 1px solid var(--rule);
+  padding: 14px 0 0;
+}
+.promo-area .pager {
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.promo-area .pm-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.promo-area .pm-strong {
+  color: #2858c8;
+  font-weight: 600;
+}
+.promo-area .pm-fields .bar-end {
+  min-width: 0;
+  align-items: flex-end;
+}
+.promo-area .pm-break {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 720px) {
+  .promo-area .pm-fields {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+  .promo-area .pm-block {
+    padding: 13px;
+  }
+  .promo-area .tabs button {
+    padding: 7px 9px;
+  }
+  .promo-area .toolbar h1 {
+    font-size: 21px;
+  }
+  .promo-area .control-bar > input {
+    width: 100%;
+  }
+}

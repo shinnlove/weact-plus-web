@@ -23,6 +23,8 @@ const matches = computed(() => {
     return [
       row.id,
       row.name,
+      row.serialSuffix,
+      row.customerId,
       row.operator,
       row.orderId,
       row.productName,
@@ -53,7 +55,7 @@ function reset() {
       <el-input
         v-model="keyword"
         aria-label="搜索核销记录"
-        placeholder="券名、单号、经办人或备注"
+        placeholder="券名、券号尾号、会员、单号或备注"
         :prefix-icon="Search"
         clearable
       />
@@ -78,7 +80,11 @@ function reset() {
     >
       <el-table-column label="优惠券 / 券编号" min-width="168">
         <template #default="{ row }"
-          >{{ row.name }}<small>{{ row.id }}</small></template
+          >{{ row.name
+          }}<small v-if="row.serialSuffix"
+            >券号尾号 {{ row.serialSuffix }} · {{ row.customerId }}
+            {{ row.pri === 1 ? '正价' : row.pri === 0 ? '折扣价' : '' }}</small
+          ><small>{{ row.id }}</small></template
         >
       </el-table-column>
       <el-table-column label="渠道 / 经办人" min-width="110">

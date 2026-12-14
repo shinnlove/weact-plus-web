@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import type { MerchantApi, Order, OrderAction } from '@weact/api'
+import { carriers, expressCode } from '@weact/api'
 import CarrierInput from './CarrierInput.vue'
 import { actionLabel, orderCurrency, failureText } from './OrderList'
 
-const props = defineProps<{ api: MerchantApi; order: Order; action: OrderAction['type'] }>()
+const props = defineProps<{
+  api: MerchantApi
+  merchant?: boolean
+  order: Order
+  action: OrderAction['type']
+}>()
 const emit = defineEmits<{ close: []; saved: [order: Order]; refresh: [] }>()
 const busy = ref(false)
 const error = ref('')
@@ -14,6 +20,13 @@ const form = reactive({
   receiver: props.order.receiver,
   phone: props.order.phone,
   address: props.order.address,
+  senderAddress:
+    props.order.logistics?.senderAddress ??
+    (__WEACT_BACKEND__ === 'api' ? '' : props.order.storeName + ' · 示例发货点'),
+  shippingNote: props.order.logistics?.shippingNote ?? '',
+  shipTime: new Date(props.order.logistics?.shippedAt ?? Date.now()).toLocaleString('sv-SE', {
+    timeZone: 'Asia/Shanghai',
+  }),
   carrier: props.order.logistics?.carrier ?? '',
   trackingNo: props.order.logistics?.trackingNo ?? '',
   remark: props.order.remark,
@@ -21,6 +34,12 @@ const form = reactive({
   reason: '',
 })
 
+const code = computed({
+  get: () => expressCode(form.carrier.trim()) ?? '',
+  set: (value: string) => {
+    form.carrier = carriers[value] ?? ''
+  },
+})
 function request(): OrderAction {
   const { action: type, order } = props
   const version = order.version
@@ -58,7 +77,18 @@ function request(): OrderAction {
       if (!carrier) throw new Error('请填写快递公司')
       if (!/^[A-Za-z0-9-]{6,40}$/.test(trackingNo) || !/[A-Za-z0-9]/.test(trackingNo))
         throw new Error('快递单号须为 6 至 40 位字母、数字或连字符，不能全部为连字符')
-      return { type, version, carrier, trackingNo }
+      if (!form.senderAddress.trim()) throw new Error('请输入发货地址')
+      if (!form.shipTime) throw new Error('请选择发货时间')
+      return {
+        type,
+        version,
+        carrier,
+        trackingNo,
+        carrierCode: code.value || undefined,
+        senderAddress: form.senderAddress.trim(),
+        shippingNote: form.shippingNote.trim(),
+        shippedAt: new Date(form.shipTime.replace(' ', 'T') + '+08:00').toISOString(),
+      }
   }
 }
 
@@ -74,7 +104,35 @@ async function save() {
   }
   busy.value = true
   try {
-    emit('saved', await props.api.actOnOrder(props.order.id, body))
+    if (props.merchant && (body.type === 'ship' || body.type === 'logistics')) {
+      const o = props.order
+      if ((await props.api.order(o.id)).version !== o.version)
+        throw new Error('订单已变更，请刷新后重试')
+      const ei =
+        o.logistics?.expressId ?? (__WEACT_BACKEND__ !== 'api' && o.logistics ? 'DEMO-EXP-' + o.id : '')
+      if (body.type === 'logistics' && !ei) throw new Error('缺少原快递记录编号，请核对运单')
+      const result = await props.api.postage.orders.deliver({
+        eo: o.id,
+        ei,
+        en: body.trackingNo,
+        cc: body.carrierCode ?? body.carrier,
+        ef: o.freight.toFixed(2),
+        rn: o.receiver,
+        rt: o.phone,
+        ra: o.address,
+        ea: body.senderAddress ?? '',
+        st: form.shipTime,
+        er: body.shippingNote ?? '',
+        eflag: body.type === 'logistics' ? '1' : '0',
+      })
+      if (result.data !== o.id) throw new Error('回执订单号不一致，请刷新核对')
+      stale.value = true
+      try {
+        emit('saved', await props.api.order(o.id))
+      } catch {
+        throw new Error('运单已提交，请刷新订单查看结果')
+      }
+    } else emit('saved', await props.api.actOnOrder(props.order.id, body))
   } catch (e) {
     error.value = failureText(e)
     stale.value = /刷新|版本|已变更|已更新/.test(error.value)
@@ -132,8 +190,42 @@ async function save() {
       </template>
       <template v-if="action === 'ship' || action === 'logistics'">
         <p class="recipient">{{ order.receiver }}　{{ order.phone }}<br />{{ order.address }}</p>
+        <el-form-item label="快递代码">
+          <el-select
+            v-model="code"
+            aria-label="快递代码"
+            placeholder="按代码选择或在下方填写公司"
+            filterable
+          >
+            <el-option
+              v-for="(label, key) in carriers"
+              :key="key"
+              :label="key + ' · ' + label"
+              :value="key"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="快递公司" required>
           <CarrierInput v-model="form.carrier" :api="api" :disabled="busy || stale" />
+        </el-form-item>
+        <el-form-item label="发货地址" required>
+          <el-input v-model="form.senderAddress" placeholder="请输入发货地址" maxlength="280" />
+        </el-form-item>
+        <div class="pair">
+          <el-form-item label="发货时间（北京时间）" required>
+            <el-date-picker
+              type="datetime"
+              v-model="form.shipTime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item label="订单运费"
+            ><el-input :model-value="orderCurrency(order.freight)" readonly
+          /></el-form-item>
+        </div>
+        <el-form-item label="快递备注">
+          <el-input v-model="form.shippingNote" maxlength="200" placeholder="可选，填写快递备注" />
         </el-form-item>
         <el-form-item label="快递单号" required>
           <el-input v-model="form.trackingNo" placeholder="请输入快递单号" maxlength="40" />

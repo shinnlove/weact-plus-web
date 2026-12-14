@@ -1,5 +1,7 @@
 # 商品迁移与核对
 
+> 以下保留早期迁移核对记录。当前分类树、分店资格、仓库销量、入库记录、预警和二维码以[后台商品补充核对](office-catalog.md)为准。
+
 原始路径以 `APP/Modules/Admin/` 为起点。先在 `Action/ProductManageAction.class.php` 定位页面，再看相应的 `Tpl/ProductManage_*.html` 如何调用 `Action/ProductManageRequestAction.class.php`。旧版字段用于辨认业务含义，前端以 [OpenAPI 契约](../contracts/openapi.yaml) 和 `packages/api/src/types.ts` 为准。
 
 ## 对照原页面

@@ -1,3 +1,4 @@
+import { validatePreview } from './communityImage'
 import type {
   BranchMember,
   Member,
@@ -50,7 +51,7 @@ function levelFor(program: MemberProgram, member: Pick<Member, 'manualLevel' | '
       ? (tiers
           .slice()
           .reverse()
-          .find((t) => member.points >= t.minPoints) ?? tiers[0])
+          .find((t) => !t.removed && member.points >= t.minPoints) ?? tiers[0])
       : tiers[member.manualLevel - 1]
   return { level: tier.level, levelName: tier.name }
 }
@@ -348,7 +349,11 @@ function checkProfile(db: Ledger, input: MemberProfile, id?: string): MemberProf
 function checkDraft(db: Ledger, input: MemberDraft, current?: Member): MemberDraft {
   const profile = checkProfile(db, input, current?.id)
   const { manualLevel, storeId } = input
-  if (manualLevel !== null && ![1, 2, 3].includes(manualLevel)) fail(400, '请选择有效的会员等级')
+  if (
+    manualLevel !== null &&
+    (![1, 2, 3].includes(manualLevel) || state(db).program.tiers[manualLevel - 1].removed)
+  )
+    fail(400, '请选择有效的会员等级')
   storeName(storeId)
   const cardNumber =
     text(input.cardNumber, '会员卡号', 32, true).toUpperCase() ||
@@ -449,14 +454,20 @@ export function memberProgram(db: Ledger, actor: Profile): MemberProgram {
 
 export function updateMemberProgram(db: Ledger, actor: Profile, input: MemberProgram) {
   access(actor, 'member:program')
-  checkFields(input, ['version', 'cardName', 'theme', 'benefits', 'tiers'])
+  checkFields(input, ['version', 'cardName', 'theme', 'benefits', 'tiers', 'cover', 'privilegeImage'])
+  validatePreview(input.cover)
+  validatePreview(input.privilegeImage)
   const current = state(db)
   checkVersion(input, current.program)
   if (!['ink', 'gold', 'jade'].includes(input.theme)) fail(400, '请选择会员卡样式')
   if (!Array.isArray(input.tiers) || input.tiers.length !== 3) fail(400, '请完整配置三级会员')
   const names = new Set<string>()
   const tiers = Array.from(input.tiers, (tier, index) => {
-    checkFields(tier, ['level', 'name', 'minPoints', 'benefit'])
+    checkFields(tier, ['level', 'name', 'minPoints', 'benefit', 'removed'])
+    if (tier.removed !== undefined && typeof tier.removed !== 'boolean') fail(400, '等级状态有误')
+    if (tier.removed && current.records.some((m) => m.level === tier.level))
+      fail(409, '请先调整正在使用此等级的会员')
+    if (tier.removed && tier.level === 1) fail(409, '自动定级需要保留一级会员')
     const { level, minPoints } = tier
     if (
       level !== index + 1 ||
@@ -465,15 +476,23 @@ export function updateMemberProgram(db: Ledger, actor: Profile, input: MemberPro
       (index === 0 ? minPoints !== 0 : minPoints <= input.tiers[index - 1].minPoints)
     )
       fail(400, '一级门槛须为零，二、三级门槛须为严格递增的整数且不超过 999999')
-    const name = text(tier.name, '等级名称', 20)
+    const name = text(tier.name, '等级名称', 50)
     if (names.has(name)) fail(400, '等级名称不能重复')
     names.add(name)
-    return { level, name, minPoints, benefit: text(tier.benefit, '等级权益', 120) }
+    return {
+      ...(tier.removed && { removed: true }),
+      level,
+      name,
+      minPoints,
+      benefit: text(tier.benefit, '等级权益', 5000),
+    }
   })
   current.program = {
     version: current.program.version + 1,
+    ...(input.cover && { cover: input.cover }),
+    ...(input.privilegeImage && { privilegeImage: input.privilegeImage }),
     cardName: text(input.cardName, '会员卡名称', 30),
-    benefits: text(input.benefits, '会员权益', 1000),
+    benefits: text(input.benefits, '会员权益', 10000),
     theme: input.theme,
     tiers,
   }
@@ -486,7 +505,7 @@ export function updateMemberProgram(db: Ledger, actor: Profile, input: MemberPro
 }
 
 export function exchangePoints(product: StockedProduct, level: Member['level']) {
-  if (!product.exchangeEnabled) return
+  if (product.score_onshelf === 0 || !product.exchangeEnabled) return
   const rule = product.exchangeRules?.find((r) => r.enabled && r.level === level)
   if (rule && Number.isInteger(rule.points) && rule.points > 0 && rule.points <= 999999)
     return rule.points

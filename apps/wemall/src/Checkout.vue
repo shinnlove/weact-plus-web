@@ -62,6 +62,7 @@ onMounted(async () => {
     if (
       row &&
       !saving.value &&
+      !filling.value &&
       !picking.value &&
       !receiver.value &&
       !phone.value &&
@@ -375,7 +376,7 @@ async function submit() {
           type="button"
           class="split"
           aria-label="选择优惠券"
-          :disabled="saving || pending || !ready"
+          :disabled="saving || pending || filling || !ready"
           @click="choosing = true"
         >
           <span class="row"><TicketPercent :size="17" />优惠券</span>

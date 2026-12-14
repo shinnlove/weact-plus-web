@@ -13,6 +13,7 @@ import type {
   OrderLine,
   Profile,
 } from '@weact/api'
+import { validatePreview } from './communityImage'
 import { onShelf } from './shelf'
 import { branches, type Ledger } from './fixtures'
 import { fail, field } from './productRules'
@@ -114,16 +115,31 @@ function describe(db: Ledger, campaign: Campaign, now: number): CouponCampaign {
   const { stopped, ...draft } = campaign
   const issued = state(db).tickets.filter((t) => t.campaignId === draft.id)
   const claimed = issued.length
+  const people = new Map<string, NonNullable<CouponCampaign['recipients']>[number]>()
+  for (const { customerId, storeId, claimedAt, record } of issued) {
+    const row = people.get(customerId) ?? { customerId, storeId, claimedAt, count: 0, used: 0 }
+    row.count++
+    if (record) row.used++
+    people.set(customerId, row)
+  }
   let status: CouponCampaign['status'] = 'active'
   if (stopped) status = 'stopped'
-  else if (now < Date.parse(draft.startsAt)) status = 'upcoming'
-  else if (now >= Date.parse(draft.endsAt)) status = 'ended'
-  else if (claimed >= draft.limit) status = 'exhausted'
+  else if (!draft.daysAfterClaim && now < Date.parse(draft.startsAt)) status = 'upcoming'
+  else if (!draft.daysAfterClaim && now >= Date.parse(draft.endsAt)) status = 'ended'
+  else if (
+    claimed + (draft.perClaim ?? 1) > draft.limit ||
+    (draft.maxRecipients && people.size >= draft.maxRecipients)
+  )
+    status = 'exhausted'
   return {
     ...draft,
     productIds: [...draft.productIds],
     storeIds: [...draft.storeIds],
     status,
+    recipients: [...people.values()].map((r) => ({
+      ...r,
+      name: db.members?.records.find((m) => m.id === r.customerId)?.name,
+    })),
     claimed,
     locked: issued.filter((t) => t.lockedBy).length,
     used: issued.filter((t) => t.record).length,
@@ -192,6 +208,13 @@ export function createCoupon(db: Ledger, actor: Profile, data: CouponDraft) {
     'productIds',
     'ownStoreOnly',
     'originalOnly',
+    'daysAfterClaim',
+    'perClaim',
+    'maxRecipients',
+    'cover',
+    'advertise',
+    'instruction',
+    'internalRemark',
   ])
   const { kind, value, threshold, limit, channel, ownStoreOnly, originalOnly } = data
   const name = field(data.name, '优惠券名称', 36)
@@ -201,15 +224,34 @@ export function createCoupon(db: Ledger, actor: Profile, data: CouponDraft) {
     typeof originalOnly !== 'boolean'
   )
     fail(400, '请检查优惠券使用范围')
+  if (channel === 'offline' && Array.isArray(data.storeIds) && !data.storeIds.length)
+    fail(400, '请选择线下适用门店')
   if (kind === 'cash') {
     if (!money(value, 0.01)) fail(400, '抵扣金额须为 0.01 至 999999.99 元，最多两位小数')
   } else if (kind === 'discount') {
     if (!Number.isFinite(value) || value < 0.1 || value > 9.9 || Number(value.toFixed(1)) !== value)
       fail(400, '折数须为 0.1 至 9.9，最多一位小数')
-  } else fail(400, '请选择满减券或折扣券')
+  } else if (kind === 'special') {
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 999999) fail(400, '特价须为正整数')
+    if (!Array.isArray(data.productIds) || !data.productIds.length) fail(400, '特价券须绑定商品')
+    if (typeof data.instruction !== 'string' || !data.instruction.trim())
+      fail(400, '请填写特价券使用说明')
+  } else fail(400, '请选择抵用券、折扣券或特价券')
   if (!money(threshold)) fail(400, '使用门槛须为 0 至 999999.99 元，最多两位小数')
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100000)
     fail(400, '发放数量须为 1 至 100000 的整数')
+  const { perClaim = 1, maxRecipients = 0, cover } = data
+  if (!Number.isSafeInteger(perClaim) || perClaim < 1 || perClaim > limit)
+    fail(400, '每人领取张数必须是正整数且不超过总量')
+  if (!Number.isSafeInteger(maxRecipients) || maxRecipients < 0 || maxRecipients > 100000)
+    fail(400, '限领人数须为 0 至 100000 的整数')
+  const { daysAfterClaim } = data
+  if (
+    daysAfterClaim !== undefined &&
+    (!Number.isInteger(daysAfterClaim) || daysAfterClaim <= 0 || daysAfterClaim > 99999)
+  )
+    fail(400, '领券有效天数须为 1 至 99999 的整数')
+  validatePreview(cover)
   const now = Date.now()
   const start = timestamp(data.startsAt)
   const end = timestamp(data.endsAt)
@@ -228,6 +270,17 @@ export function createCoupon(db: Ledger, actor: Profile, data: CouponDraft) {
     channel,
     ownStoreOnly,
     originalOnly,
+    ...(daysAfterClaim && { daysAfterClaim }),
+    ...(perClaim !== 1 && { perClaim }),
+    ...(maxRecipients !== 0 && { maxRecipients }),
+    ...(cover && { cover }),
+    ...(data.advertise !== undefined && { advertise: field(data.advertise, '宣传语', 255, false) }),
+    ...(data.instruction !== undefined && {
+      instruction: field(data.instruction, '使用说明', 255, false),
+    }),
+    ...(data.internalRemark !== undefined && {
+      internalRemark: field(data.internalRemark, '内部备注', 300, false),
+    }),
     startsAt: new Date(start).toISOString(),
     endsAt: new Date(end).toISOString(),
     storeIds,
@@ -248,13 +301,22 @@ export function stopCoupon(db: Ledger, actor: Profile, id: string) {
 }
 
 function offer(db: Ledger, campaign: Campaign, now: number): CouponOffer {
-  const { claimed, locked, used, limit, ...publicFields } = describe(db, campaign, now)
+  const { claimed, locked, used, limit, recipients, maxRecipients, internalRemark, ...publicFields } =
+    describe(db, campaign, now)
   return publicFields
 }
 
+function validWindow(c: CouponDraft, t: Ticket) {
+  if (!c.daysAfterClaim) return { startsAt: c.startsAt, endsAt: c.endsAt }
+  return {
+    startsAt: t.claimedAt,
+    endsAt: new Date(Date.parse(t.claimedAt) + c.daysAfterClaim * 86400000).toISOString(),
+  }
+}
 function presentTicket(db: Ledger, t: Ticket, now: number): CouponTicket {
   const { id, storeId, claimedAt, code, pin, lockedBy, record } = t
-  const campaign = offer(db, activity(db, t.campaignId), now)
+  const source = activity(db, t.campaignId)
+  const campaign = { ...offer(db, source, now), ...validWindow(source, t) }
   const base = { id, storeId, claimedAt, campaign }
   if (record) {
     return {
@@ -302,21 +364,29 @@ export function claimCoupon(db: Ledger, customerId: string, id: string, storeId:
   if (storeId === 'online' && campaign.channel === 'offline') fail(403, '到店券仅限实体分店领取')
   if (!inScope(campaign.storeIds, storeId)) fail(403, '本店不在领券范围内')
   if (tickets.some((t) => t.campaignId === id && t.customerId === customerId))
-    fail(409, '每位顾客限领一张，请查看我的优惠券')
+    fail(
+      409,
+      campaign.perClaim ? '每位顾客限领一次，请查看我的优惠券' : '每位顾客限领一张，请查看我的优惠券',
+    )
   if (describe(db, campaign, now).status !== 'active') fail(409, '优惠券已领完或不在发放期内')
-  let code = digits(10)
-  while (tickets.some((t) => t.code === code)) code = digits(10)
-  const ticket: Ticket = {
-    id: crypto.randomUUID(),
-    campaignId: id,
-    customerId,
-    storeId,
-    claimedAt: new Date(now).toISOString(),
-    code,
-    pin: digits(6),
-  }
-  tickets.unshift(ticket)
-  return presentTicket(db, ticket, now)
+  const codes = new Set(tickets.map((t) => t.code))
+  const batch = Array.from({ length: campaign.perClaim ?? 1 }, (): Ticket => {
+    let code = digits(10)
+    while (codes.has(code)) code = digits(10)
+    codes.add(code)
+    return {
+      id: crypto.randomUUID(),
+      campaignId: id,
+      customerId,
+      storeId,
+      claimedAt: new Date(now).toISOString(),
+      code,
+      pin: digits(6),
+    }
+  })
+  // 整批生成成功才入账。领取响应仍为首张券，钱包刷新后显示全部凭证。
+  state(db).tickets = batch.concat(tickets)
+  return presentTicket(db, batch[0], now)
 }
 
 function ownTicket(db: Ledger, customerId: string, id: string) {
@@ -341,12 +411,15 @@ function price(
   if (t.lockedBy) fail(409, '优惠券已被待付款订单锁定')
   const c = activity(db, t.campaignId)
   const now = Date.now()
-  if (now < Date.parse(c.startsAt) || now >= Date.parse(c.endsAt)) fail(409, '优惠券不在有效期内')
+  const valid = validWindow(c, t)
+  if (now < Date.parse(valid.startsAt) || now >= Date.parse(valid.endsAt))
+    fail(409, '优惠券不在有效期内')
   if (c.channel !== 'both' && c.channel !== channel)
     fail(409, channel === 'online' ? '此券仅限门店核销' : '此券仅限线上使用')
   if (!inScope(c.storeIds, storeId) || (c.ownStoreOnly && t.storeId !== storeId))
     fail(403, '此优惠券不适用于本店')
   let eligible = 0
+  let specialSaving = 0
   for (const item of items) {
     if (!inScope(c.productIds, item.productId)) continue
     const p = db.catalog.find((p) => p.id === item.productId)
@@ -354,14 +427,18 @@ function price(
       fail(409, '商品已下架或改价，请重新确认')
     if (c.originalOnly && p.originalPrice && item.unitPrice < p.originalPrice) continue
     eligible += cents(item.unitPrice) * item.quantity
+    if (c.kind === 'special')
+      specialSaving += Math.max(0, cents(item.unitPrice) - cents(c.value)) * item.quantity
   }
   if (!eligible) fail(409, c.originalOnly ? '仅限指定范围的正价商品' : '未包含优惠券适用商品')
   if (eligible < cents(c.threshold)) fail(409, '适用商品金额未满 ' + c.threshold + ' 元')
   // 折后价统一按分四舍五入，优惠仅抵扣符合条件的部分，至少保留 1 分实付。
   const saving =
-    c.kind === 'cash'
-      ? cents(c.value)
-      : eligible - Math.round((eligible * Math.round(c.value * 10)) / 100)
+    c.kind === 'special'
+      ? specialSaving
+      : c.kind === 'cash'
+        ? cents(c.value)
+        : eligible - Math.round((eligible * Math.round(c.value * 10)) / 100)
   const amount = Math.min(saving, eligible - 1)
   if (amount < 1) fail(409, '适用商品金额过低，无法抵扣')
   return { id: t.id, name: c.name, amount: amount / 100 }
@@ -403,6 +480,8 @@ export function useCoupon(db: Ledger, order: Order) {
   if (!order.coupon) return
   const ticket = reservation(db, order, order.coupon)
   ticket.record = {
+    serialSuffix: ticket.code.slice(-4),
+    customerId: ticket.customerId,
     ...order.coupon,
     channel: 'online',
     campaignId: ticket.campaignId,
@@ -415,7 +494,7 @@ export function useCoupon(db: Ledger, order: Order) {
   delete ticket.lockedBy
 }
 
-const checkFields = ['code', 'pin', 'productId', 'quantity']
+const checkFields = ['code', 'pin', 'productId', 'quantity', 'pri']
 
 function offline(db: Ledger, actor: Profile, data: CouponCheck) {
   requireBranch(actor)
@@ -436,6 +515,8 @@ function offline(db: Ledger, actor: Profile, data: CouponCheck) {
     db.catalog.find(
       (p) => p.id === productId && !p.recycledAt && p.byStore[storeId] && p.branchActive[storeId],
     ) ?? fail(404, '请选择本店在售商品')
+  if (data.pri !== undefined && data.pri !== 0 && data.pri !== 1) fail(400, '请选择正价或折扣价')
+  if (data.pri === 0 && activity(db, ticket.campaignId).originalOnly) fail(409, '仅限正价商品')
   const discount = price(db, ticket, storeId, 'offline', [
     { productId, quantity, unitPrice: product.price },
   ])
@@ -461,11 +542,14 @@ export function redeemCoupon(db: Ledger, actor: Profile, data: CouponRedeem): Co
   if (data.expectedPayable !== preview.payable) fail(409, '实付金额有变化，请重新验券')
   const { id, name, amount, subtotal } = preview
   ticket.record = {
+    serialSuffix: ticket.code.slice(-4),
+    customerId: ticket.customerId,
     id,
     name,
     amount,
     campaignId: ticket.campaignId,
     channel: 'offline',
+    ...(data.pri !== undefined && { pri: data.pri }),
     storeId: actor.storeId,
     operator: actor.name,
     usedAt: new Date().toISOString(),

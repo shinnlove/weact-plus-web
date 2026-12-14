@@ -421,13 +421,21 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
       .filter(Boolean),
   )
   const mallIds = Object.keys(mall)
-    .filter((k) => k !== 'trade' && k !== 'directory')
+    .filter((k) => k !== 'trade' && k !== 'directory' && k !== 'feedback')
     .map((key) => 'mall' + key[0].toUpperCase() + key.slice(1))
   assert.deepEqual(
     operations.sort(),
     [
       ...Object.keys(admin).filter(
-        (k) => k !== 'postage' && k !== 'directory' && k !== 'authority' && k !== 'catering',
+        (k) =>
+          k !== 'feedback' &&
+          k !== 'scoreShelf' &&
+          k !== 'distribution' &&
+          k !== 'postage' &&
+          k !== 'directory' &&
+          k !== 'authority' &&
+          k !== 'catering' &&
+          k !== 'branchMeals',
       ),
       ...mallIds,
     ].sort(),

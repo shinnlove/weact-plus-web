@@ -10,6 +10,8 @@ export type Round = Scope & {
   orderId: string
   visualNumber: string
   orderTime: number
+  modifiedAt?: number
+  remark?: string
   address: string
   delivery: boolean
   tableId: string | null
@@ -26,7 +28,13 @@ export type Round = Scope & {
   customerHidden?: boolean
   deleted: boolean
   total: number
-  lines: (Recipe & { detailId: string; name: string | null; unitName: string | null; price: number })[]
+  lines: (Recipe & {
+    detailId: string
+    name: string | null
+    unitName: string | null
+    price: number
+    modifiedAt?: number
+  })[]
 }
 type Dining = Scope & { sessionId: string; tableId: string | null; roundCount: number }
 
@@ -34,6 +42,9 @@ export type MealState = {
   carts: (Scope & Recipe & { cartId: string })[]
   orders: Round[]
   sessions: Dining[]
+  // 兼容旧演示账本。分店事件与合结明细不透传给顾客。
+  events?: import('./branchMeals').MealEvent[]
+  bills?: import('./branchMeals').MealBill[]
   selections: (Scope & { deviceId: string; tableId: string; expiresAt: number })[]
   moves: (Scope & {
     sessionId: string | null
@@ -193,7 +204,10 @@ function relocate(state: MealState, s: Scope, session: Dining, pending: Round[],
     tableId,
   })
   session.tableId = tableId
-  for (const order of pending) order.tableId = tableId
+  for (const order of pending) {
+    order.tableId = tableId
+    order.modifiedAt = Math.max(Date.now(), (order.modifiedAt ?? order.orderTime) + 1)
+  }
 }
 
 function scan(
@@ -221,6 +235,7 @@ function scan(
         tableId,
       })
       old.tableId = tableId
+      old.modifiedAt = Math.max(Date.now(), (old.modifiedAt ?? old.orderTime) + 1)
     }
   }
   const own = belongs(s)

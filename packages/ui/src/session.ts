@@ -105,6 +105,13 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
     if (!['/login', '/dashboard'].includes(to.path)) ElMessage.warning('当前账号没有此菜单权限')
     return store.allowed[0]
   })
-  return { scope, store, accounts, api, router, login, logout }
+  // 从离线目录进入餐饮时，只预选对应的演示账号。仍需点击登录，实际菜单由新会话确定。
+  const suggestedAccount = () =>
+    requested === '/dishes'
+      ? 'cafe.owner'
+      : ['/catering', '/meal-orders'].includes(requested)
+        ? 'cafe.chen'
+        : ''
+  return { scope, store, accounts, api, router, login, logout, suggestedAccount }
 }
 export type ConsoleSession = Awaited<ReturnType<typeof createSession>>
