@@ -54,7 +54,7 @@ export function saveAddress(db: Ledger, customerId: string, input: unknown, id?:
       }
     }
   if (old) Object.assign(old, data, { isDefault, version: old.version + 1 })
-  else list.push({ ...data, id: crypto.randomUUID(), isDefault, version: 1 })
+  else list.push({ ...data, id: crypto.randomUUID().replaceAll('-', ''), isDefault, version: 1 })
   db.addresses ??= {}
   db.addresses[customerId] = list
   return addresses(db, customerId)

@@ -43,6 +43,7 @@ export function merchantEvents(db: Ledger, actor: Profile, f: Record<string, str
         normal = 3
         refund = 0
       }
+      if (message === '已提交订单评价') normal = 4
       if (message.startsWith('超过付款时间')) normal = -1
       if (message.startsWith('关闭未付款订单')) refund = 5
       if (/^(顾客申请更换尺码|申请退款|已提交退款审核)/.test(message)) refund = 1

@@ -231,6 +231,8 @@ export function saveProduct(
   const result: StockedProduct = {
     ...fields,
     code,
+    // 设置等级规则和积分上架是两个动作。兼容旧记录时保留编辑前的陈列状态。
+    score_onshelf: original?.score_onshelf ?? (original?.exchangeEnabled ? 1 : 0),
     tags: original?.tags ?? [],
     warningThreshold: original?.warningThreshold ?? 0,
     id: original?.id ?? crypto.randomUUID().replaceAll('-', ''),

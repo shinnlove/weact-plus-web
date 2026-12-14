@@ -7,6 +7,8 @@ import { productImage } from '../packages/mocks/src/images'
 import { saveProduct } from '../packages/mocks/src/inventory'
 import { sharedLedger } from '../packages/mocks/src/ledger'
 import { handleMall } from '../packages/mocks/src/mall'
+import { scoreRequest } from '../packages/mocks/src/score'
+import { changeScoreShelf } from '../packages/mocks/src/scoreShelf'
 import { MemoryStorage } from './memory'
 
 async function clients() {
@@ -323,4 +325,33 @@ test('旧客户端按原色码匹配，保留图集、返分、条码与规则�
   await assert.rejects(api.updateProduct(p.id, { ...legacy(p), skus: [legacy(p).skus[0]] }), {
     status: 409,
   })
+})
+
+test('新增换购商品或更改规则都不会自行上架，积分商城单独上架后保留该状态', async () => {
+  const { api, storage } = await clients()
+  const fresh = await api.createProduct({ ...apparel(), active: false })
+  assert.equal(fresh.exchangeEnabled, true)
+  assert.equal(fresh.score_onshelf, 0)
+  const db = sharedLedger(storage).snapshot()
+  const product = db.catalog.find((p) => p.id === fresh.id)!
+  const detail = () =>
+    scoreRequest(db, undefined, 'demo-customer', 'GET', {
+      path: '/Home/ProductView/scoreProductShow?product_id=' + fresh.id + '&member_level=1',
+    })
+  assert.equal(detail()?.errCode, 10004)
+  saveProduct(db, { ...fresh, active: true }, product)
+  assert.equal(detail()?.errCode, 10004)
+  const result = changeScoreShelf(
+    db,
+    await api.me(),
+    'POST',
+    '/Admin/ScoreExchangeRequest/onShelf',
+    'proid=' + fresh.id,
+    'application/x-www-form-urlencoded',
+  )
+  assert.equal(result.errCode, 0)
+  assert.equal(detail()?.errCode, 0)
+  saveProduct(db, { ...fresh, active: false }, product)
+  assert.equal(product.score_onshelf, 1)
+  assert.equal(detail()?.errCode, 0)
 })

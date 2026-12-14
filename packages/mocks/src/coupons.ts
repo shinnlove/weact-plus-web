@@ -15,6 +15,7 @@ import type {
 } from '@weact/api'
 import { validatePreview } from './communityImage'
 import { onShelf } from './shelf'
+import { matchesBranchSearch } from './branchSearch'
 import { branches, type Ledger } from './fixtures'
 import { fail, field } from './productRules'
 
@@ -569,4 +570,94 @@ export function couponRecords(db: Ledger, actor: Profile): CouponRecord[] {
       record && (actor.scope === 'admin' || actor.storeId === record.storeId) ? [{ ...record }] : [],
     )
     .sort((a, b) => b.usedAt.localeCompare(a.usedAt))
+}
+
+/** 分店线下登记和存量演示共用一张顾客券。没有商品报价、验券或额外扣库存请求。 */
+export function branchCouponRequest(
+  db: Ledger,
+  actor: Profile,
+  method: string,
+  req: { path: string; body?: string; contentType?: string },
+) {
+  requireBranch(actor)
+  const { pathname, searchParams: fields } = new URL(req.path, 'https://weact.invalid')
+  const operation = pathname.slice('/Subbranch/CouponEnroll/'.length)
+  if (!['read', 'conditionSearchRecord', 'useCoupon'].includes(operation)) fail(404, '未找到该接口')
+  if (method !== 'POST' && !(method === 'GET' && operation !== 'useCoupon')) fail(405, '请求方法不正确')
+  if (method === 'POST' && req.body) {
+    if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.contentType || ''))
+      fail(400, '请使用表单提交')
+    for (const [key, value] of new URLSearchParams(req.body)) fields.append(key, value)
+  }
+  function integer(key: string, fallback: number) {
+    const raw = fields.get(key)
+    if (!raw) return fallback
+    if (!/^[+-]?\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) fail(400, '请检查 ' + key)
+    return Number(raw)
+  }
+  const { tickets } = state(db)
+  if (operation !== 'useCoupon') {
+    const page = integer('page', 1)
+    const rows = integer('rows', 20)
+    if (page < 1 || page > 100000 || rows < 1 || rows > 100) fail(400, '分页范围超出限制')
+    const search = fields.get('searchcontent') ?? ''
+    const matches = tickets
+      .flatMap(({ record, customerId, claimedAt }) =>
+        record?.storeId === actor.storeId && matchesBranchSearch(record.name, search)
+          ? [
+              {
+                customercoupon_id: record.id,
+                coupon_name: record.name,
+                customer_id: customerId,
+                get_time: Math.floor(Date.parse(claimedAt) / 1000),
+                used_time: Math.floor(Date.parse(record.usedAt) / 1000),
+                used_for: record.remark,
+                used_remark: record.operator,
+              },
+            ]
+          : [],
+      )
+      .sort(
+        (a, b) => b.used_time - a.used_time || b.customercoupon_id.localeCompare(a.customercoupon_id),
+      )
+    return { total: matches.length, rows: matches.slice((page - 1) * rows, page * rows) }
+  }
+
+  function required(key: string, max: number, fallback = '') {
+    const value = fields.get(key) || fallback
+    if (!value.trim() || value.length > max) fail(400, '请检查 ' + key)
+    return value.trim()
+  }
+  const code = required('csn', 32)
+  const pin = required('cps', 32)
+  const original = integer('pri', 0) === 1
+  const matching = tickets.filter((t) => t.code === code && t.pin === pin)
+  if (!matching.length) fail(404, '记录不存在')
+  if (matching.length > 1) fail(409, '历史库中有重复记录，请核对')
+  const ticket = matching[0]
+  const campaign = activity(db, ticket.campaignId)
+  const now = Math.floor(Date.now() / 1000)
+  const start = Math.floor(
+    Date.parse(campaign.daysAfterClaim ? ticket.claimedAt : campaign.startsAt) / 1000,
+  )
+  const end = campaign.daysAfterClaim
+    ? start + campaign.daysAfterClaim * 86400 - 1
+    : Math.floor(Date.parse(campaign.endsAt) / 1000)
+  if (ticket.record || ticket.lockedBy || campaign.channel === 'online' || now < start || now > end)
+    fail(409, '优惠券当前不可线下使用')
+  if (campaign.ownStoreOnly && actor.storeId !== ticket.storeId) fail(409, '仅限领券门店')
+  if (!inScope(campaign.storeIds, actor.storeId)) fail(409, '当前门店不在适用范围')
+  if (campaign.originalOnly && !original) fail(409, '仅限正价商品')
+  ticket.record = {
+    id: ticket.id,
+    campaignId: ticket.campaignId,
+    customerId: ticket.customerId,
+    name: campaign.name,
+    channel: 'offline',
+    storeId: actor.storeId,
+    operator: actor.username,
+    remark: required('usf', 255, '购物'),
+    usedAt: new Date(now * 1000).toISOString(),
+  }
+  return { status: 1, msg: '优惠券使用成功' }
 }

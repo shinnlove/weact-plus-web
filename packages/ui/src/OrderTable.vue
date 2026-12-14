@@ -14,6 +14,7 @@ import {
   statusText,
   statusTone,
 } from './OrderList'
+import { acceptanceLabel, reviewLabel, type OrderFilters } from './orderFilters'
 import OrderDetail from './OrderDetail.vue'
 import OrderEditor from './OrderEditor.vue'
 
@@ -29,6 +30,8 @@ const props = defineProps<{
   status: string
   counts: Record<string, number>
   loading: boolean
+  querying: boolean
+  queryError: string
   error: string
   batch: boolean
   filterKey: string
@@ -38,6 +41,7 @@ const demo = __WEACT_BACKEND__ !== 'api'
 const archived = defineModel<boolean>('archived', { default: false })
 const operation = ref<'accept' | 'mark' | 'hide'>('accept')
 const term = defineModel<string>('term', { required: true })
+const filters = defineModel<OrderFilters>('filters', { required: true })
 const period = defineModel<string[] | null>('period', { required: true })
 const page = ref(1)
 const pageSize = ref(8)
@@ -111,9 +115,13 @@ async function changeList() {
 }
 const quantity = (row: Order) => row.items.reduce((n, item) => n + item.quantity, 0)
 
-watch([pageSize, term, period, () => props.status, () => props.filterKey], () => {
-  page.value = 1
-})
+watch(
+  [pageSize, term, period, filters, () => props.status, () => props.filterKey],
+  () => {
+    page.value = 1
+  },
+  { deep: true },
+)
 watch(
   () => props.rows,
   (rows) => {
@@ -205,15 +213,35 @@ async function acceptSelected() {
           </template>
         </el-tab-pane>
       </el-tabs>
-      <div class="filters">
+      <div class="order-facets">
+        <el-select v-model="filters.acceptance" aria-label="接单状态" placeholder="全部接单状态">
+          <el-option label="全部接单状态" value="" />
+          <el-option label="未接单" value="waiting" />
+          <el-option label="已接单" value="accepted" />
+        </el-select>
+        <el-select v-model="filters.review" aria-label="评价状态" placeholder="全部评价状态">
+          <el-option label="全部评价状态" value="" />
+          <el-option label="待评价" value="pending" />
+          <el-option label="已评价" value="reviewed" />
+        </el-select>
         <el-input
-          v-model="term"
-          :prefix-icon="Search"
+          v-model="filters.customerPhone"
+          type="tel"
           clearable
-          aria-label="搜索订单"
-          placeholder="订单号、姓名、电话、商品或快递单号"
-        />
-        <slot name="filters" />
+          aria-label="下单人电话"
+          placeholder="电话"
+        >
+          <template #prefix><span class="phone-label">下单人</span></template>
+        </el-input>
+        <el-input
+          v-model="filters.receiverPhone"
+          type="tel"
+          clearable
+          aria-label="收货人电话"
+          placeholder="电话"
+        >
+          <template #prefix><span class="phone-label">收货人</span></template>
+        </el-input>
         <el-date-picker
           v-model="period"
           type="daterange"
@@ -223,6 +251,16 @@ async function acceptSelected() {
           end-placeholder="结束日"
           range-separator="至"
         />
+      </div>
+      <div class="filters">
+        <el-input
+          v-model="term"
+          :prefix-icon="Search"
+          clearable
+          aria-label="搜索订单"
+          placeholder="订单号、姓名、电话、商品或快递单号"
+        />
+        <slot name="filters" />
         <el-button @click="clearFilters">重置</el-button>
         <template v-if="batch && demo && allowHide">
           <el-checkbox v-model="archived">查看已隐藏</el-checkbox>
@@ -249,11 +287,19 @@ async function acceptSelected() {
           >批量接单{{ selected.length ? ' (' + selected.length + ')' : '' }}</el-button
         >
       </div>
+      <small v-if="filters.review && status !== 'all' && status !== 'completed'" class="review-help">
+        评价状态仅适用于已完成订单。
+        <el-button link type="primary" @click="emit('status', 'completed')">查看已完成</el-button>
+      </small>
+      <el-alert v-if="queryError" type="error" :title="queryError" :closable="false">
+        <el-button size="small" @click="emit('load')">重新查询</el-button>
+      </el-alert>
       <el-table
+        v-loading="querying"
         :key="operation + String(archived)"
         :data="shown"
         row-key="id"
-        empty-text="没有符合条件的订单"
+        :empty-text="querying ? '正在查询订单' : queryError ? '查询未完成' : '没有符合条件的订单'"
         @selection-change="selected = $event"
       >
         <el-table-column v-if="batch" type="selection" width="38" :selectable="selectable" />
@@ -298,7 +344,8 @@ async function acceptSelected() {
             <el-tag size="small" :type="statusTone[row.status as OrderStatus]">{{
               orderState(row)
             }}</el-tag>
-            <small v-if="row.status === 'paid'">{{ row.accepted ? '已接单' : '待接单' }}</small>
+            <small>{{ acceptanceLabel(row) }}</small>
+            <small v-if="row.status === 'completed'">{{ reviewLabel(row) }}</small>
             <small v-else-if="row.logistics">{{ row.logistics.carrier }}</small>
           </template>
         </el-table-column>
@@ -402,6 +449,23 @@ async function acceptSelected() {
   font-size: 12px;
   opacity: 0.85;
 }
+.order-facets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 15px 0 0;
+}
+.order-facets :deep(.el-select) {
+  width: 146px;
+}
+.order-facets > .el-input {
+  width: 207px;
+}
+.phone-label {
+  color: #546680;
+  font-size: 13px;
+}
 .filters,
 .controls,
 footer,
@@ -415,6 +479,9 @@ footer {
   flex-wrap: wrap;
   padding: 17px 0;
 }
+.filters :deep(.el-checkbox) {
+  margin-left: auto;
+}
 .filters > .el-input {
   width: 286px;
   max-width: 100%;
@@ -422,10 +489,13 @@ footer {
 .filters :deep(.el-select) {
   width: 146px;
 }
-.filters :deep(.el-date-editor) {
+.order-facets :deep(.el-date-editor) {
   width: 253px;
   max-width: 100%;
   flex: none;
+}
+.review-help {
+  margin: 0 0 12px;
 }
 .controls .el-button,
 .filters .el-button {
@@ -467,6 +537,10 @@ footer {
 @media (max-width: 660px) {
   .orders {
     padding: 0 10px;
+  }
+  .order-facets > * {
+    flex: 1 1 134px;
+    min-width: 0;
   }
   .filters > .el-input {
     width: 100%;

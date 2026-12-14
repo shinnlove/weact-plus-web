@@ -1,3 +1,4 @@
+import { saveOpenAuthorization } from './openAuthorization'
 import { createMockApi } from './engine'
 import { sharedLedger } from './ledger'
 import { fail } from './productRules'
@@ -31,11 +32,13 @@ export async function officeTransaction<T>(
     const key = actor.storeId + '/' + name
     const last = db.office?.[key]
     const revision = last?.revision ?? 'new'
-    const copy = JSON.parse(JSON.stringify(last?.data ?? seed())) as T
+    const current = last?.data ?? seed()
+    const copy = JSON.parse(JSON.stringify(current)) as T
     if (!update) return { revision, data: copy }
     if (revision !== update.revision) fail(409, '其他窗口已修改这组资料，请刷新后核对再操作')
     const result: unknown = update.apply(copy)
     if (result instanceof Promise) fail(400, '请先准备好资料，再保存')
+    if (name === 'official') saveOpenAuthorization(current, copy)
     const next = { revision: crypto.randomUUID(), data: copy }
     db.office ??= {}
     db.office[key] = next

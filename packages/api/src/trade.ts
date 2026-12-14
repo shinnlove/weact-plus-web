@@ -203,12 +203,19 @@ export function tradeClient(opts: WireOptions) {
 }
 export * from './express'
 import type { DeliveryForm, MerchantEvent } from './express'
+import type { MerchantOrderQuery, MerchantOrderPage } from './merchantOrderQuery'
+export * from './merchantOrderQuery'
 
 /** 与运费模板共同使用 Java 的 OrderManageRequest 控制器和会话。 */
 export function merchantOrderClient(opts: WireOptions) {
   const request = spring(opts)
   const path = '/Admin/OrderManageRequest/'
   return {
+    search: (query: MerchantOrderQuery, page = 1, rows = 10) =>
+      request<MerchantOrderPage>(
+        path + 'conditionSearchOrder',
+        new URLSearchParams({ ...query, page: String(page), rows: String(rows) }),
+      ),
     events: (oid: string, page = 1, rows = 10) =>
       request<{ rows: MerchantEvent[]; total: number }>(
         path + 'getOrderStatus',

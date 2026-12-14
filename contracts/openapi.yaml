@@ -1520,7 +1520,7 @@ paths:
     get:
       operationId: couponRecords
       summary: 查询核销记录
-      description: 总店按品牌查询，分店只查本店。核销记录不含顾客的券码和密码。
+      description: 总店演示按品牌查询。分店页面已迁至 branch-coupons.yaml。核销记录不含完整券码和密码。
       responses:
         '200':
           description: 查询核销记录
@@ -1538,7 +1538,8 @@ paths:
       - $ref: '#/components/parameters/BranchScope'
     post:
       operationId: checkCoupon
-      summary: 门店验券并试算
+      deprecated: true
+      summary: 仅旧演示回归 · 门店验券并试算
       description: 需 coupon:redeem。使用当前账号所属门店的单款商品现价，验券不锁定也不核销。
       requestBody:
         required: true
@@ -1563,7 +1564,8 @@ paths:
       - $ref: '#/components/parameters/BranchScope'
     post:
       operationId: redeemCoupon
-      summary: 确认门店核销
+      deprecated: true
+      summary: 仅旧演示回归 · 确认门店核销
       description: 需 coupon:redeem。提交试算返回的应付金额，服务端重新检查门店、商品、券状态及价格。核销后不可再线上使用。
       requestBody:
         required: true
@@ -2713,7 +2715,7 @@ components:
             points: { type: integer, enum: [0] }
         - properties:
             enabled: { type: boolean, enum: [true] }
-            points: { type: integer, minimum: 1, maximum: 999999 }
+            points: { type: integer, minimum: 1, maximum: 999999999 }
     ProductOptions:
       type: object
       description: 商品创建后不能变更类型。仅自提时必须免邮。
@@ -2865,7 +2867,8 @@ components:
         - type: object
           required: [id, skus, tags, warningThreshold]
           properties:
-            score_onshelf: { type: integer, enum: [0, 1], description: 积分商城上下架，独立于普通销售和等级规则 }
+            score_onshelf:
+              { type: integer, enum: [0, 1], description: 积分商城上下架，独立于普通销售和等级规则 }
             score_onshelf_time: { type: integer, description: 上架秒级时间戳，下架为 -1 }
             categoryOrder: { type: integer, minimum: 0, maximum: 999999 }
             tags:
@@ -3090,6 +3093,7 @@ components:
             createdAt: { type: string, format: date-time }
             customer: { type: string }
             customerId: { type: string }
+            customerPhone: { type: string, description: 下单人电话。可能缺失，不能用收件电话替代 }
             guideId: { type: string }
             guideName: { type: string }
             buyerNote: { type: string, maxLength: 200 }
@@ -3098,7 +3102,10 @@ components:
             deliveryMethod: { type: string, enum: [express, pickup] }
             status: { $ref: '#/components/schemas/OrderStatus' }
             reviewed:
-              { type: boolean, description: 已提交商品及适用的导购评价。旧订单无此字段时视为未评价 }
+              {
+                type: boolean,
+                description: 已提交商品及适用的导购评价。后台仅按已完成单明确的布尔值筛选，缺失表示未记录,
+              }
             signedAt: { type: string, format: date-time }
             refund: { $ref: '#/components/schemas/Refund' }
             coupon: { $ref: '#/components/schemas/CouponDiscount' }
@@ -3228,7 +3235,8 @@ components:
         instruction: { type: string, maxLength: 255 }
         name: { type: string, minLength: 1, maxLength: 36, pattern: '\S' }
         kind: { type: string, enum: [cash, discount, special] }
-        value: { type: number, description: 特价券填每件用券价，满减券填元，折扣券填折数，如 8.5 表示八五折 }
+        value:
+          { type: number, description: 特价券填每件用券价，满减券填元，折扣券填折数，如 8.5 表示八五折 }
         threshold: { type: number, minimum: 0, maximum: 999999.99, multipleOf: 0.01 }
         startsAt: { type: string, format: date-time, description: 含生效时刻 }
         endsAt: { type: string, format: date-time, description: 不含失效时刻 }
@@ -3509,7 +3517,7 @@ components:
     CouponRecord:
       type: object
       additionalProperties: false
-      required: [id, name, amount, campaignId, channel, storeId, usedAt, operator, remark]
+      required: [id, name, campaignId, channel, storeId, usedAt, operator, remark]
       properties:
         pri: { type: integer, enum: [0, 1], description: 折扣价为 0，正价为 1 }
         customerId: { type: string }
@@ -3522,7 +3530,7 @@ components:
         storeId: { type: string }
         usedAt: { type: string, format: date-time }
         operator: { type: string }
-        remark: { type: string, maxLength: 120 }
+        remark: { type: string, maxLength: 255 }
         orderId: { type: string }
         productName: { type: string }
         quantity: { type: integer, minimum: 1, maximum: 99 }
@@ -3530,10 +3538,10 @@ components:
       oneOf:
         - properties:
             channel: { type: string, enum: [online] }
-          required: [orderId]
+          required: [orderId, amount]
         - properties:
             channel: { type: string, enum: [offline] }
-          required: [productName, quantity, subtotal]
+          description: 分店线下表单仅登记使用，旧演示记录可包含商品试算数据。
     OrderAction:
       type: object
       required: [type, version]
@@ -3664,7 +3672,8 @@ components:
           address,
         ]
       properties:
-        amount: { type: integer, minimum: 1, maximum: 999999999, description: 单一规格的换购件数，默认一件 }
+        amount:
+          { type: integer, minimum: 1, maximum: 999999999, description: 单一规格的换购件数，默认一件 }
         requestId:
           { type: string, pattern: '^[A-Za-z0-9_-]{8,80}$', description: 同一顾客同一次兑换的重试标识 }
         productId: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
@@ -4380,7 +4389,7 @@ components:
             properties:
               storeId: { type: string, minLength: 1 }
               productId: { type: string, minLength: 1 }
-              points: { type: integer, minimum: 1, maximum: 999999 }
+              points: { type: integer, minimum: 1, maximum: 999999999 }
     ExchangeSettings:
       type: object
       required: [exchangeEnabled, exchangeRules]
@@ -5101,7 +5110,6 @@ components:
             'office:service',
             'office:payments',
             'office:express',
-
           ]
         menus:
           - { key: dashboard, title: 工作台, icon: dashboard, path: /dashboard }

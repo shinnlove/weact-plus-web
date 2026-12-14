@@ -103,7 +103,7 @@ async function load() {
   try {
     const [list, used, branches, catalog] = await Promise.all([
       props.api.coupons(),
-      props.api.couponRecords(),
+      demo ? props.api.couponRecords() : Promise.resolve([]),
       props.api.stores(),
       props.api.products(),
     ])
@@ -391,7 +391,13 @@ async function stop(c: CouponCampaign) {
             />
           </el-table>
         </section>
-        <CouponRecords :rows="details" :stores="stores" />
+        <CouponRecords v-if="demo" :rows="details" :stores="stores" />
+        <el-alert
+          v-else
+          type="info"
+          title="总店核销明细待接入，请登录相应分店查询本店用券记录。"
+          :closable="false"
+        />
       </template>
     </el-drawer>
   </section>

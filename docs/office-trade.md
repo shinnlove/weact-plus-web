@@ -1,5 +1,7 @@
 # 商家交易、分店履约和收银核对
 
+> [P0 商品订单筛选](p0-orders.md)补充了接单状态、评价状态和两类电话的逐操作核对。
+
 静态基线为 weact-plus-web f952c481b9beac6fbb0a3579a9ffcdf878f95b88、weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6、用户提供的 ThinkPHP 3.1.3 原包。原包没有可核验的 Git 提交号。下列 PHP 模板与方法均在 APP/Modules 下。数据使用虚构品牌，未联调微信、商户账户或 Java 服务。
 
 ## 逐操作依据与验收

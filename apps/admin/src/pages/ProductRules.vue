@@ -23,9 +23,10 @@ const levels = ([1, 2, 3] as const).map((level) => {
   return { level, enabled: !!rule?.enabled, points: rule?.points ? String(rule.points) : '' }
 })
 const rules = ref(levels)
-function pointValue(raw: string, label: string) {
-  if (!/^\d{1,6}$/.test(raw.trim()) || Number(raw) <= 0)
-    throw new Error(label + '须为 1 到 999999 之间的整数')
+function pointValue(raw: string, label: string, exchange = false) {
+  const max = exchange ? 999999999 : 999999
+  if (!/^\d+$/.test(raw.trim()) || Number(raw) <= 0 || Number(raw) > max)
+    throw new Error(label + '须为 1 到 ' + max + ' 之间的整数')
   return Number(raw)
 }
 
@@ -55,7 +56,7 @@ function read(
     return {
       level: row.level,
       enabled,
-      points: enabled ? pointValue(row.points, row.level + ' 级会员换购积分') : 0,
+      points: enabled ? pointValue(row.points, row.level + ' 级会员换购积分', true) : 0,
     }
   })
   return {

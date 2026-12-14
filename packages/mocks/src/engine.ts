@@ -92,6 +92,7 @@ export function createMockApi(
 ): Omit<
   MerchantApi,
   | 'feedback'
+  | 'score'
   | 'scoreShelf'
   | 'distribution'
   | 'postage'
@@ -99,6 +100,7 @@ export function createMockApi(
   | 'authority'
   | 'catering'
   | 'branchMeals'
+  | 'branchCoupons'
 > {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 

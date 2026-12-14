@@ -1,3 +1,4 @@
+import { removeScoreRules } from './score'
 import type { Profile } from '@weact/api'
 import type { Ledger, StockedProduct } from './fixtures'
 import { fail } from './productRules'
@@ -48,6 +49,7 @@ export function changeScoreShelf(
   const now = Math.floor(Date.now() / 1000)
   for (const product of selected) {
     if (drop) {
+      removeScoreRules(db, product)
       product.score_onshelf ??= product.exchangeEnabled ? 1 : 0
       product.exchangeEnabled = false
       product.exchangeRules = ([1, 2, 3] as const).map((level) => ({ level, points: 0, enabled: false }))

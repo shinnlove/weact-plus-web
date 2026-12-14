@@ -117,6 +117,7 @@ export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
 }
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
 export type Ledger = {
+  scoreRules?: import('./score').ScoreRules
   merchantDishes?: import('./merchantDishes').MerchantCatalog
   office?: Record<string, { revision: string; data: unknown }>
   catering?: import('./catering').CateringState
@@ -335,6 +336,11 @@ export function withSales(ledger: Ledger): Ledger {
     for (const rows of Object.values(product.byStore)) {
       for (const row of rows) row.sold = 0
     }
+  }
+  for (const { order } of ledger.redemptions?.records ?? []) {
+    if (order.storeId !== cloud || order.status === 'cancelled') continue
+    const sku = products.get(order.productId)?.byStore[cloud]?.find((row) => row.id === order.skuId)
+    if (sku) sku.sold = (sku.sold ?? 0) + (order.amount ?? 1)
   }
   for (const order of ledger.orders) {
     if (!['paid', 'shipped', 'completed', 'refund_pending'].includes(order.status)) continue

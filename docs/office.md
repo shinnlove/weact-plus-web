@@ -1,5 +1,7 @@
 # 微动双后台 · 页面与交互验收
 
+> 本次复核的 9 份模板对应 [五项 P0 页面与交互](p0.md)。以下保留双后台首次迁移范围和当时的验收记录。
+
 适用范围为本次手动前端迁移。前端基线为 [master f952c48](https://github.com/shinnlove/weact-plus-web/commit/f952c481b9beac6fbb0a3579a9ffcdf878f95b88)。#17 已关闭且未合入。本次从主干单独交付，接单、加餐和结账已重新走查。原微动 ThinkPHP 3.1.3 的模板与 Action 按原包核对，旧版基线为 `020584f279c299cc27a8891aea372d0259f98486`。Java 核对版本为 `204ff64f7719ada7a81dfa6dc02def2f795997e6`，再次比较至 `cbd70723bc22b7152bb4439dc1f1fa8a49c6e08d` 仅 README、说明及图片变化。未写入后端。
 
 ## 如何验收

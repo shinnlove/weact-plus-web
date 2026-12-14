@@ -7,12 +7,16 @@ export * from './questions'
 import { feedbackDesk } from './questions'
 export * from './managedDishes'
 export * from './catering'
+export * from './branchCoupons'
+import { branchCouponClient } from './branchCoupons'
 export * from './branchMeals'
 import { branchMealClient } from './branchMeals'
 import { cateringClient } from './catering'
 export * from './authority'
 import { authorityClient } from './authority'
 export * from './directory'
+import { scoreAdmin, scoreHistory } from './score'
+export * from './score'
 import { scoreShelfClient } from './scoreShelf'
 export * from './scoreShelf'
 import { distributionClient } from './distribution'
@@ -62,8 +66,10 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     catering: cateringClient(options),
     feedback: feedbackDesk(options),
     branchMeals: branchMealClient(options),
+    branchCoupons: branchCouponClient(options),
     authority: authorityClient(options),
     scoreShelf: scoreShelfClient(options),
+    score: scoreAdmin(options),
     distribution: distributionClient(options),
     directory: directoryAdmin(options),
     postage: postageClient(options),
@@ -79,8 +85,14 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     importProducts: (rows) => post('/products/import', { rows }),
     receiveStock: (id, data) => post(item(id) + '/receipts', data),
     erpProducts: (storeId) => get('/erp/' + encodeURIComponent(storeId) + '/products'),
-    redemptions: () => get('/redemptions'),
-    actOnRedemption: (id, data) => post('/redemptions/' + encodeURIComponent(id) + '/actions', data),
+    redemptions:
+      scope === 'admin'
+        ? scoreHistory(options, true, () => get('/redemptions'))
+        : () => (options.mock || options.adapter ? get('/redemptions') : Promise.resolve([])),
+    actOnRedemption: (id, data) =>
+      options.mock || options.adapter
+        ? post('/redemptions/' + encodeURIComponent(id) + '/actions', data)
+        : Promise.reject(new Error('旧兑换单操作仅限演示')),
     support: () => get('/support'),
     actOnSupport: (id, data) => post('/support/' + encodeURIComponent(id) + '/actions', data),
     savedReplies: () => get('/support-replies'),
@@ -116,9 +128,19 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     coupons: () => get('/coupons'),
     createCoupon: (data) => post('/coupons', data),
     stopCoupon: (id) => post('/coupons/' + encodeURIComponent(id) + '/stop'),
-    couponRecords: () => get('/coupons/records'),
-    checkCoupon: (data) => post('/coupons/check', data),
-    redeemCoupon: (data) => post('/coupons/redeem', data),
+    // 旧版商品试算仅保留给历史演示回归，真实分店使用 branchCoupons。
+    couponRecords: () =>
+      options.mock || options.adapter
+        ? get('/coupons/records')
+        : Promise.reject(new Error('请使用分店核销记录接口')),
+    checkCoupon: (data) =>
+      options.mock || options.adapter
+        ? post('/coupons/check', data)
+        : Promise.reject(new Error('旧版试算仅供演示')),
+    redeemCoupon: (data) =>
+      options.mock || options.adapter
+        ? post('/coupons/redeem', data)
+        : Promise.reject(new Error('请使用分店核销接口')),
     carriers: () => get('/carriers'),
     updateCarriers: async (data) => (await http.put('/carriers', data)).data,
     orders: () => get('/orders'),

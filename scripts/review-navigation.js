@@ -1,7 +1,7 @@
 // 仅用于 build:demo 的联动外壳。应用仍由各自路由和会话决定允许显示的页面。
 const $ = (selector, root = document) => root.querySelector(selector)
 const pages = JSON.parse($('#pages').textContent)
-const { version, apps, groups, journeys, legacy } = JSON.parse($('#features').textContent)
+const { version, apps, groups, journeys, legacy, walkthroughs } = JSON.parse($('#features').textContent)
 const main = $('main')
 const guide = $('dialog')
 const directory = $('#directory')
@@ -113,6 +113,30 @@ function showStep(i) {
   flow.hidden = false
   openApp(app, path)
 }
+const scenarioIcons = { coupon: 10, meal: 13, order: 4, auth: 5, score: 8 }
+const currentPaths = new Set()
+for (const [id, title, detail, steps] of walkthroughs) {
+  const card = button(
+    '',
+    () => {
+      journey = [title, detail, steps]
+      showStep(0)
+    },
+    'walkthrough',
+  )
+  card.dataset.scenario = id
+  card.append(
+    icon(icons[scenarioIcons[id]]),
+    node('strong', title),
+    node('span', detail),
+    icon('M5 12h14m-6-6 6 6-6 6'),
+  )
+  $('#walkthroughs').append(card)
+  for (const [app, path] of steps) currentPaths.add(app + path)
+}
+function isCurrent([app, path]) {
+  return currentPaths.has(app + path)
+}
 for (const route of journeys) {
   const [name, hint, steps] = route
   const card = button(
@@ -129,7 +153,7 @@ for (const route of journeys) {
 }
 const all = groups.flatMap(([, items]) => items)
 const sections = [['全部业务', all], ...groups]
-const tabs = [['', '全部应用'], ['new', '本批新增'], ...Object.entries(apps)]
+const tabs = [['', '全部应用'], ['new', '本轮 P0'], ...Object.entries(apps)]
 for (const [tab, title] of tabs) {
   const chip = button(title, () => {
     selected = tab
@@ -163,8 +187,10 @@ function render() {
   const filtered = groups.map(([title, items]) => [
     title,
     items.filter(([app, path, name, hint, release]) => {
-      if (selected && !(selected === 'new' ? release : app === selected)) return false
-      const text = [title, app, apps[app], path, name, hint, release].join(' ').toLowerCase()
+      if (selected && !(selected === 'new' ? isCurrent([app, path]) : app === selected)) return false
+      const text = [title, app, apps[app], path, name, hint, release, isCurrent([app, path]) ? 'P0' : '']
+        .join(' ')
+        .toLowerCase()
       return words.every((word) => text.includes(word))
     }),
   ])
@@ -179,23 +205,14 @@ function render() {
   cards.replaceChildren()
   let count = 0
   const visible = filtered.filter(([title]) => !area || area === title)
-  // 首页优先展示本批新增入口。检索结果连续排列，避免稀疏分组。
   const flat = visible.flatMap(([, items]) => items)
-  const fresh = flat
-    .filter((row) => row[4])
-    .sort((a, b) => Number(b[4] === '双后台') - Number(a[4] === '双后台') || b[4].localeCompare(a[4]))
   const display = area
     ? visible
     : input.value.trim()
       ? [['搜索结果', flat]]
       : selected === 'new'
-        ? [['本批新增', fresh]]
-        : selected
-          ? visible
-          : [
-              ['本批新增', fresh],
-              ...visible.map(([title, items]) => [title, items.filter((row) => !row[4])]),
-            ]
+        ? [['本轮涉及的页面', flat]]
+        : visible
   for (const [title, items] of display) {
     if (!items.length || (area && area !== title)) continue
     const heading = node('div', '', 'title')
@@ -209,7 +226,8 @@ function render() {
       card.dataset.path = path
       const label = node('div', '', 'label')
       label.append(node('span', apps[app], app))
-      if (release) label.append(node('em', release))
+      if (isCurrent([app, path])) label.append(node('em', 'P0'))
+      else if (release) label.append(node('em', release))
       label.append(icon('M5 19 19 5M6 5h13v13'))
       card.append(label, node('strong', name), node('span', hint, 'hint'))
       grid.append(card)
@@ -231,6 +249,7 @@ $('#empty button').onclick = $('#clear').onclick = clearFilters
 input.oninput = render
 $('#practice').onclick = $('#help').onclick = () => guide.showModal()
 $('#close').onclick = () => guide.close()
+$('#reopen').onclick = () => showStep(position)
 $('#prev').onclick = () => showStep(position - 1)
 $('#next').onclick = () => showStep(position + 1)
 $('#end').onclick = () => {

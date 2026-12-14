@@ -1,3 +1,4 @@
+import { matchesBranchSearch } from './branchSearch'
 import { cateringStore } from './catering'
 import type { Ledger } from './fixtures'
 import { fullyReturned, remaining, type MealState, type Round } from './meal'
@@ -74,34 +75,13 @@ function summary(r: Round) {
   }
 }
 
-// SubbranchDaoMapper 的 visual_number LIKE '%...%'。保留 % 和 _，不把输入当作正则表达式。
-function matchesNumber(number: string, search: string) {
-  const text = number.toLowerCase()
-  if (!/[%_\\]/.test(search)) return text.includes(search.toLowerCase())
-  const pattern = '%' + search.toLowerCase() + '%'
-  const matches = Array<boolean>(text.length + 1).fill(false)
-  matches[0] = true
-  for (let i = 0; i < pattern.length; i++) {
-    if (pattern[i] === '%') {
-      for (let j = 1; j <= text.length; j++) matches[j] ||= matches[j - 1]
-    } else {
-      const wildcard = pattern[i] === '_'
-      if (pattern[i] === '\\') i++
-      for (let j = text.length; j > 0; j--)
-        matches[j] = matches[j - 1] && (wildcard || text[j - 1] === pattern[i])
-      matches[0] = false
-    }
-  }
-  return matches[text.length]
-}
-
 function list(orders: Round[], fields: URLSearchParams) {
   const page = integer(fields.get('page') || '1')
   const rows = integer(fields.get('rows') || '20')
   if (page < 1 || page > 100000 || rows < 1 || rows > 100) fail(400, '分页范围超出限制')
   const search = fields.get('searchcontent') ?? ''
   const matches = orders
-    .filter((r) => matchesNumber(r.visualNumber, search))
+    .filter((r) => matchesBranchSearch(r.visualNumber, search))
     .sort((a, b) => b.orderTime - a.orderTime || compare(b.orderId, a.orderId))
   return {
     total: matches.length,
@@ -457,6 +437,30 @@ async function counter(
   return receipt(bill)
 }
 
+function visibleOrders(orders: Round[], actor: Store) {
+  const own = inStore(actor)
+  return orders.filter((r) => own(r) && !r.deleted && (!r.delivery || r.isPayed))
+}
+
+// 对应 PHP 的 wechatuserinfo.nickname 与 cateordermain.pay_indeed。仅用于演示，
+// 不给 Java 的餐单列表增添字段，也不把订单总价当作已实收金额。
+const demoGuests = [{ tenantId: 'demo-cafe', userId: 'cafe-guest', nickname: '小岚' }]
+export function mealFacts(db: Ledger, actor: Store, orderIds: string[]) {
+  const requested = new Set(orderIds)
+  const facts = new Map<string, { nickname?: string; paid?: number }>()
+  for (const row of visibleOrders(db.meals?.orders ?? [], actor)) {
+    if (!requested.has(row.orderId)) continue
+    if (facts.has(row.orderId)) fail(409, '历史库中有重复记录，请核对')
+    const guest = demoGuests.find((g) => g.tenantId === row.tenantId && g.userId === row.userId)
+    const paid = row.payIndeed
+    facts.set(row.orderId, {
+      nickname: guest?.nickname,
+      paid: typeof paid === 'number' && Number.isFinite(paid) && paid >= 0 ? paid : undefined,
+    })
+  }
+  return facts
+}
+
 // HTTP 方法、会话权限、跨窗口锁及成功后的账本持久化由分店路由统一处理。
 export async function branchMealRequest(
   db: Ledger,
@@ -482,8 +486,7 @@ export async function branchMealRequest(
   if (path === '/Subbranch/CateBill/preview' || path === '/Subbranch/CateBill/confirm')
     return counter(state, actor, open, path.endsWith('/confirm'), fields, key)
 
-  const own = inStore(actor)
-  const visible = state.orders.filter((r) => own(r) && !r.deleted && (!r.delivery || r.isPayed))
+  const visible = visibleOrders(state.orders, actor)
   switch (path) {
     case '/Subbranch/CateOrder/read':
     case '/Subbranch/CateOrder/conditionSearchOrder':

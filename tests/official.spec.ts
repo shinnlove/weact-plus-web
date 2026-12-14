@@ -89,6 +89,8 @@ test('公众号绑定与开放平台授权分离，启用支付版本需模拟�
   await expect(page.getByText('已模拟绑定', { exact: true })).toBeVisible()
   await button(page, '开放平台授权').click()
   await button(page, '开始模拟授权').click()
+  await button(page, '模拟管理员扫码').click()
+  await page.getByRole('checkbox', { name: '消息管理' }).check()
   await button(page, '确认模拟授权').click()
   await expect(page.getByText('已模拟授权', { exact: true })).toBeVisible()
   for (const v of [2, 3]) {

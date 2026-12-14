@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { acceptanceLabel, reviewLabel } from './orderFilters'
 import type { Order } from '@weact/api'
 import {
   type ActionType,
@@ -108,7 +109,13 @@ const demo = __WEACT_BACKEND__ !== 'api'
     <h3>收件与配送</h3>
     <dl>
       <dt>下单人</dt>
-      <dd>{{ order.customer }}　·　{{ order.accepted ? '已接单' : '未接单' }}</dd>
+      <dd>
+        {{ order.customer }}　{{ order.customerPhone || '电话未记录' }}　·　{{ acceptanceLabel(order) }}
+      </dd>
+      <template v-if="order.status === 'completed'">
+        <dt>评价状态</dt>
+        <dd>{{ reviewLabel(order) }}</dd>
+      </template>
       <dt>收货人</dt>
       <dd>{{ order.receiver }}　{{ order.phone }}</dd>
       <template v-if="order.deliveryMethod === 'pickup'">

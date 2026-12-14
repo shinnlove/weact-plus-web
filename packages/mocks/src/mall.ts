@@ -346,6 +346,7 @@ function advance(db: Ledger, order: Order, op: string, raw: unknown) {
   } else {
     if (order.status !== 'shipped') fail(409, '仅已发货或已交付的订单可以签收')
     order.status = 'completed'
+    order.reviewed = false
     order.signedAt = at
     syncOrderPoints(db, order)
     order.history.push({

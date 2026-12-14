@@ -1,5 +1,7 @@
 # 分店接单、同桌加餐与模拟合结
 
+> [P0 餐单核对](p0-dining.md)已将下文早期的本页筛选改为在门店可见数据内先筛选后分页。堂食加餐按[用户确认的规则](dining-additions.md)处理。
+
 山岚咖啡金华店的店员在 Subbranch 处理本店餐单，顾客在 CateIndustry 查看自己的餐单。按[后续确认的规则](dining-additions.md)，堂食演示未结账就允许顾客和门店追加，门店可按份退菜。每轮保留各自的单号、明细和状态。现场收款可选一张原单，也可核对同次用餐的全部待收原单。**收款按钮只在演示构建开放，未进行真实支付或 Java 联调。**
 
 核对基线为[前端 master](https://github.com/shinnlove/weact-plus-web/commit/f952c481b9beac6fbb0a3579a9ffcdf878f95b88)、原微动 weact `020584f279c299cc27a8891aea372d0259f98486`、weact-plus `204ff64f7719ada7a81dfa6dc02def2f795997e6`。上游见 [v15 餐车与堂食点单](v15-meal.md)和[顾客查单与付款](v15-cateindustry-orders.md)。

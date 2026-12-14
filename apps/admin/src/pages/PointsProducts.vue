@@ -7,7 +7,8 @@ import type {
   Profile,
   Product,
   MemberTier,
-  ExchangeSettings,
+  ScoreStorage,
+  ScoreRule,
 } from '@weact/api'
 import { Download, RefreshCw, Search } from '@lucide/vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -22,21 +23,17 @@ const allowed = computed(
 )
 const readOrders = profile.permissions.includes('redemption:read')
 const orders = ref<Redemption[]>([])
-const soldBySku = computed(() => {
+const soldByProduct = computed(() => {
   const counts = new Map<string, number>()
   for (const order of orders.value) {
-    if (order.status === 'cancelled') continue
-    const key = order.productId + '/' + order.skuId
+    if (order.status === 'cancelled' || order.storeId !== 'cloud') continue
+    const key = order.productId
     counts.set(key, (counts.get(key) ?? 0) + (order.amount ?? 1))
   }
   return counts
 })
-function sold(product: Product, sku?: string) {
-  return product.skus.reduce(
-    (sum, row) =>
-      sum + (!sku || row.id === sku ? (soldBySku.value.get(product.id + '/' + row.id) ?? 0) : 0),
-    0,
-  )
+function sold(product: Product) {
+  return soldByProduct.value.get(product.id) ?? 0
 }
 const catalog = ref<Product[]>([])
 const tiers = ref<MemberTier[]>([])
@@ -51,7 +48,16 @@ const target = ref<Product>()
 const editing = ref(false)
 const saving = ref(false)
 const formError = ref('')
-const draft = ref<{ tier: MemberTier; enabled: boolean; points: string }[]>([])
+const draft = ref<{ tier: MemberTier; enabled: boolean; points: string; original?: ScoreRule }[]>([])
+const stockDetails = ref<Record<string, ScoreStorage>>({})
+async function expanded(row: Product, rows: Product[]) {
+  if (!rows.some((p) => p.id === row.id)) return
+  try {
+    stockDetails.value[row.id] = await api.score.storage(row.id)
+  } catch (e) {
+    ElMessage.error(failureText(e))
+  }
+}
 const selected = ref<Product[]>([])
 const shelf = ref('all')
 const activeShelf = (row: Product) =>
@@ -139,6 +145,13 @@ async function load() {
     orders.value = records
     tiers.value = program.tiers
     catalog.value = products
+    await Promise.all(
+      Object.keys(stockDetails.value)
+        .filter((id) => products.some((p) => p.id === id))
+        .map(async (id) => {
+          stockDetails.value[id] = await api.score.storage(id)
+        }),
+    )
   } catch (e) {
     error.value = failureText(e)
   } finally {
@@ -173,49 +186,69 @@ function exportList() {
     ]),
   ])
 }
-function open(product: Product) {
+async function open(product: Product) {
+  if (saving.value) return
   target.value = product
-  draft.value = tiers.value.map((tier) => {
-    const points = rule(product, tier.level)
-    return { tier, enabled: !!points, points: points ? String(points) : '' }
-  })
   formError.value = ''
-  editing.value = true
+  try {
+    const detail = await api.score.storage(product.id)
+    if (target.value.id !== product.id) return
+    stockDetails.value[product.id] = detail
+    draft.value = tiers.value.map((tier) => {
+      const original = detail.scorearealist.find((r) => r.member_level === tier.level)
+      return {
+        tier,
+        original,
+        enabled: !!original?.is_use,
+        points: original?.score_amount ? String(original.score_amount) : '',
+      }
+    })
+    editing.value = true
+  } catch (e) {
+    ElMessage.error(failureText(e))
+  }
 }
 const enabled = computed(() => draft.value.some((row) => row.enabled))
 async function save() {
   const p = target.value
   if (!p || saving.value) return
   formError.value = ''
-  if (draft.value.some((r) => r.enabled && !/^[1-9]\d{0,5}$/.test(r.points.trim()))) {
-    formError.value = '请为每个已开启的等级填写 1 至 999999 的整数积分'
+  if (draft.value.some((r) => r.enabled && !/^[1-9]\d{0,8}$/.test(r.points.trim()))) {
+    formError.value = '请为每个已开启的等级填写 1 至 999999999 的整数积分'
     return
   }
-  const previous: ExchangeSettings = {
-    exchangeEnabled: !!p.exchangeEnabled,
-    exchangeRules: tiers.value.map((t) => ({
-      level: t.level,
-      enabled: !!rule(p, t.level),
-      points: rule(p, t.level),
-    })),
-  }
-  const exchangeRules = draft.value.map((r) => ({
-    level: r.tier.level,
-    enabled: r.enabled,
-    points: r.enabled ? Number(r.points) : 0,
-  }))
   saving.value = true
+  let count = 0
   try {
-    const saved = await api.setExchangeRules(p.id, {
-      exchangeEnabled: enabled.value,
-      exchangeRules,
-      previous,
-    })
-    catalog.value = catalog.value.map((row) => (row.id === p.id ? saved : row))
+    const latest = await api.score.storage(p.id)
+    for (const row of draft.value) {
+      const current = latest.scorearealist.find((r) => r.member_level === row.tier.level)
+      const old = row.original
+      if (
+        current?.rule_id !== old?.rule_id ||
+        current?.is_use !== old?.is_use ||
+        current?.score_amount !== old?.score_amount
+      )
+        throw new Error('规则已变更，请关闭后重新编辑')
+    }
+    for (const row of draft.value) {
+      if (row.tier.removed) continue
+      const old = row.original
+      const is_use = row.enabled ? 1 : 0
+      const score_amount = row.enabled ? Number(row.points) : 0
+      if ((!old && !row.enabled) || (old && old.is_use === is_use && old.score_amount === score_amount))
+        continue
+      if (old) await api.score.change({ rule_id: old.rule_id, score_amount, is_use })
+      else await api.score.save({ product_id: p.id, member_level: row.tier.level, score_amount, is_use })
+      count++
+    }
     editing.value = false
-    ElMessage.success(saved.exchangeEnabled ? '已保存换购规则' : '已关闭积分换购')
+    ElMessage.success(enabled.value ? '已保存换购规则' : '已关闭积分换购')
+    await load()
   } catch (e) {
-    formError.value = failureText(e)
+    formError.value =
+      (count ? '已保存 ' + count + ' 个等级。请关闭并重新编辑其余等级。' : '') + failureText(e)
+    if (count) await load()
   } finally {
     saving.value = false
   }
@@ -227,7 +260,7 @@ async function save() {
     <header class="page-head">
       <div>
         <h1>积分商品</h1>
-        <p>按会员等级设置换购门槛，顾客在已上架的门店查看。</p>
+        <p>按会员等级设置换购门槛。积分商城独立上架，兑换扣减总部规格库存。</p>
       </div>
       <div>
         <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
@@ -287,15 +320,16 @@ async function save() {
         row-key="id"
         empty-text="没有符合条件的商品，请调整筛选"
         @selection-change="select"
+        @expand-change="expanded"
       >
         <el-table-column v-if="demo" type="selection" width="44" />
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="stock">
               <strong>云库可用库存</strong
-              ><span v-for="sku in row.skus" :key="sku.id"
-                >{{ sku.color }} / {{ sku.size }}　<b>{{ sku.stock }}</b
-                ><small v-if="readOrders"> · 已兑换 {{ sold(row, sku.id) }} 件</small></span
+              ><span v-for="sku in stockDetails[row.id]?.skulist" :key="sku.skuId"
+                >{{ sku.product_color }} / {{ sku.product_size }}　<b>{{ sku.available }}</b
+                ><small v-if="readOrders"> · 已兑换 {{ sku.score_sell_amount }} 件</small></span
               >
             </div>
           </template>
@@ -399,7 +433,7 @@ async function save() {
           ><template #suffix>分</template></el-input
         >
       </div>
-      <p class="hint">关闭所有等级并保存即可移出积分专区。普通销售、库存和签收返分保持不变。</p>
+      <p class="hint">保存后各等级分别生效，未上架的商品需再上架积分商城。关闭所有等级即可暂停换购。</p>
       <el-alert v-if="formError" type="error" :title="formError" :closable="false" />
       <template #footer>
         <el-button :disabled="saving" @click="editing = false">取消</el-button>
