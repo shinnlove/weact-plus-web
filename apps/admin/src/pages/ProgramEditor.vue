@@ -34,7 +34,7 @@ function validate(): MemberProgram {
     )
   )
     throw new Error('等级门槛须为递增的整数，最高 999999 分')
-  return { version: program.version, theme: form.theme, cardName, benefits, tiers }
+  return { ...program, version: program.version, theme: form.theme, cardName, benefits, tiers }
 }
 async function save() {
   if (saving.value || stale.value) return
@@ -64,7 +64,19 @@ async function save() {
   >
     <el-form label-position="top" :disabled="saving || stale" @submit.prevent="save">
       <div class="appearance">
-        <section class="preview" :class="form.theme" aria-label="会员卡预览">
+        <section
+          class="preview"
+          :class="form.theme"
+          :style="
+            form.cover
+              ? {
+                  backgroundImage: 'linear-gradient(90deg,#0009,#0003),url(' + form.cover + ')',
+                  backgroundSize: 'cover',
+                }
+              : {}
+          "
+          aria-label="会员卡预览"
+        >
           <svg viewBox="0 0 380 185" preserveAspectRatio="none" aria-hidden="true">
             <path
               v-for="i in 17"
@@ -105,10 +117,10 @@ async function save() {
       <p class="note">
         品牌积分在各门店通用。保存后会按积分余额重新计算自动定级会员的等级，手动指定的等级保持不变。
       </p>
-      <section v-for="t in form.tiers" :key="t.level" class="tier">
+      <section v-for="t in form.tiers.filter((t) => !t.removed)" :key="t.level" class="tier">
         <span>LV.{{ t.level }}</span>
         <el-form-item label="等级名称" required
-          ><el-input v-model="t.name" :aria-label="'等级 ' + t.level + ' 名称'" maxlength="20"
+          ><el-input v-model="t.name" :aria-label="'等级 ' + t.level + ' 名称'" maxlength="50"
         /></el-form-item>
         <el-form-item label="最低积分" required
           ><el-input
@@ -124,7 +136,7 @@ async function save() {
             :aria-label="'等级 ' + t.level + ' 专属权益'"
             type="textarea"
             :autosize="{ minRows: 1, maxRows: 4 }"
-            maxlength="120"
+            maxlength="5000"
         /></el-form-item>
       </section>
       <el-form-item label="通用权益" required>
@@ -133,7 +145,7 @@ async function save() {
           aria-label="通用权益"
           type="textarea"
           :rows="4"
-          maxlength="1000"
+          maxlength="10000"
           show-word-limit
           placeholder="说明品牌会员的通用权益和使用方式"
         />

@@ -1,3 +1,4 @@
+import { validatePreview } from './communityImage'
 import type {
   Guide,
   GuideDraft,
@@ -150,6 +151,7 @@ const draftKeys = [
 ]
 
 function details(db: Ledger, actor: Profile, data: GuideDraft, original?: GuideRow): GuideDraft {
+  validatePreview(data.avatar)
   const { storeId, sex, birthday, level, role } = data
   if (!canSee(actor, storeId)) fail(403, '分店只能维护本店导购')
   if (original && original.storeId !== storeId) fail(400, '不能修改导购所属门店')
@@ -188,6 +190,7 @@ function details(db: Ledger, actor: Profile, data: GuideDraft, original?: GuideR
     storeId,
     name,
     nickname,
+    ...(data.avatar !== undefined && { avatar: data.avatar }),
     number: number.toUpperCase(),
     phone,
     sex,
@@ -250,7 +253,7 @@ export function guides(db: Ledger, actor: Profile): Guide[] {
 
 export function createGuide(db: Ledger, actor: Profile, data: GuideDraft) {
   requirePermission(actor, 'guide:write')
-  exact(data, draftKeys)
+  exact(data, data?.avatar !== undefined ? [...draftKeys, 'avatar'] : draftKeys)
   const row: GuideRow = {
     ...details(db, actor, data),
     id: crypto.randomUUID(),
@@ -263,7 +266,7 @@ export function createGuide(db: Ledger, actor: Profile, data: GuideDraft) {
 }
 
 export function updateGuide(db: Ledger, actor: Profile, id: string, data: GuideEdit) {
-  exact(data, [...draftKeys, 'version'])
+  exact(data, [...draftKeys, 'version', ...(data?.avatar !== undefined ? ['avatar'] : [])])
   const row = forUpdate(db, actor, id, data.version)
   Object.assign(row, details(db, actor, data, row), { version: row.version + 1 })
   return present(db, actor, row)
@@ -310,7 +313,8 @@ export function mallGuides(db: Ledger, customerId: string, storeId: string): Mal
   const { binding, hasPreference } = preference(db, customerId, storeId)
   return state(db)
     .records.filter((row) => row.storeId === storeId && row.active)
-    .map(({ id, name, nickname, level, role, introduction, version }) => ({
+    .map(({ id, name, nickname, level, role, introduction, version, avatar }) => ({
+      ...(avatar && { avatar }),
       id,
       name,
       nickname,

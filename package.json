@@ -12,7 +12,7 @@
     "typecheck": "vue-tsc --noEmit",
     "build": "pnpm typecheck && pnpm --filter './apps/*' -r build",
     "build:demo": "pnpm --filter './apps/*' -r build:demo && node scripts/inline.mjs",
-    "build:api": "pnpm --filter './apps/*' -r build:api",
+    "build:api": "pnpm --filter './apps/*' -r build:api && node scripts/check-api.mjs",
     "preview": "node scripts/preview.mjs",
     "prism": "pnpm dlx @stoplight/prism-cli@5.16.0 mock contracts/openapi.yaml",
     "test": "node --import tsx --test tests/*.test.ts",
@@ -20,19 +20,22 @@
     "format": "prettier --write .",
     "dev:cateindustry": "pnpm --filter @weact/cateindustry dev",
     "dev:wemall": "pnpm --filter @weact/wemall dev",
-    "test:demo": "node scripts/test-demo.mjs && node scripts/test-directory.mjs"
+    "test:demo": "node scripts/test-demo.mjs && node scripts/test-directory.mjs && node scripts/test-pair.mjs",
+    "test:office": "node scripts/test-office.mjs"
   },
   "dependencies": {
     "@lucide/vue": "1.91.0",
     "axios": "1.22.0",
     "element-plus": "2.14.9",
     "pinia": "3.0.4",
+    "qrcode": "1.5.4",
     "vue": "3.5.47",
     "vue-router": "4.6.5"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
     "@types/node": "24.19.5",
+    "@types/qrcode": "1.5.6",
     "@vitejs/plugin-vue": "6.1.1",
     "@weact/api": "workspace:*",
     "ajv": "^8.20.0",

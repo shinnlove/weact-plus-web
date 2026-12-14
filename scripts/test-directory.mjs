@@ -107,6 +107,22 @@ try {
   await expect(cafe.locator('.orderinfo')).toContainText('已支付')
   await home()
 
+  // 现场顾客的付款和门店接单、上齐是三个不同动作，收款不重复登记。
+  await open('subbranch', '/meal-orders')
+  const paid = branch.locator('.meal-ticket').filter({ hasText: '已支付' }).first()
+  await expect(paid).toContainText('待接单')
+  await button(paid, '查看明细').click()
+  await expect(branch.getByRole('dialog')).toContainText('拿铁咖啡')
+  await button(branch, '返回').click()
+  await button(paid, '接单').click()
+  await button(branch, '确认接单').click()
+  await expect(paid).toContainText('已接单')
+  await button(paid, '整单上齐').click()
+  await button(branch, '确认上齐').click()
+  await expect(paid).toContainText('已上齐')
+  await expect(button(branch, '单笔收款')).toHaveCount(0)
+  await home()
+
   // 仅具备 Plus 权限的账号即使从目录选择分类管理也不能越过服务端菜单。
   const restricted = await setup(390)
   await restricted.locator('.feature[data-path="/categories"]').click()
@@ -189,7 +205,7 @@ try {
   await expect(cards).toHaveCount(rows.length)
   expect(errors).toEqual([])
   console.log(
-    '离线功能总览已验证扫码确认、餐车加餐与清空、餐单详情、模拟微信支付与历史、餐饮菜单、沽清与恢复、筛选、权限、分类、快递、咨询、回复、礼品兑换与发放。',
+    '离线功能总览已验证扫码确认、餐车加餐与清空、餐单详情、模拟微信支付与历史、分店接单与上齐、餐饮菜单、沽清与恢复、筛选、权限、分类、快递、咨询、回复、礼品兑换与发放。',
   )
 } finally {
   await browser.close()

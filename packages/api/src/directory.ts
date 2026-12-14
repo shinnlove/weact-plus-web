@@ -73,6 +73,12 @@ export function directoryAdmin(opts: WireOptions) {
       sid
         ? send<{ status: number }>(root + 'editSubbranchConfirm', { ...form, sid })
         : send<{ status: number; sid: string }>(root + 'addSubbranchConfirm', form),
+    locate: (
+      sid: string,
+      changes: Pick<ShopForm, 'sn' | 'prov' | 'city' | 'area' | 'addr' | 'lngx' | 'laty' | 'sd'>,
+    ) => send<{ status: number }>(root + 'editSubbranchConfirm', { ...changes, sid }),
+    remove: (sid: string) =>
+      send<{ errCode: number }>(root + 'delSubbranch', new URLSearchParams({ sid })),
     close: (sid: string, closed: 0 | 1) =>
       send<{ status: number; closed_status: 0 | 1 }>(
         root + 'closeSubbranch',

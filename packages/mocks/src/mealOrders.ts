@@ -52,7 +52,7 @@ function history(owned: Round[], fields: URLSearchParams) {
   }
 }
 
-function detail(db: Ledger, order: Round): MealOrderDetail {
+export function detail(db: Ledger, order: Round): MealOrderDetail {
   const menu = cateringStore(db, order.tenantId, order.branchId)?.menu
   return {
     order: { ...status(order), cus_mark_del: Number(!!order.customerHidden) },
@@ -143,6 +143,7 @@ export function mealOrderRequest(db: Ledger, actor: Guest, path: string, fields:
     if (order.isPayed || paymentLocked(order)) fail(409, '支付已完成或存在未关闭的渠道支付')
     // 选择现场收款或微信只登记方式，实际到账由收款确认或渠道回执更新。
     order.payMethod = method
+    order.modifiedAt = Math.max(Date.now(), (order.modifiedAt ?? order.orderTime) + 1)
     return ok()
   }
   if (cancel || path === root + 'delOrder') {

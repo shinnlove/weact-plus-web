@@ -11,6 +11,7 @@ const visible = (order: Order) =>
   props.profile.scope === 'subbranch' && order.storeId === props.profile.storeId
 const {
   busy,
+  archived,
   error,
   term,
   period,
@@ -67,6 +68,8 @@ function clear() {
       </div>
     </div>
     <OrderTable
+      allow-hide
+      v-model:archived="archived"
       v-model:term="term"
       v-model:period="period"
       :api="api"

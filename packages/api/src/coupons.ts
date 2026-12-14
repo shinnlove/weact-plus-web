@@ -1,11 +1,18 @@
 /** 金额为元，时间为 ISO 8601 时间戳。可领、可使用区间为 [startsAt, endsAt)。 */
 export interface CouponDraft {
   name: string
-  kind: 'cash' | 'discount'
-  /** 满减金额，或折数（8.5 为八五折）。 */
+  kind: 'cash' | 'discount' | 'special'
+  /** 特价券的单件现价、满减金额，或折数（8.5 为八五折）。 */
   value: number
   threshold: number
   limit: number
+  daysAfterClaim?: number
+  perClaim?: number
+  maxRecipients?: number
+  cover?: string
+  advertise?: string
+  instruction?: string
+  internalRemark?: string
   startsAt: string
   endsAt: string
   channel: 'online' | 'offline' | 'both'
@@ -20,13 +27,24 @@ export interface CouponDraft {
 export interface CouponCampaign extends CouponDraft {
   id: string
   status: 'upcoming' | 'active' | 'stopped' | 'ended' | 'exhausted'
+  recipients?: Array<{
+    name?: string
+    customerId: string
+    storeId: string
+    claimedAt: string
+    count: number
+    used: number
+  }>
   claimed: number
   locked: number
   used: number
 }
 
 // 商城只需要活动规则，不下发品牌的发行配额和领用统计。
-export type CouponOffer = Omit<CouponCampaign, 'claimed' | 'locked' | 'used' | 'limit'>
+export type CouponOffer = Omit<
+  CouponCampaign,
+  'claimed' | 'locked' | 'used' | 'limit' | 'recipients' | 'maxRecipients' | 'internalRemark'
+>
 
 export interface CouponTicket {
   id: string
@@ -50,6 +68,7 @@ export interface CouponDiscount {
 
 /** 门店选取一款成交商品，数量按件计，单价从门店商品表读取。 */
 export interface CouponCheck {
+  pri?: 0 | 1
   code: string
   pin: string
   productId: string
@@ -67,6 +86,9 @@ export interface CouponRedeem extends CouponCheck {
 }
 
 export interface CouponRecord extends CouponDiscount {
+  pri?: 0 | 1
+  serialSuffix?: string
+  customerId?: string
   campaignId: string
   channel: 'online' | 'offline'
   storeId: string

@@ -4,10 +4,15 @@ import { ElMessage } from 'element-plus'
 import { ArrowRight } from '@lucide/vue'
 import type { MerchantApi, Product } from '@weact/api'
 
-const props = defineProps<{ api: MerchantApi; product: Product; storeId: string }>()
+const props = defineProps<{
+  api: MerchantApi
+  product: Product
+  storeId: string
+  initialSkuId?: string
+}>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const locationName = props.storeId === 'cloud' ? '云总库' : '线上商城'
-const skuId = ref(props.product.skus[0]?.id)
+const skuId = ref(props.initialSkuId ?? props.product.skus[0]?.id)
 const selected = computed(() => props.product.skus.find((row) => row.id === skuId.value))
 const quantity = ref('')
 const reason = ref('')

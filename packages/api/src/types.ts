@@ -68,6 +68,7 @@ export interface StockReceipt {
 }
 export type Sku = {
   lastReceipt?: { at: string; operator: string; reason: string; quantity: number }
+  receipts?: NonNullable<Sku['lastReceipt']>[]
   id: string
   barcode?: string
   sortOrder?: number
@@ -163,6 +164,9 @@ type Attributes = Partial<Pick<ImportRow, 'sex' | 'material' | 'weight' | 'origi
   exchangeRules?: ExchangeRule[]
 }
 export interface Product extends Attributes {
+  /** 缺失表示沿用老演示的默认换购可见性。 */
+  score_onshelf?: 0 | 1
+  score_onshelf_time?: number
   tags: ProductTag[]
   /** 云库中任何一个规格的可用量小于等于此值即报警。0 表示关闭。 */
   warningThreshold: number
@@ -214,6 +218,10 @@ export type Dashboard = {
   bestsellers: { id: string; name: string; code: string; image: string; count: number }[]
 }
 export interface MerchantApi {
+  scoreShelf: ReturnType<typeof import('./scoreShelf').scoreShelfClient>
+  distribution: ReturnType<typeof import('./distribution').distributionClient>
+  feedback: ReturnType<typeof import('./questions').feedbackDesk>
+  branchMeals: ReturnType<typeof import('./branchMeals').branchMealClient>
   catering: ReturnType<typeof import('./catering').cateringClient>
   authority: ReturnType<typeof import('./authority').authorityClient>
   directory: ReturnType<typeof import('./directory').directoryAdmin>
@@ -268,7 +276,7 @@ export interface MerchantApi {
   categories(): Promise<Category[]>
   createCategory(data: CategoryDraft): Promise<Category>
   updateCategory(id: string, data: CategoryUpdate): Promise<Category>
-  deleteCategory(id: string, data: { version: number }): Promise<void>
+  deleteCategory(id: string, data: { version: number; moveProducts?: number }): Promise<void>
   products(): Promise<Product[]>
   recycledProducts(): Promise<Product[]>
   batchProducts(data: ProductBatch): Promise<Product[]>

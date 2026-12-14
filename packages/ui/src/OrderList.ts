@@ -37,6 +37,15 @@ export const orderCurrency = (value: number) =>
   '¥ ' + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 export const orderTime = (value: string) =>
   new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
+// 日期选择器读取浏览器本地的年月日，先换算到上海营业日。
+const dayAt = (offset: number) =>
+  new Date(orderTime(new Date(Date.now() - offset * 86400000).toISOString()).slice(0, 10) + 'T12:00:00')
+export const dateShortcuts = [
+  { text: '今天', value: () => [dayAt(0), dayAt(0)] },
+  { text: '昨天', value: () => [dayAt(1), dayAt(1)] },
+  { text: '最近 7 天', value: () => [dayAt(6), dayAt(0)] },
+  { text: '最近 30 天', value: () => [dayAt(29), dayAt(0)] },
+]
 export const failureText = (error: unknown) =>
   error instanceof Error ? error.message : '操作未完成，请稍后重试'
 
@@ -170,6 +179,8 @@ export function useOrderList(
   const route = useRoute()
   const router = useRouter()
   const rows = ref<Order[]>([])
+  const archived = ref(false)
+  const hidden = ref<string[]>([])
   const busy = ref(false)
   const error = ref('')
   const term = ref('')
@@ -181,6 +192,14 @@ export function useOrderList(
     busy.value = true
     error.value = ''
     try {
+      if (__WEACT_BACKEND__ !== 'api') {
+        const { orderDesk } = await import('../../mocks/src/orderDesk')
+        hidden.value = await orderDesk(
+          localStorage,
+          props.profile.scope,
+          sessionStorage.getItem('weact:' + props.profile.scope + ':token') ?? '',
+        )
+      }
       rows.value = (await props.api.orders()).filter(visible)
     } catch (e) {
       error.value = failureText(e)
@@ -205,13 +224,14 @@ export function useOrderList(
   function reset() {
     term.value = ''
     period.value = []
+    archived.value = false
     changeStatus('all')
   }
   const matchesSearch = computed(() => {
     const keyword = term.value.trim().toLowerCase()
     const range = period.value
     return rows.value.filter((order) => {
-      if (!matches(order)) return false
+      if (!matches(order) || hidden.value.includes(order.id) !== archived.value) return false
       if (range?.length === 2) {
         const day = orderTime(order.createdAt).slice(0, 10)
         if (day < range[0] || day > range[1]) return false
@@ -220,6 +240,8 @@ export function useOrderList(
         !keyword ||
         [
           order.number,
+          order.id,
+          order.customerId,
           order.customer,
           order.receiver,
           order.phone,
@@ -243,6 +265,7 @@ export function useOrderList(
   onMounted(reload)
   return {
     rows,
+    archived,
     busy,
     error,
     term,

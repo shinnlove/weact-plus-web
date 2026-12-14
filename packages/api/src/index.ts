@@ -3,11 +3,20 @@ import type { MerchantApi, Scope } from './types'
 export * from './types'
 export * from './mall'
 export * from './trade'
+export * from './questions'
+import { feedbackDesk } from './questions'
+export * from './managedDishes'
 export * from './catering'
+export * from './branchMeals'
+import { branchMealClient } from './branchMeals'
 import { cateringClient } from './catering'
 export * from './authority'
 import { authorityClient } from './authority'
 export * from './directory'
+import { scoreShelfClient } from './scoreShelf'
+export * from './scoreShelf'
+import { distributionClient } from './distribution'
+export * from './distribution'
 import { directoryAdmin } from './directory'
 import { postageClient } from './trade'
 
@@ -51,7 +60,11 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     me: () => get('/me'),
     logout: () => post('/logout'),
     catering: cateringClient(options),
+    feedback: feedbackDesk(options),
+    branchMeals: branchMealClient(options),
     authority: authorityClient(options),
+    scoreShelf: scoreShelfClient(options),
+    distribution: distributionClient(options),
     directory: directoryAdmin(options),
     postage: postageClient(options),
     dashboard: () => get('/dashboard'),

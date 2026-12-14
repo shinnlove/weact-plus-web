@@ -1,13 +1,14 @@
 // 仅用于 build:demo 的联动外壳。应用仍由各自路由和会话决定允许显示的页面。
 const $ = (selector, root = document) => root.querySelector(selector)
 const pages = JSON.parse($('#pages').textContent)
-const { version, apps, groups, journeys } = JSON.parse($('#features').textContent)
+const { version, apps, groups, journeys, legacy } = JSON.parse($('#features').textContent)
 const main = $('main')
 const guide = $('dialog')
 const directory = $('#directory')
 const flow = $('#flow')
 const appTabs = [...document.querySelectorAll('[data-app]')]
 let active
+let paired = false
 let narrow = true
 let selected = ''
 let area = ''
@@ -47,6 +48,12 @@ function icon(path) {
 }
 const icons = [
   'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  'M3 5h18v13H3z M9 22h6 M12 18v4 M3 9h18',
+  'M4 16a9 9 0 1 1 7 4l-6 1z M8 10h8 M8 14h5',
+  'M3 10l14-5v14L3 14z M6 15l2 6h3l-1-5 M21 8v8',
+  'M3 4h18v16H3z M3 9h18 M7 15h5',
+  'M12 2l8 4v6q0 6-8 10-8-4-8-10V6z M8 12l3 3 5-6',
+  'M3 7h14v7a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z M17 8h2a3 3 0 0 1 0 6h-2 M3 22h15 M9 1v3',
   'M3 20h18 M5 16v-5m7 5V4m7 12V8',
   'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10M8 5l9 5',
   'M4 7h16l1 14H3z M8 10V6a4 4 0 0 1 8 0v4',
@@ -59,17 +66,22 @@ function layout() {
   const mobile = active === 'wemall' || active === 'cateindustry'
   $('#resize').hidden = !mobile
   $('#resize').textContent = narrow ? '宽屏' : '手机宽度'
-  main.classList.toggle('phone', mobile && narrow)
+  main.classList.toggle('phone', narrow)
   $('#refresh').hidden = !active
   $('#home').setAttribute('aria-pressed', String(!active))
   for (const tab of appTabs) tab.setAttribute('aria-pressed', String(tab.dataset.app === active))
   directory.hidden = !!active
   main.hidden = !active
-  for (const frame of main.children) frame.hidden = frame.id !== active
+  $('#pair-info').hidden = !paired
+  main.classList.toggle('paired', paired)
+  if (paired) $('#resize').hidden = $('#refresh').hidden = true
+  for (const frame of main.children)
+    frame.inert = paired ? !['subbranch', 'cateindustry'].includes(frame.id) : frame.id !== active
 }
 // 从目录选择功能时按入口重新加载，以读取另一端刚写入的状态。普通切换保留现场。
 function openApp(app, path, refresh = false) {
   if (!Object.hasOwn(apps, app)) return
+  paired = false
   if (path) sessionStorage.setItem('weact:review:route:' + app, path)
   active = app
   layout()
@@ -83,6 +95,7 @@ function openApp(app, path, refresh = false) {
   main.appendChild(frame)
 }
 function home() {
+  paired = false
   active = undefined
   journey = undefined
   flow.hidden = true
@@ -135,13 +148,13 @@ for (const [index, [title]] of sections.entries()) {
     $('#found').scrollIntoView({ block: 'nearest' })
   })
   link.dataset.area = key
-  link.append(icon(icons[index]), node('span', title), node('small'))
+  link.append(icon(icons[index] || icons[0]), node('span', title), node('small'))
   $('aside').append(link)
 }
 $('aside').append(
   node(
     'div',
-    '服装店使用预填账号。咖啡店请用 cafe.chen 登录分店后台。切换门店身份时请先退出当前账号。',
+    '服装店使用预填账号。咖啡分店用 cafe.chen，餐饮商家用 cafe.owner。切换身份请先退出当前账号。',
     'note',
   ),
 )
@@ -168,7 +181,9 @@ function render() {
   const visible = filtered.filter(([title]) => !area || area === title)
   // 首页优先展示本批新增入口。检索结果连续排列，避免稀疏分组。
   const flat = visible.flatMap(([, items]) => items)
-  const fresh = flat.filter((row) => row[4]).sort((a, b) => b[4].localeCompare(a[4]))
+  const fresh = flat
+    .filter((row) => row[4])
+    .sort((a, b) => Number(b[4] === '双后台') - Number(a[4] === '双后台') || b[4].localeCompare(a[4]))
   const display = area
     ? visible
     : input.value.trim()
@@ -222,6 +237,53 @@ $('#end').onclick = () => {
   journey = undefined
   flow.hidden = true
 }
+const map = $('#map')
+function showLegacy() {
+  const query = $('#map-term').value.toLowerCase().trim().split(/\s+/)
+  const scope = $('#map-app').value
+  const rows = legacy.filter(
+    ([id, title, path, action]) =>
+      (!scope || (scope === '样例及占位' ? !path : id.startsWith(scope + '.'))) &&
+      query.every((k) => [id, title, path, action].join(' ').toLowerCase().includes(k)),
+  )
+  const target = $('#map-results')
+  target.replaceChildren()
+  target.scrollTop = 0
+  $('#map-count').textContent =
+    rows.length + ' 份模板 · ' + rows.filter((r) => r[2]).length + ' 份有对应入口'
+  for (const [id, title, path, action] of rows) {
+    const line = node('div'),
+      label = node('div')
+    label.append(node('strong', title), node('small', id + '.html'), node('span', action))
+    if (path === '/dishes' || path === '/meal-orders')
+      label.append(
+        node('small', path === '/dishes' ? '餐饮商家账号 cafe.owner' : '咖啡分店账号 cafe.chen'),
+      )
+    const go = button('进入', () => {
+      map.close()
+      openApp(id.split('.')[0].toLowerCase(), path)
+    })
+    line.append(label, path ? go : node('em', '样例或占位'))
+    target.append(line)
+  }
+}
+$('#map-open').onclick = () => {
+  showLegacy()
+  map.showModal()
+  $('#map-term').focus()
+}
+$('#map-close').onclick = () => map.close()
+$('#map-term').oninput = $('#map-app').onchange = showLegacy
+$('#pair').onclick = () => {
+  openApp(
+    'cateindustry',
+    document.getElementById('cateindustry') ? undefined : '/?e_id=demo-cafe&sid=cafe-jinhua&tid=7',
+  )
+  openApp('subbranch', '/meal-orders')
+  paired = true
+  layout()
+}
+$('#pair-close').onclick = home
 $('#home').onclick = home
 for (const tab of appTabs) tab.onclick = () => openApp(tab.dataset.app)
 $('#refresh').onclick = () => openApp(active, undefined, true)

@@ -4,8 +4,10 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { ChevronDown, Download, Plus, Search, Upload, X } from '@lucide/vue'
-import type { MerchantApi, Product, Profile, Store } from '@weact/api'
+import type { MerchantApi, Product, Profile } from '@weact/api'
 import CatalogBatch, { tags, isLow, lowSkus, type CatalogTask } from './CatalogBatch.vue'
+import BranchAccess from './catalog/BranchAccess.vue'
+import ProductLinks from './catalog/ProductLinks.vue'
 import ProductEditor from './ProductEditor.vue'
 import ProductDescription from './ProductDescription.vue'
 
@@ -223,46 +225,15 @@ async function toggleActive(product: Product) {
   }
 }
 
-const authorizing = ref<Product>()
-const stores = ref<Store[]>([])
-const storeIds = ref<string[]>([])
-const storesLoading = ref(false)
-const storesError = ref('')
-const saving = ref(false)
-
-async function openAuthorization(product: Product) {
-  if (!canAuthorize.value || storesLoading.value) return
-  authorizing.value = product
-  storeIds.value = [...(product.authorizedStoreIds ?? [])]
-  storesLoading.value = true
-  storesError.value = ''
-  try {
-    stores.value = await props.api.stores()
-  } catch (e) {
-    storesError.value = message(e)
-  } finally {
-    storesLoading.value = false
-  }
+const demoLinks = __WEACT_BACKEND__ !== 'api'
+const linkProduct = ref<Product>()
+const authorizing = ref<Product[]>([])
+function openAuthorization(product: Product) {
+  if (canAuthorize.value) authorizing.value = [product]
 }
-async function saveAuthorization() {
-  if (
-    !canAuthorize.value ||
-    !authorizing.value ||
-    saving.value ||
-    storesError.value ||
-    storesLoading.value
-  )
-    return
-  saving.value = true
-  try {
-    applyProduct(await props.api.authorize(authorizing.value.id, [...storeIds.value]))
-    ElMessage.success('已更新分店销售授权')
-    authorizing.value = undefined
-  } catch (e) {
-    ElMessage.error(message(e))
-  } finally {
-    saving.value = false
-  }
+function authorizationSaved(products: Product[]) {
+  products.forEach(applyProduct)
+  authorizing.value = []
 }
 
 function exportCsv() {
@@ -398,6 +369,12 @@ function exportCsv() {
         <div v-if="selection.length" class="selection-bar" role="group" aria-label="处理选中商品">
           <b>已选 {{ selection.length }} 款</b>
           <el-button type="primary" link @click="table?.clearSelection()">清空选择</el-button>
+          <el-button
+            v-if="canAuthorize && selection.length > 1 && selection.length <= 10"
+            size="small"
+            @click="authorizing = [...selection]"
+            >批量授权分店</el-button
+          >
           <template v-if="selection.length > 10 && (canWrite || canRecycle)">
             <span>每批最多处理 10 款，导出不限数量</span>
           </template>
@@ -497,6 +474,9 @@ function exportCsv() {
                   /></el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
+                      <el-dropdown-item v-if="demoLinks" @click="linkProduct = row"
+                        >商品链接与二维码</el-dropdown-item
+                      >
                       <el-dropdown-item v-if="canWrite" @click="detail = row">商品详情</el-dropdown-item>
                       <el-dropdown-item v-if="canWrite" @click="batch('tag', [row])"
                         >商品标签</el-dropdown-item
@@ -504,11 +484,7 @@ function exportCsv() {
                       <el-dropdown-item v-if="canWrite" @click="batch('warning', [row])"
                         >库存预警</el-dropdown-item
                       >
-                      <el-dropdown-item
-                        v-if="canAuthorize"
-                        :disabled="storesLoading"
-                        @click="openAuthorization(row)"
-                      >
+                      <el-dropdown-item v-if="canAuthorize" @click="openAuthorization(row)">
                         授权分店
                       </el-dropdown-item>
                       <el-dropdown-item
@@ -655,6 +631,7 @@ function exportCsv() {
       </template>
       <template #footer>
         <div v-if="detail" class="actions">
+          <el-button v-if="demoLinks" @click="linkProduct = detail">商品链接与二维码</el-button>
           <el-button v-if="canWrite" @click="editor = { product: detail }">编辑商品</el-button>
           <el-button v-if="canAuthorize" @click="openAuthorization(detail)">授权分店</el-button>
           <el-button v-if="canAllocate" type="primary" @click="allocate(detail)">分拨库存</el-button>
@@ -662,47 +639,18 @@ function exportCsv() {
       </template>
     </el-drawer>
 
-    <el-dialog
-      :model-value="!!authorizing"
-      title="授权分店"
-      width="min(480px, 94vw)"
-      :show-close="!saving"
-      :close-on-press-escape="!saving"
-      :close-on-click-modal="false"
-      @close="authorizing = undefined"
-    >
-      <div v-if="authorizing" v-loading="storesLoading" class="authorization">
-        <div class="summary">
-          <img :src="authorizing.image" alt="" />
-          <div>
-            <h3>{{ authorizing.name }}</h3>
-            <p>{{ authorizing.code }}</p>
-          </div>
-        </div>
-        <p>勾选可销售该商品的分店。授权变更不会调整库存，分拨需单独提交。</p>
-        <el-alert v-if="storesError" type="error" :closable="false" :title="storesError">
-          <el-button type="primary" link @click="openAuthorization(authorizing)">重新加载</el-button>
-        </el-alert>
-        <template v-else-if="!storesLoading">
-          <el-checkbox-group v-if="stores.length" v-model="storeIds" :disabled="saving">
-            <el-checkbox v-for="store in stores" :key="store.id" :value="store.id">
-              {{ store.name }} <small>{{ store.region }}</small>
-            </el-checkbox>
-          </el-checkbox-group>
-          <el-empty v-else description="暂无可授权分店" :image-size="72" />
-        </template>
-      </div>
-      <template #footer>
-        <el-button :disabled="saving" @click="authorizing = undefined">取消</el-button>
-        <el-button
-          type="primary"
-          :disabled="storesLoading || !!storesError || !stores.length"
-          :loading="saving"
-          @click="saveAuthorization"
-          >保存授权</el-button
-        >
-      </template>
-    </el-dialog>
+    <BranchAccess
+      v-if="authorizing.length && canAuthorize"
+      :api="api"
+      :items="authorizing"
+      @close="authorizing = []"
+      @saved="authorizationSaved"
+    />
+    <ProductLinks
+      v-if="linkProduct && demoLinks"
+      :product="linkProduct"
+      @close="linkProduct = undefined"
+    />
 
     <ProductEditor
       v-if="canWrite && editor"

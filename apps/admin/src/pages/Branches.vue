@@ -2,9 +2,11 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Plus } from '@lucide/vue'
-import type { MerchantApi, ShopForm, ShopRecord } from '@weact/api'
+import { useRouter } from 'vue-router'
+import type { MerchantApi, ShopForm, ShopRecord, Profile } from '@weact/api'
 import { failureText } from '@weact/ui/OrderList'
-const { api } = defineProps<{ api: MerchantApi }>()
+const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
+const router = useRouter()
 const fields = {
   subbranch_name: '分店名称',
   subbranch_code: '分店编码',
@@ -120,6 +122,25 @@ function save() {
     await load()
   })
 }
+async function remove(row: ShopRecord) {
+  if (
+    !(await ElMessageBox.confirm(
+      '确认删除「' + row.subbranch_name + '」？已有导购、商品或订单的门店请改为停业。',
+      '删除分店',
+      { type: 'warning', confirmButtonText: '删除分店', cancelButtonText: '取消' },
+    )
+      .then(() => true)
+      .catch(() => false))
+  )
+    return
+  work(async () => {
+    if ((await api.directory.remove(row.subbranch_id)).errCode !== 0)
+      throw Error('分店删除失败，请刷新重试')
+    if (result.value.length === 1 && page.value > 1) page.value--
+    await load()
+    ElMessage.success('分店已删除')
+  })
+}
 async function toggle(s: ShopRecord) {
   const next = s.closed_status ? 0 : 1
   if (
@@ -190,13 +211,21 @@ async function toggle(s: ShopRecord) {
           }}</el-tag></template
         ></el-table-column
       >
-      <el-table-column label="操作" width="148"
+      <el-table-column label="操作" width="268"
         ><template #default="{ row }"
           ><el-button link type="primary" :disabled="busy" @click="edit(row)">编辑</el-button
           ><el-button link :disabled="busy" @click="toggle(row)">{{
             row.closed_status ? '恢复营业' : '停业'
-          }}</el-button></template
-        ></el-table-column
+          }}</el-button>
+          <el-button
+            v-if="hint && profile?.permissions.includes('office:codes')"
+            link
+            type="primary"
+            @click="router.push({ path: '/shop-codes', query: { sid: row.subbranch_id } })"
+            >位置与门店码</el-button
+          >
+          <el-button link type="danger" :disabled="busy" @click="remove(row)">删除</el-button>
+        </template></el-table-column
       >
     </el-table>
     <el-pagination

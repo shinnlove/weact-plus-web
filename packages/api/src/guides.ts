@@ -1,6 +1,7 @@
 import type { OrderStatus } from './orders'
 
 export interface GuideDraft {
+  avatar?: string
   storeId: string
   number: string
   name: string
@@ -47,7 +48,7 @@ export interface Guide extends GuideDraft, GuideStatus {
 
 export interface MallGuide extends Pick<
   Guide,
-  'id' | 'storeId' | 'name' | 'nickname' | 'level' | 'role' | 'introduction' | 'version'
+  'id' | 'storeId' | 'name' | 'nickname' | 'level' | 'role' | 'introduction' | 'version' | 'avatar'
 > {
   /** 同店曾选过导购或主动解绑，禁止再次自动勾选第一位。 */
   hasPreference: boolean

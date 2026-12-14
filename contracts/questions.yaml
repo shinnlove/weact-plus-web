@@ -1,0 +1,541 @@
+openapi: 3.0.3
+info:
+  title: 微动在线提问与客服追踪
+  version: 204ff64
+  description: 本次调用的路径。真实身份来自微动会话，所有 POST 先查询 /auth/status 并提供 X-CSRF-Token。顾客仅限自己的问题，商家仅限本企业。
+paths:
+  /Home/MemberHandle/onlineQuestionSubmit:
+    post:
+      operationId: onlineQuestionSubmit
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sent'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                feedback:
+                  type: string
+                  minLength: 1
+                  maxLength: 511
+              required:
+                - feedback
+  /Home/MemberHandle/myQuestions:
+    get:
+      operationId: myQuestions
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Questions'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: query
+          name: page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+        - in: query
+          name: rows
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - in: query
+          name: sort
+          required: false
+          schema:
+            type: string
+        - in: query
+          name: order
+          required: false
+          schema:
+            type: string
+            enum:
+              - asc
+              - desc
+  /Home/MemberHandle/questionDetail:
+    get:
+      operationId: questionDetail
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Details'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: query
+          name: qid
+          required: true
+          schema:
+            type: string
+  /Home/MemberHandle/followQuestion:
+    post:
+      operationId: followQuestion
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Answered'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                qid:
+                  type: string
+                rc:
+                  type: string
+                  minLength: 1
+                  maxLength: 511
+              required:
+                - qid
+                - rc
+  /Admin/CustomerServiceRequest/getOnlineQuestion:
+    post:
+      operationId: getOnlineQuestion
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Questions'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                page:
+                  type: integer
+                  minimum: 1
+                rows:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                sort:
+                  type: string
+                order:
+                  type: string
+                  enum:
+                    - asc
+                    - desc
+  /Admin/CustomerServiceRequest/searchOnlineQuestion:
+    post:
+      operationId: searchOnlineQuestion
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Questions'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                page:
+                  type: integer
+                  minimum: 1
+                rows:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                sort:
+                  type: string
+                order:
+                  type: string
+                  enum:
+                    - asc
+                    - desc
+                searchcondition:
+                  type: string
+                searchcontent:
+                  type: string
+  /Admin/CustomerServiceRequest/getQuestionDetail:
+    post:
+      operationId: getQuestionDetail
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Reply'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                qid:
+                  type: string
+              required:
+                - qid
+  /Admin/CustomerServiceRequest/questionTraceDetail:
+    post:
+      operationId: questionTraceDetail
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Replies'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                qid:
+                  type: string
+                page:
+                  type: integer
+                  minimum: 1
+                rows:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                sort:
+                  type: string
+                order:
+                  type: string
+                  enum:
+                    - asc
+                    - desc
+              required:
+                - qid
+  /Admin/CustomerServiceRequest/replyQuestionConfirm:
+    post:
+      operationId: replyQuestionConfirm
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Answered'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                rqid:
+                  type: string
+                rc:
+                  type: string
+                  minLength: 1
+                  maxLength: 511
+              required:
+                - rqid
+                - rc
+  /Admin/CustomerServiceRequest/delOnlineQuestion:
+    post:
+      operationId: delOnlineQuestion
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deleted'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                qid:
+                  type: string
+              required:
+                - qid
+  /Admin/CustomerServiceRequest/delQuestionReply:
+    post:
+      operationId: delQuestionReply
+      responses:
+        '200':
+          description: 响应直接返回业务字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deleted'
+        default:
+          description: 参数无效、会话或归属不符、数据不存在、没有客服答复或历史归属冲突
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                rid:
+                  type: string
+              required:
+                - rid
+components:
+  schemas:
+    Question:
+      type: object
+      properties:
+        question_id:
+          type: string
+        e_id:
+          type: string
+        question_author_id:
+          type: string
+        question_author:
+          type: string
+        question_time:
+          type: integer
+          description: Unix 秒
+        question_content:
+          type: string
+        question_title:
+          type: string
+          nullable: true
+        question_type:
+          type: integer
+        urgency_degree:
+          type: integer
+        is_solved:
+          type: integer
+          enum:
+            - 0
+            - 1
+      required:
+        - question_id
+        - e_id
+        - question_author_id
+        - question_author
+        - question_time
+        - question_content
+        - question_title
+        - question_type
+        - urgency_degree
+        - is_solved
+    Reply:
+      type: object
+      properties:
+        reply_id:
+          type: string
+        reply_question_id:
+          type: string
+        reply_group_id:
+          type: string
+        reply_level:
+          type: integer
+          enum:
+            - 0
+            - 1
+        replier_id:
+          type: string
+        replier_name:
+          type: string
+        be_replied_person_id:
+          type: string
+        be_replied_person_name:
+          type: string
+        reply_time:
+          oneOf:
+            - type: string
+            - type: integer
+        reply_content:
+          type: string
+      required:
+        - reply_id
+        - reply_question_id
+        - reply_group_id
+        - reply_level
+        - replier_id
+        - replier_name
+        - be_replied_person_id
+        - be_replied_person_name
+        - reply_time
+        - reply_content
+    Questions:
+      type: object
+      properties:
+        total:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/Question'
+      required:
+        - total
+        - rows
+    Replies:
+      type: object
+      properties:
+        total:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reply'
+      required:
+        - total
+        - rows
+    Details:
+      type: object
+      properties:
+        total:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reply'
+        question:
+          $ref: '#/components/schemas/Question'
+      required:
+        - total
+        - rows
+        - question
+    Sent:
+      type: object
+      properties:
+        status:
+          type: integer
+          enum:
+            - 0
+            - 1
+        msg:
+          type: string
+        question_id:
+          type: string
+          nullable: true
+      required:
+        - status
+        - msg
+        - question_id
+    Answered:
+      type: object
+      properties:
+        status:
+          type: integer
+          enum:
+            - 0
+            - 1
+        reply_id:
+          type: string
+        is_solved:
+          type: integer
+          enum:
+            - 0
+            - 1
+      required:
+        - status
+        - reply_id
+        - is_solved
+    Deleted:
+      type: object
+      properties:
+        status:
+          type: integer
+          enum:
+            - 0
+            - 1
+      required:
+        - status

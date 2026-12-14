@@ -3,7 +3,6 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   productCategories,
-  type Category,
   type Product,
   type MerchantApi,
   type ProductInput,
@@ -24,43 +23,53 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; saved: [product: Product] }>()
 const original = props.product
 const kind = ref<ProductKind>(original?.kind ?? 'apparel')
-const leaves = ref<Category[]>([])
 const categoryLoading = ref(false)
 const treeVersion = ref(0)
 const categoryError = ref('')
 const categoryId = ref(original?.categoryId)
-const tree = computed(() =>
-  productCategories
-    .filter((g) => g.value === kind.value)
-    .map((g) => ({
-      value: g.value,
-      label: g.label,
-      children: leaves.value
-        .filter((c) => c.kind === g.value)
-        .map((c) => ({ value: c.id, label: c.name })),
-    })),
-)
+type TreeEntry = { value: string; label: string; children?: { value: string; label: string }[] }
+const tree = ref<TreeEntry[]>([])
+let generation = 0
+const choices = computed(() => tree.value.flatMap((item) => item.children ?? [item]))
 async function loadCategories() {
+  const ticket = ++generation
+  const type = kind.value
   categoryLoading.value = true
   categoryError.value = ''
   try {
-    leaves.value = await props.api.categories()
+    const { categories } = props.api.distribution
+    const rows = await categories(type)
+    const entry = (item: { id: string; text: string }) => ({ value: item.id, label: item.text })
+    const result = await Promise.all(
+      rows.map(async (root) => {
+        if (root.state === 'open') return entry(root)
+        const nested = await categories(type, root.id)
+        if (!nested.length || nested.some((c) => c.state !== 'open'))
+          throw new Error('分类层级已变化，请刷新后重试')
+        return { ...entry(root), children: nested.map(entry) }
+      }),
+    )
+    if (ticket !== generation) return
+    tree.value = result
     treeVersion.value++
     if (!original?.categoryId && original && !categoryId.value)
-      categoryId.value = tree.value[0].children.find((c) => c.label === original.category)?.value
-    if (categoryId.value && !tree.value[0].children.some((c) => c.value === categoryId.value))
+      categoryId.value = choices.value.find((c) => c.label === original.category)?.value
+    if (categoryId.value && !choices.value.some((c) => c.value === categoryId.value))
       categoryId.value = undefined
   } catch (e) {
+    if (ticket !== generation) return
     categoryError.value = e instanceof Error ? e.message : '分类加载失败'
   } finally {
-    categoryLoading.value = false
+    if (ticket === generation) categoryLoading.value = false
   }
 }
 onMounted(loadCategories)
 watch(kind, () => {
   categoryId.value = undefined
+  tree.value = []
+  void loadCategories()
 })
-const category = computed(() => tree.value[0].children.find((c) => c.value === categoryId.value))
+const category = computed(() => choices.value.find((c) => c.value === categoryId.value))
 
 const draft = reactive({
   name: original?.name ?? '',
@@ -236,7 +245,7 @@ async function save() {
                 v-model="categoryId"
                 :key="kind + treeVersion"
                 :data="tree"
-                :disabled="categoryLoading || !!categoryError || !tree[0].children.length"
+                :disabled="categoryLoading || !!categoryError || !choices.length"
                 node-key="value"
                 default-expand-all
                 filterable
@@ -244,11 +253,11 @@ async function save() {
                 aria-label="选择商品分类"
               />
               <small v-if="categoryError" role="alert">{{ categoryError }}</small>
-              <small v-else-if="!categoryLoading && !tree[0].children.length"
+              <small v-else-if="!categoryLoading && !choices.length"
                 >该类型暂无分类，请联系总店新增。</small
               >
               <el-button
-                v-if="categoryError || !tree[0].children.length"
+                v-if="categoryError || !choices.length"
                 link
                 type="primary"
                 :disabled="categoryLoading"

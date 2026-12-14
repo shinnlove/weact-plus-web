@@ -106,7 +106,12 @@ async function choose(guideId: string) {
             <UserRoundCheck :size="20" />
             <span class="stretch">
               {{ person.name }} <small>{{ person.level }} · {{ person.role }}</small>
-              <span class="muted" v-if="person.introduction">{{ person.introduction }}</span>
+              <img
+                v-if="person.avatar"
+                :src="person.avatar"
+                style="width: 48px; height: 48px; border-radius: 50%; object-fit: cover"
+                alt="导购头像"
+              /><span class="muted" v-if="person.introduction">{{ person.introduction }}</span>
             </span>
             <Check v-if="person.selected" :size="19" />
           </button>

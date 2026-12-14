@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Menu as MenuIcon,
@@ -27,6 +27,18 @@ const allLinks = computed(() => links(menus.value))
 const menuRows = computed(
   () => allLinks.value.length + menus.value.filter((m) => m.children?.length).length,
 )
+const search = ref('')
+const navigation = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  if (!term) return menus.value
+  return menus.value.flatMap((item) => {
+    if (item.title.toLowerCase().includes(term)) return [item]
+    const children = item.children?.filter(
+      (child) => child.title.toLowerCase().includes(term) || child.path?.toLowerCase().includes(term),
+    )
+    return children?.length ? [{ ...item, children }] : []
+  })
+})
 const active = computed(() => allLinks.value.find((m) => m.path === route.path))
 const group = computed(() =>
   menus.value.find((m) => m.children?.some((child) => child.path === route.path)),
@@ -40,9 +52,17 @@ watch(
   (path) => {
     if (session.store.allowed.includes(path) && !tabs.value.includes(path)) tabs.value.push(path)
     if (mobile.matches) open.value = false
+    else
+      void nextTick(() =>
+        document.querySelector('.rail .el-menu-item.is-active')?.scrollIntoView({ block: 'nearest' }),
+      )
   },
   { immediate: true },
 )
+function credentialsChanged() {
+  session.store.clear()
+  void session.router.replace('/login')
+}
 function close(path: string) {
   const at = tabs.value.indexOf(path)
   if (at < 1) return
@@ -56,7 +76,7 @@ async function command(action: string) {
   }
   try {
     await ElMessageBox.confirm(
-      '将重置云总店与各分店的商品、库存、调拨、订单、退款、优惠券、会员、积分、兑换单、评价、导购与收货地址。商城购物车和收藏仍保留。确定继续吗？',
+      '将重置云总店与各分店的商品、库存、调拨、订单、退款、优惠券、会员、积分、兑换单、评价、导购、收货地址、活动、微站、公众号和商家设置。餐饮记录、演示密码、商城购物车和收藏仍保留。确定继续吗？',
       '重置演示数据',
       { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
     )
@@ -82,13 +102,23 @@ async function command(action: string) {
         <Logo />微动 <span>{{ title }}</span>
       </div>
       <div class="rail-section">{{ section }}</div>
+      <el-input
+        class="nav-search"
+        v-if="menuRows > 14"
+        v-model="search"
+        placeholder="查找菜单"
+        aria-label="查找菜单"
+        clearable
+        size="small"
+      />
+      <small v-if="!navigation.length" class="nav-none">没有匹配的菜单</small>
       <el-menu
         class="navigation"
         :default-active="route.path"
         :default-openeds="menus.filter((m) => m.children).map((m) => m.key)"
         @select="(p: string) => router.push(p)"
       >
-        <NavItems :items="menus" />
+        <NavItems :items="navigation" />
       </el-menu>
       <div class="plan"><i />{{ profile.plan }} {{ session.accounts.length ? '演示账号' : '' }}</div>
     </aside>
@@ -154,6 +184,7 @@ async function command(action: string) {
             :key="route.path + '#' + revision"
             :api="session.api"
             :profile="profile"
+            @credentials-changed="credentialsChanged"
         /></router-view>
       </main>
     </div>

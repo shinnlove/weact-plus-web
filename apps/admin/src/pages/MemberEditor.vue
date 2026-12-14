@@ -123,7 +123,7 @@ async function save() {
           >
             <el-option label="按积分自动定级" :value="0" />
             <el-option
-              v-for="t in program.tiers"
+              v-for="t in program.tiers.filter((t) => !t.removed)"
               :key="t.level"
               :label="'指定 · ' + t.name"
               :value="t.level"

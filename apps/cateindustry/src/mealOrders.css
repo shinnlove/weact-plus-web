@@ -509,3 +509,46 @@ dialog p {
     padding-top: 10px;
   }
 }
+
+.rounds button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 8px 0;
+  text-align: left;
+  color: var(--pine);
+  font-size: 14px;
+}
+.rounds button + button {
+  border-top: 1px solid var(--line);
+}
+.rounds button span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.rounds button small {
+  display: block;
+  color: var(--subtle);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.extra-tip {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  color: var(--pine);
+  background: #e7f2e8;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.footFix .extra-now {
+  color: white;
+  background: var(--pine);
+  font-weight: 700;
+}
+.footFix:has(.extra-now) :deep(.wechatpay) {
+  color: var(--pine);
+  background: #e7f2e8;
+}

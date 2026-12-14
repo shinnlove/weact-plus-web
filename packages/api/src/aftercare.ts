@@ -1,6 +1,7 @@
 import type { MemberLevel } from './members'
 export type RedemptionStatus = 'pending' | 'delivered' | 'completed' | 'cancelled'
 export interface RedemptionDraft {
+  amount?: number
   requestId: string
   productId: string
   skuId: string
@@ -13,6 +14,7 @@ export interface RedemptionDraft {
   address: string
 }
 export interface Redemption {
+  amount?: number
   id: string
   version: number
   createdAt: string

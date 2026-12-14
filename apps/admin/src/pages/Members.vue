@@ -8,6 +8,7 @@ import { failureText, orderTime } from '@weact/ui/OrderList'
 import { downloadCsv } from '@weact/ui/csv'
 import MemberTable from '@weact/ui/MemberTable.vue'
 import MemberEditor from './MemberEditor.vue'
+import ActiveMembers from './community/ActiveMembers.vue'
 import ProgramEditor from './ProgramEditor.vue'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
@@ -15,6 +16,8 @@ const router = useRouter()
 const table = ref<InstanceType<typeof MemberTable>>()
 const busy = ref(false)
 const edit = ref<{ member?: Member; program: MemberProgram; stores: Store[] }>()
+const demo = __WEACT_BACKEND__ !== 'api'
+const activeList = ref<BranchMember[]>()
 const settings = ref<MemberProgram>()
 const can = (permission: string) => profile.scope === 'admin' && profile.permissions.includes(permission)
 const writable = computed(() => can('member:write'))
@@ -119,6 +122,7 @@ function exportMembers(rows: BranchMember[]) {
   <el-result v-if="!can('member:read')" icon="warning" title="暂无会员查看权限" />
   <MemberTable v-else ref="table" :api="api" :profile="profile" :busy="busy">
     <template #tools="{ disabled, rows }">
+      <el-button v-if="demo" :disabled="disabled" @click="activeList = rows">今日活跃会员</el-button>
       <el-button
         v-if="writable"
         :disabled="disabled || !rows.length"
@@ -149,6 +153,11 @@ function exportMembers(rows: BranchMember[]) {
       }}</el-button>
     </template>
   </MemberTable>
+  <ActiveMembers
+    v-if="activeList && can('member:read')"
+    :members="activeList"
+    @close="activeList = undefined"
+  />
   <MemberEditor
     v-if="edit"
     :api="api"

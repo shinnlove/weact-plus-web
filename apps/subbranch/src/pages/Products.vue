@@ -10,6 +10,7 @@ import {
   downloadInventory,
   errorText,
   lowStock,
+  matchesInventory,
   price,
   saleState,
   transit,
@@ -45,9 +46,10 @@ const filtered = computed(() => {
   const term = keyword.value.trim().toLowerCase()
   return products.value.filter((p) => {
     if (tab.value !== '全部商品' && tab.value !== saleState(p)) return false
-    if (term && ![p.name, p.code].some((s) => s.toLowerCase().includes(term))) return false
+    if (!matchesInventory(p, term)) return false
     if (category.value && p.category !== category.value) return false
-    if (stock.value === 'normal') return !lowStock(p)
+    if (stock.value === 'normal') return p.warningThreshold > 0 && !lowStock(p)
+    if (stock.value === 'off') return !p.warningThreshold
     if (stock.value === 'empty') return !available(p)
     if (stock.value === 'low') return lowStock(p)
     if (stock.value === 'transit') return transit(p) > 0
@@ -186,15 +188,18 @@ async function toggle(p: Product) {
           v-model="keyword"
           :prefix-icon="Search"
           clearable
-          placeholder="输入商品名称或货号"
+          placeholder="输入商品名称或货号、规格编码、条形码"
           aria-label="商品名称或货号"
         />
         <el-select v-model="category" placeholder="全部分类" clearable aria-label="商品分类">
           <el-option v-for="name in categories" :key="name" :label="name" :value="name" />
         </el-select>
         <el-select v-model="stock" placeholder="全部库存状态" clearable aria-label="库存状态">
-          <el-option label="库存充足" value="normal" />
-          <el-option label="低库存（≤10 件）" value="low" />
+          <el-option label="高于预警值" value="normal" />
+          <el-option label="低库存（按本款预警值）" value="low" /><el-option
+            label="预警未开启"
+            value="off"
+          />
           <el-option label="无可用库存" value="empty" />
           <el-option label="有在途库存" value="transit" />
         </el-select>
@@ -302,10 +307,19 @@ async function toggle(p: Product) {
           {{ focused.unit || '件' }}</b
         >
       </div>
+      <p class="desc" v-if="focused.warningThreshold">
+        本店整款预警值 {{ focused.warningThreshold }} {{ focused.unit || '件' }} ·
+        {{ lowStock(focused) ? '已达到预警值' : '库存高于预警值' }}
+      </p>
+      <p class="desc" v-else>本店未开启此款库存预警</p>
       <el-table :data="focused.skus" empty-text="暂无规格">
         <el-table-column label="规格编码" prop="id" min-width="148" />
         <el-table-column label="颜色" prop="color" min-width="86" />
-        <el-table-column label="尺码" prop="size" width="62" />
+        <el-table-column
+          :label="focused.kind === 'general' ? '规格' : '尺码'"
+          prop="size"
+          min-width="72"
+        />
         <el-table-column label="可用" prop="stock" width="62" align="right" />
         <el-table-column label="在途" prop="transit" width="62" align="right" />
         <el-table-column label="已售" width="62" align="right"

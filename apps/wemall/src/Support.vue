@@ -3,10 +3,11 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronRight, Headset, RefreshCw, Plus, MessageCircle } from '@lucide/vue'
 import { supportCategories, supportStatuses, type SupportDraft, type SupportThread } from '@weact/api'
-import { api, useShop } from './shop'
+import { api, useShop, demo } from './shop'
 import { errorText, time } from './format'
 import PageHeader from './PageHeader.vue'
 import Notice from './Notice.vue'
+import Feedback from './Feedback.vue'
 
 const shop = useShop()
 const route = useRoute()
@@ -17,8 +18,8 @@ const saving = ref(false)
 const failure = ref('')
 const error = ref('')
 const message = ref('')
-const id = computed(() => (typeof route.query.thread === 'string' ? route.query.thread : ''))
-const creating = computed(() => route.query.new === '1')
+const id = computed(() => (demo && typeof route.query.thread === 'string' ? route.query.thread : ''))
+const creating = computed(() => demo && route.query.new === '1')
 const title = computed(() => (creating.value ? '发起咨询' : id.value ? '咨询详情' : '在线客服'))
 const thread = computed(() => threads.value.find((t) => t.id === id.value))
 const log = ref<HTMLElement>()
@@ -54,7 +55,7 @@ async function load() {
     last()
   }
 }
-onMounted(load)
+if (demo) onMounted(load)
 async function send() {
   if (loading.value || saving.value) return
   const row = thread.value
@@ -99,7 +100,7 @@ async function send() {
     <PageHeader :title="title" :fallback="id || creating ? '/support' : '/me'" :can-go-back="false">
       <button
         class="icon"
-        v-if="!creating"
+        v-if="demo && !creating"
         aria-label="刷新咨询"
         :disabled="loading || saving"
         @click="load"
@@ -107,6 +108,8 @@ async function send() {
         <RefreshCw :size="18" />
       </button>
     </PageHeader>
+    <Feedback v-if="!creating && !id" />
+    <small class="muted" v-if="demo && !creating && !id">演示扩展 · 按门店咨询</small>
     <Notice v-if="loading || failure" :busy="loading" title="咨询记录加载失败" :hint="failure"
       ><button class="button outline" @click="load">重新加载</button></Notice
     >
@@ -203,7 +206,7 @@ async function send() {
         </form>
       </template>
     </template>
-    <template v-else>
+    <template v-else-if="demo">
       <header class="welcome row">
         <span class="icon"><Headset :size="25" /></span>
         <div>

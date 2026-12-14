@@ -8,7 +8,18 @@ const member = computed(() => center.member)
 const program = computed(() => center.program)
 </script>
 <template>
-  <div class="member-card" :class="program.theme">
+  <div
+    class="member-card"
+    :class="program.theme"
+    :style="
+      program.cover
+        ? {
+            backgroundImage: 'linear-gradient(90deg,#0009,#0003),url(' + program.cover + ')',
+            backgroundSize: 'cover',
+          }
+        : {}
+    "
+  >
     <svg viewBox="0 0 380 185" preserveAspectRatio="none" aria-hidden="true">
       <path
         v-for="i in 17"

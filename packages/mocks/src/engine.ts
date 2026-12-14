@@ -1,3 +1,4 @@
+import { accountVersion, matchesPassword } from './signIn'
 import { giftBoard, createGift, stopGift, checkGift, issueGift } from './gifts'
 import { redemptions, actOnRedemption } from './redemptions'
 import { support, actOnSupport, savedReplies, createReply, updateReply, removeReply } from './support'
@@ -50,11 +51,29 @@ const cafe: Profile = {
   brand: '山岚咖啡',
   storeName: '金华店',
   plan: '餐饮门店',
-  menus: [{ key: 'catering', icon: 'catering', title: '菜单与菜品', path: '/catering' }],
-  permissions: ['cate-store-menu'],
+  menus: [
+    { key: 'catering', icon: 'catering', title: '菜单与菜品', path: '/catering' },
+    { key: 'mealOrders', icon: 'movements', title: '门店接单', path: '/meal-orders' },
+  ],
+  permissions: ['cate-store-menu', 'cate-order-read', 'cate-order-receive', 'cate-order-collect'],
+}
+const owner: Profile = {
+  scope: 'admin',
+  username: 'cafe.owner',
+  name: '叶青',
+  role: '餐饮商家',
+  storeId: 'cafe-cloud',
+  brand: '山岚咖啡',
+  storeName: '餐饮云总店',
+  plan: '餐饮商家',
+  menus: [{ key: 'dishes', title: '商家菜品', icon: 'catering', path: '/dishes' }],
+  permissions: ['office:dishes', 'office:security'],
 }
 export const accounts: Record<Scope, Account[]> = {
-  admin: loginChoices('admin'),
+  admin: [
+    ...loginChoices('admin'),
+    { username: owner.username, password: demoPassword, plan: owner.plan, label: '山岚咖啡 · 餐饮商家' },
+  ],
   subbranch: [
     ...loginChoices('subbranch'),
     {
@@ -70,11 +89,32 @@ export function createMockApi(
   scope: Scope,
   token: () => string,
   storage: Storage,
-): Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'> {
+): Omit<
+  MerchantApi,
+  | 'feedback'
+  | 'scoreShelf'
+  | 'distribution'
+  | 'postage'
+  | 'directory'
+  | 'authority'
+  | 'catering'
+  | 'branchMeals'
+> {
   const sessionKey = (id: string) => 'weact:demo:session:' + scope + ':' + id
 
   function current(permission?: string) {
     const username = storage.getItem(sessionKey(token()))
+    if (scope === 'admin' && username) {
+      if (
+        (storage.getItem(sessionKey(token()) + ':credential') ?? '') !==
+        accountVersion(storage, username)
+      )
+        fail(401, '账号密码已更新，请重新登录')
+      if (username === owner.username) {
+        if (permission && !owner.permissions.includes(permission)) fail(403, '餐饮商家没有该操作权限')
+        return structuredClone(owner)
+      }
+    }
     if (
       scope === 'subbranch' &&
       username === cafe.username &&
@@ -108,6 +148,14 @@ export function createMockApi(
   return {
     async login(username, password) {
       if (typeof username !== 'string' || !username.trim() || !password) fail(400, '请填写账号和密码')
+      if (scope === 'admin' && username.trim() === owner.username) {
+        if (!(await matchesPassword(storage, owner.username, password)))
+          fail(401, '账号或密码不正确，请确认登录入口')
+        const id = crypto.randomUUID()
+        storage.setItem(sessionKey(id), owner.username)
+        storage.setItem(sessionKey(id) + ':credential', accountVersion(storage, owner.username))
+        return { token: id, profile: structuredClone(owner) }
+      }
       if (scope === 'subbranch' && username.trim() === cafe.username) {
         if (password !== demoPassword) fail(401, '账号或密码不正确，请确认登录入口')
         const id = crypto.randomUUID()
@@ -118,10 +166,13 @@ export function createMockApi(
       const branch =
         scope === 'subbranch' ? await loginBranch(snapshot(), username.trim(), password) : undefined
       const user = branch?.user ?? users[scope].find((item) => item.username === username.trim())
-      if (!user || (!branch && password !== demoPassword)) fail(401, '账号或密码不正确，请确认登录入口')
+      if (!user || (!branch && !(await matchesPassword(storage, user.username, password))))
+        fail(401, '账号或密码不正确，请确认登录入口')
       if (user.plan === '已过期') fail(403, '品牌服务已过期，请联系管理员续期')
       const id = crypto.randomUUID()
       storage.setItem(sessionKey(id), user.username)
+      if (scope === 'admin')
+        storage.setItem(sessionKey(id) + ':credential', accountVersion(storage, user.username))
       if (branch?.version) storage.setItem(sessionKey(id) + ':version', branch.version)
       return { token: id, profile: profileFor(scope, user) }
     },
@@ -131,6 +182,7 @@ export function createMockApi(
     async logout() {
       current()
       storage.removeItem(sessionKey(token()) + ':version')
+      storage.removeItem(sessionKey(token()) + ':credential')
       storage.removeItem(sessionKey(token()))
     },
     async dashboard() {
@@ -364,7 +416,10 @@ export function createMockApi(
         if (typeof active !== 'boolean') fail(400, '请选择商品状态')
         const product = lookup(db, id)
         if (scope === 'admin') product.active = active
-        else product.branchActive[actor.storeId] = active
+        else {
+          if (!Object.hasOwn(product.branchActive, actor.storeId)) fail(403, '尚未开通本店销售资格')
+          product.branchActive[actor.storeId] = active
+        }
         return presentProduct(product, actor)
       })
     },
@@ -391,7 +446,16 @@ export function createMockApi(
     async reset() {
       if (current('movement:create').plan !== 'Ultra') fail(403, '仅 Ultra 演示账号可重置数据')
       // 服装品牌重置演示数据不能改变另一家企业的菜单。
-      persist({ ...seedLedger(), catering: snapshot().catering })
+      const old = snapshot()
+      persist({
+        ...seedLedger(),
+        catering: old.catering,
+        meals: old.meals,
+        office: Object.fromEntries(
+          Object.entries(old.office ?? {}).filter(([key]) => key.startsWith('cafe-cloud/')),
+        ),
+        merchantDishes: old.merchantDishes,
+      })
     },
   }
 }

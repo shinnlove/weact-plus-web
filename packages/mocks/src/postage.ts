@@ -47,12 +47,27 @@ export function freightFor(db: Ledger, province: string, grams: number) {
 export function postage(db: Ledger, op: string, f: Record<string, string>) {
   const all = tariffs(db)
   const ok = { errCode: 0, errMsg: 'ok' }
-  if (op === 'read') {
+  if (op === 'deleteDetail') {
+    const m = all.find((mode) => mode.lines.some((line) => line.detail_id === f.delid))
+    if (!m) fail(404, '未找到模板明细，请刷新')
+    m.lines = m.lines.filter((l) => l.detail_id !== f.delid)
+    if (!m.lines.length) m.status = 0
+    return ok
+  }
+  if (op === 'read' || op === 'searchMode') {
+    const term = op === 'searchMode' ? f.searchcontent : ''
+    const key = f.searchcondition ?? 'mode_name'
+    if (term && !['mode_name', 'exp_company'].includes(key)) fail(400, '不支持的邮费模板查询条件')
+    const results = ordered(db).filter(
+      (m) =>
+        !term ||
+        (key === 'mode_name' ? m.mode_name.includes(term) : term === '-1' || m.exp_company === term),
+    )
     const page = Number(f.page || 1),
       size = Number(f.rows || 10)
     return {
-      total: all.length,
-      rows: ordered(db)
+      total: results.length,
+      rows: results
         .slice((page - 1) * size, page * size)
         .map(({ lines, ...m }) => ({ add_time: '', ...m })),
     }
@@ -65,6 +80,7 @@ export function postage(db: Ledger, op: string, f: Record<string, string>) {
     if (op === 'delPostageMode') db.tariffs = all.filter((m) => !targets.includes(m))
     else {
       if (!['on', 'off'].includes(f.type)) fail(400, '状态应为 on 或 off')
+      if (f.type === 'on' && targets.some((m) => !m.lines.length)) fail(409, '模板尚未配置地区')
       for (const m of targets) m.status = Number(f.type === 'on')
     }
     return ok

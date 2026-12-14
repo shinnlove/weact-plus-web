@@ -11,6 +11,7 @@ const visible = () => props.profile.scope === 'admin'
 const {
   rows,
   busy,
+  archived,
   error,
   term,
   period,
@@ -61,6 +62,10 @@ function clear() {
       </div>
     </div>
     <OrderTable
+      merchant
+      :view-trade="profile.permissions.includes('office:payments')"
+      :allow-hide="profile.permissions.includes('order:cancel')"
+      v-model:archived="archived"
       v-model:term="term"
       v-model:period="period"
       :api="api"

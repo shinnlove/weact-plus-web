@@ -16,7 +16,7 @@ export function dashboard(db: Ledger, actor: Profile): Dashboard {
   const low = products.filter((p) =>
     admin
       ? p.warningThreshold > 0 && p.skus.some((s) => s.stock <= p.warningThreshold)
-      : countStock(p) <= 10,
+      : p.warningThreshold > 0 && countStock(p) <= p.warningThreshold,
   ).length
   const warning = admin ? '规格库存预警' : '低库存商品'
   const todos = [
@@ -34,7 +34,7 @@ export function dashboard(db: Ledger, actor: Profile): Dashboard {
     {
       label: warning + '（款）',
       value: String(low),
-      comparison: admin ? '按规格预警值统计' : '整款可用量不超过 10 件',
+      comparison: admin ? '按规格预警值统计' : '按本店整款库存预警值统计',
       trend: [] as number[],
     },
   ]

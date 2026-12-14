@@ -55,6 +55,7 @@ function text(value: string, label: string, max: number, allowEmpty = false) {
 function draft(data: RedemptionDraft): RedemptionDraft {
   fields(data, [
     'requestId',
+    'amount',
     'storeId',
     'productId',
     'skuId',
@@ -66,6 +67,14 @@ function draft(data: RedemptionDraft): RedemptionDraft {
     'address',
   ])
   const { expectedLevel, expectedPoints, deliveryMethod, requestId } = data
+  const { amount = 1 } = data
+  if (
+    !Number.isSafeInteger(amount) ||
+    amount < 1 ||
+    amount > 999999999 ||
+    amount * expectedPoints > 2147483647
+  )
+    fail(400, '积分或数量超出有效范围')
   if (![1, 2, 3].includes(expectedLevel)) fail(400, '会员等级不正确')
   if (!Number.isInteger(expectedPoints) || expectedPoints <= 0 || expectedPoints > 999999)
     fail(400, '换购积分须为 1 到 999999 的整数')
@@ -76,6 +85,7 @@ function draft(data: RedemptionDraft): RedemptionDraft {
     fail(400, '兑换请求编号无效')
   return {
     requestId,
+    ...(amount !== 1 && { amount }),
     expectedLevel,
     expectedPoints,
     deliveryMethod,
@@ -108,7 +118,8 @@ export function redeemPoints(db: Ledger, customerId: string, data: RedemptionDra
   if (input.expectedLevel !== member.level || points !== input.expectedPoints)
     fail(409, '会员等级或兑换规则已变更，请重新确认')
   const sku = product.byStore[storeId].find((s) => s.id === skuId) ?? fail(400, '商品与规格不匹配')
-  if (!Number.isSafeInteger(sku.stock) || sku.stock < 1) fail(409, '所选规格库存不足')
+  const amount = input.amount ?? 1
+  if (!Number.isSafeInteger(sku.stock) || sku.stock < amount) fail(409, '所选规格库存不足')
   const order: Redemption = {
     id: 'RD' + crypto.randomUUID().replaceAll('-', '').slice(-16).toUpperCase(),
     version: 1,
@@ -123,7 +134,8 @@ export function redeemPoints(db: Ledger, customerId: string, data: RedemptionDra
     skuId,
     color: sku.color,
     size: sku.size,
-    points,
+    points: points * amount,
+    ...(amount !== 1 && { amount }),
     levelName: member.levelName,
     deliveryMethod,
     receiver: input.receiver,
@@ -132,7 +144,7 @@ export function redeemPoints(db: Ledger, customerId: string, data: RedemptionDra
   }
   // 积分、原仓库存和兑换单由分发器在一次账本写入内提交，兑换不产生现金订单或导购提成。
   postRedemptionPoints(db, customerId, order, 'redeem', order.createdAt, '顾客本人')
-  sku.stock--
+  sku.stock -= amount
   const state = (db.redemptions ??= { records: [] })
   state.records.unshift({ order, customerId, requestId, payload })
   return structuredClone(order)
@@ -181,11 +193,16 @@ function cancel(
   const sku = db.catalog
     .find((p) => p.id === order.productId)
     ?.byStore[order.storeId]?.find((s) => s.id === order.skuId)
-  if (!sku || !Number.isSafeInteger(sku.stock) || sku.stock < 0 || !Number.isSafeInteger(sku.stock + 1))
+  if (
+    !sku ||
+    !Number.isSafeInteger(sku.stock) ||
+    sku.stock < 0 ||
+    !Number.isSafeInteger(sku.stock + (order.amount ?? 1))
+  )
     fail(409, '原门店库存记录异常，请核对规格')
   const at = new Date().toISOString()
   postRedemptionPoints(db, customerId, order, 'return', at, operator)
-  sku.stock++
+  sku.stock += order.amount ?? 1
   order.reason = reason
   order.status = 'cancelled'
   order.cancelledAt = at

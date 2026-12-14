@@ -278,7 +278,13 @@ function exportCustomers(list: Guide[]) {
         <el-table-column label="导购 / 工号" min-width="147">
           <template #default="{ row }">
             <button class="person" type="button" @click="show(row)">
-              <span class="avatar" :class="{ muted: !row.active }" aria-hidden="true">{{
+              <img
+                v-if="row.avatar"
+                class="avatar"
+                style="object-fit: cover"
+                :src="row.avatar"
+                alt=""
+              /><span v-else class="avatar" :class="{ muted: !row.active }" aria-hidden="true">{{
                 Array.from(row.name)[0]
               }}</span>
               <span

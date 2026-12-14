@@ -6,6 +6,8 @@ import type { CouponCheck, CouponPreview, CouponRecord, MerchantApi, Product, Pr
 import { failureText, orderCurrency, orderTime } from '@weact/ui/OrderList'
 import CouponRecords from '@weact/ui/CouponRecords.vue'
 
+const demo = __WEACT_BACKEND__ !== 'api'
+const priceType = ref<0 | 1>(0)
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const allowed = computed(
   () => props.profile.scope === 'subbranch' && props.profile.permissions.includes('coupon:redeem'),
@@ -34,7 +36,10 @@ function invalidate() {
   preview.value = undefined
   error.value = ''
 }
-watch([code, pin, quantity, productId], invalidate)
+watch(selected, (p) => {
+  priceType.value = p?.originalPrice && p.price < p.originalPrice ? 0 : 1
+})
+watch([code, pin, quantity, productId, priceType], invalidate)
 function reset() {
   code.value = pin.value = productId.value = remark.value = ''
   quantity.value = 1
@@ -59,7 +64,13 @@ async function load() {
 }
 onMounted(load)
 function input(): CouponCheck {
-  return { code: code.value, pin: pin.value, productId: productId.value, quantity: quantity.value }
+  return {
+    ...(demo && { pri: priceType.value }),
+    code: code.value,
+    pin: pin.value,
+    productId: productId.value,
+    quantity: quantity.value,
+  }
 }
 async function check() {
   if (busy.value || receipt.value || !allowed.value) return
@@ -207,6 +218,18 @@ async function redeem() {
                   step-strictly
                 />
               </el-form-item>
+            </div>
+            <div v-if="demo" style="display: flex; flex-wrap: wrap; gap: 18px">
+              <el-form-item label="商品价格"
+                ><el-radio-group v-model="priceType" aria-label="商品价格"
+                  ><el-radio-button
+                    :value="1"
+                    :disabled="!!selected?.originalPrice && selected.price < selected.originalPrice"
+                    >正价</el-radio-button
+                  ><el-radio-button :value="0">折扣价</el-radio-button></el-radio-group
+                ></el-form-item
+              >
+              <el-form-item label="经办人">{{ profile.name }}</el-form-item>
             </div>
             <el-form-item label="消费备注" for="ticket-remark">
               <el-input

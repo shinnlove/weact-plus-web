@@ -4,6 +4,7 @@ import { ChevronDown, Search } from '@lucide/vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { MerchantApi, Order, OrderStatus } from '@weact/api'
 import {
+  dateShortcuts,
   type ActionType,
   actionLabel,
   failureText,
@@ -18,6 +19,9 @@ import OrderEditor from './OrderEditor.vue'
 
 const props = defineProps<{
   api: MerchantApi
+  merchant?: boolean
+  allowHide?: boolean
+  viewTrade?: boolean
   rows: Order[]
   actions: (row: Order) => ActionType[]
   visible: (row: Order) => boolean
@@ -30,6 +34,9 @@ const props = defineProps<{
   filterKey: string
 }>()
 const emit = defineEmits<{ reset: []; load: []; updated: [order: Order]; status: [key: string] }>()
+const demo = __WEACT_BACKEND__ !== 'api'
+const archived = defineModel<boolean>('archived', { default: false })
+const operation = ref<'accept' | 'mark' | 'hide'>('accept')
 const term = defineModel<string>('term', { required: true })
 const period = defineModel<string[] | null>('period', { required: true })
 const page = ref(1)
@@ -43,6 +50,65 @@ const shown = computed(() =>
   props.rows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
 )
 const canAccept = (row: Order) => props.actions(row).includes('accept')
+function selectable(row: Order) {
+  if (archived.value) return true
+  if (operation.value === 'mark') return props.actions(row).includes('ship')
+  return operation.value === 'hide' || canAccept(row)
+}
+watch([operation, archived], () => {
+  selected.value = []
+  page.value = 1
+})
+async function changeList() {
+  if (__WEACT_BACKEND__ === 'api' || busy.value || !selected.value.length) return
+  const command = archived.value ? 'restore' : operation.value
+  if (command === 'accept') return
+  const rows = selected.value
+    .filter((o) => props.visible(o) && selectable(o))
+    .map(({ id, version }) => ({ id, version }))
+  if (rows.length !== selected.value.length) return
+  if (command === 'mark' && rows.length > 10) return ElMessage.warning('一次最多标注 10 笔发货订单')
+  const scope = props.merchant ? 'admin' : 'subbranch'
+  const tip =
+    command === 'mark'
+      ? '已核实这些快递订单发出？标注后可通过修改物流补录快递单号。'
+      : command === 'hide'
+        ? '请确认已与顾客协商。此操作只从当前后台列表隐藏订单，不取消交易、不退款，也不影响库存。'
+        : '恢复显示所选订单？'
+  pending.value = true
+  try {
+    try {
+      await ElMessageBox.confirm(tip, '已选择 ' + rows.length + ' 笔订单', {
+        confirmButtonText: '确认操作',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
+    if (command === 'hide' && props.merchant)
+      await props.api.postage.orders.negotiate(rows.map((row) => row.id).join(','))
+    else {
+      const { orderDesk } = await import('../../mocks/src/orderDesk')
+      await orderDesk(
+        localStorage,
+        scope,
+        sessionStorage.getItem('weact:' + scope + ':token') ?? '',
+        command,
+        rows,
+      )
+    }
+    selected.value = []
+    emit('load')
+    ElMessage.success(
+      command === 'mark' ? '已标注发货' : command === 'hide' ? '已从当前列表隐藏' : '已恢复显示',
+    )
+  } catch (e) {
+    ElMessage.error(failureText(e))
+    emit('load')
+  } finally {
+    pending.value = false
+  }
+}
 const quantity = (row: Order) => row.items.reduce((n, item) => n + item.quantity, 0)
 
 watch([pageSize, term, period, () => props.status, () => props.filterKey], () => {
@@ -151,23 +217,46 @@ async function acceptSelected() {
         <el-date-picker
           v-model="period"
           type="daterange"
+          :shortcuts="dateShortcuts"
           value-format="YYYY-MM-DD"
           start-placeholder="下单起始日"
           end-placeholder="结束日"
           range-separator="至"
         />
         <el-button @click="clearFilters">重置</el-button>
-        <el-button v-if="batch" :disabled="!selected.length" type="primary" plain @click="acceptSelected"
+        <template v-if="batch && demo && allowHide">
+          <el-checkbox v-model="archived">查看已隐藏</el-checkbox>
+          <el-radio-group v-if="!archived" v-model="operation" aria-label="选择批量操作">
+            <el-radio-button value="accept">接单</el-radio-button>
+            <el-radio-button v-if="!merchant" value="mark">标注发货</el-radio-button>
+            <el-radio-button value="hide">协商隐藏</el-radio-button>
+          </el-radio-group>
+        </template>
+        <el-button
+          v-if="batch && (archived || operation !== 'accept')"
+          :disabled="busy || !selected.length"
+          type="primary"
+          plain
+          @click="changeList"
+          >{{ archived ? '恢复选中' : operation === 'mark' ? '批量标注发货' : '隐藏选中' }}</el-button
+        >
+        <el-button
+          v-else-if="batch"
+          :disabled="!selected.length"
+          type="primary"
+          plain
+          @click="acceptSelected"
           >批量接单{{ selected.length ? ' (' + selected.length + ')' : '' }}</el-button
         >
       </div>
       <el-table
+        :key="operation + String(archived)"
         :data="shown"
         row-key="id"
         empty-text="没有符合条件的订单"
         @selection-change="selected = $event"
       >
-        <el-table-column v-if="batch" type="selection" width="38" :selectable="canAccept" />
+        <el-table-column v-if="batch" type="selection" width="38" :selectable="selectable" />
         <el-table-column label="订单编号 / 下单时间" min-width="151">
           <template #default="{ row }">
             <el-button link type="primary" @click="open(row)">{{ row.number }}</el-button>
@@ -213,10 +302,17 @@ async function acceptSelected() {
             <small v-else-if="row.logistics">{{ row.logistics.carrier }}</small>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="171">
+        <el-table-column label="操作" fixed="right" :width="viewTrade ? 219 : 171">
           <template #default="{ row }">
             <div class="controls">
               <el-button link type="primary" @click="open(row)">详情</el-button>
+              <el-button
+                v-if="viewTrade"
+                link
+                type="primary"
+                @click="$router.push({ path: '/trade', query: { oid: row.id } })"
+                >流水</el-button
+              >
               <el-button
                 v-if="actions(row).length"
                 link
@@ -270,6 +366,7 @@ async function acceptSelected() {
     @edit="editDetail"
   />
   <OrderEditor
+    :merchant="merchant"
     v-if="editing"
     :api="api"
     :order="editing.order"

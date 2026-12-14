@@ -34,7 +34,7 @@ const labels = {
 const next = computed(() => {
   const member = center.value?.member
   if (!member?.enabled || member.manualLevel) return
-  return center.value?.program.tiers.find((tier) => tier.level === member.level + 1)
+  return center.value?.program.tiers.find((tier) => !tier.removed && tier.level > member.level)
 })
 const offers = computed(
   () =>
@@ -131,7 +131,13 @@ function refresh() {
       </section>
       <section v-else-if="tab === '等级权益'" class="content">
         <p class="muted terms">{{ center.program.benefits }}</p>
-        <article v-for="tier in center.program.tiers" :key="tier.level">
+        <img
+          v-if="center.program.privilegeImage"
+          :src="center.program.privilegeImage"
+          alt="会员权益说明"
+          style="width: 100%; border-radius: 10px"
+        />
+        <article v-for="tier in center.program.tiers.filter((t) => !t.removed)" :key="tier.level">
           <div class="split">
             <h3>
               {{ tier.name }}
@@ -150,7 +156,7 @@ function refresh() {
             {{ shop.store?.name }}<ChevronRight :size="15" />
           </button>
         </div>
-        <p class="muted">每单可兑换一件，快递包邮。点击商品可查看详情或普通购买。</p>
+        <p class="muted">每单限同一规格，快递包邮。点击商品可查看详情或普通购买。</p>
         <article v-for="offer in offers" :key="offer.product.id" class="row offer">
           <RouterLink class="row stretch" :to="productPath(offer.product.id)">
             <img :src="offer.product.image" alt="" />

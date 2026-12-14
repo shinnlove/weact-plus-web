@@ -254,5 +254,81 @@ export function resolveAccess(scope: Scope, subscription: Subscription) {
     menus.push({ key: 'branches', icon: 'branches', title: '分店管理', path: '/branches' })
   if (admin && access.has('authority:manage') && access.has('directory:manage'))
     menus.push({ key: 'authority', icon: 'authority', title: '分店授权', path: '/authority' })
-  return { menus, permissions: [...access] }
+  // 只在既有 Ultra 可写演示身份开放新增操作，生产权限和菜单由服务端授予。
+  const permissions: string[] = [...access]
+  if (
+    admin &&
+    subscription.plan === 'Ultra' &&
+    subscription.role !== '只读' &&
+    access.has('authority:manage') &&
+    access.has('product:write')
+  ) {
+    menus.push({
+      key: 'group-storefront',
+      icon: 'storefront',
+      title: '微站与商城',
+      children: [
+        { key: 'storefront', title: '商城陈列', path: '/storefront' },
+        { key: 'navigation', title: '导航管理', path: '/navigation' },
+        { key: 'microsite', title: '微站内容', path: '/microsite' },
+      ],
+    })
+    menus.push({
+      key: 'group-wechat',
+      icon: 'wechat',
+      title: '公众号管理',
+      children: [
+        { key: 'official', title: '菜单与回复', path: '/official' },
+        { key: 'materials', title: '素材管理', path: '/materials' },
+        { key: 'followers', title: '粉丝与分组', path: '/followers' },
+        { key: 'enterprise', title: '企业与绑定', path: '/enterprise' },
+      ],
+    })
+    menus.push({
+      key: 'group-marketing',
+      icon: 'marketing',
+      title: '营销与权益',
+      children: [
+        { key: 'activities', title: '活动管理', path: '/activities' },
+        { key: 'plugins', title: '互动活动', path: '/plugins' },
+        { key: 'benefits', title: '优惠与福利', path: '/benefits' },
+        { key: 'privileges', title: '会员卡与权益', path: '/privileges' },
+        { key: 'distributors', title: '分销商管理', path: '/distributors' },
+      ],
+    })
+    menus.push({
+      key: 'group-finance',
+      icon: 'finance',
+      title: '收银与流水',
+      children: [
+        { key: 'trade', title: '交易流水', path: '/trade' },
+        { key: 'counter', title: '微动收银', path: '/counter' },
+        { key: 'payments', title: '支付通知', path: '/payments' },
+      ],
+    })
+    menus.push({
+      key: 'group-settings',
+      icon: 'settings',
+      title: '商户设置',
+      children: [
+        { key: 'shop-codes', title: '门店二维码', path: '/shop-codes' },
+        { key: 'security', title: '安全中心', path: '/security' },
+      ],
+    })
+    permissions.push(
+      ...[
+        'official',
+        'sites',
+        'promos',
+        'community',
+        'catalog',
+        'codes',
+        'security',
+        'service',
+        'payments',
+        'express',
+      ].map((name) => 'office:' + name),
+    )
+  }
+  return { menus, permissions }
 }

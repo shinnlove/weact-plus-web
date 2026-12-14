@@ -6,6 +6,7 @@ import {
   hasOpenOrder,
   lookup,
   presentProduct,
+  rememberThresholds,
   saveProduct,
   visibleProducts,
 } from './inventory'
@@ -36,12 +37,14 @@ export function receiveStock(db: Ledger, actor: Profile, id: string, data: Stock
   if (sku.stock !== data.expectedStock) fail(409, '库存已变化，请刷新台账后重新核对')
   if (!Number.isSafeInteger(sku.stock + data.quantity)) fail(409, '入库后库存超出范围')
   sku.stock += data.quantity
+  const previous = sku.receipts ?? (sku.lastReceipt ? [sku.lastReceipt] : [])
   sku.lastReceipt = {
     at: new Date().toISOString(),
     operator: actor.name,
     quantity: data.quantity,
     reason,
   }
+  sku.receipts = [sku.lastReceipt, ...previous]
   return presentProduct(product, { ...actor, storeId: data.storeId })
 }
 
@@ -91,6 +94,7 @@ export function batchProducts(db: Ledger, actor: Profile, data: ProductBatch) {
       case 'warning':
         if (!Number.isInteger(data.threshold) || data.threshold < 0 || data.threshold > 999999)
           fail(400, '预警值须为 0 至 999999 的整数')
+        rememberThresholds(p)
         p.warningThreshold = data.threshold
         break
       case 'active':

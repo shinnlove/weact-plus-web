@@ -23,15 +23,30 @@ const products = computed(
 </script>
 <template>
   <article class="coupon" :class="{ past: ticket && ['used', 'expired'].includes(ticket.status) }">
+    <img
+      v-if="campaign.cover"
+      :src="campaign.cover"
+      alt="优惠券封面"
+      style="width: 100%; max-height: 140px; object-fit: cover"
+    />
     <div class="face">
       <div class="amount">
-        <strong>{{ campaign.kind === 'cash' ? money(campaign.value) : campaign.value + ' 折' }}</strong>
+        <strong>{{
+          campaign.kind === 'special'
+            ? '特价 ' + money(campaign.value)
+            : campaign.kind === 'cash'
+              ? money(campaign.value)
+              : campaign.value + ' 折'
+        }}</strong>
         <span>{{ campaign.threshold ? '满 ' + money(campaign.threshold) + ' 可用' : '无门槛' }}</span>
       </div>
       <div class="label">
         <h3>{{ campaign.name }}</h3>
+        <b v-if="!ticket && campaign.perClaim">一次领 {{ campaign.perClaim }} 张</b>
+        <p v-if="campaign.advertise">{{ campaign.advertise }}</p>
         <p>{{ channel[campaign.channel] }} · {{ stores }}</p>
-        <p>{{ time(campaign.endsAt) }} 前使用</p>
+        <p v-if="campaign.daysAfterClaim && !ticket">领券后 {{ campaign.daysAfterClaim }} 天内使用</p>
+        <p v-else>{{ time(campaign.endsAt) }} 前使用</p>
       </div>
     </div>
     <div class="actions split">
@@ -41,7 +56,8 @@ const products = computed(
       <div class="row"><slot /></div>
     </div>
     <section v-if="open" class="muted rules">
-      <p>有效期　{{ time(campaign.startsAt) }} 起，{{ time(campaign.endsAt) }} 前</p>
+      <p v-if="campaign.daysAfterClaim && !ticket">自领取时刻起算，每张独立计时</p>
+      <p v-else>有效期　{{ time(campaign.startsAt) }} 起，{{ time(campaign.endsAt) }} 前</p>
       <p>适用商品　{{ products }}{{ campaign.originalOnly ? '（仅正价商品）' : '' }}</p>
       <p>仅适用商品计入门槛和抵扣，运费不参与。每人限领一次，每单限用一张，退款后不自动返券。</p>
       <p v-if="ticket">领取于 {{ storeName(ticket.storeId) }} · {{ time(ticket.claimedAt) }}</p>
@@ -49,6 +65,12 @@ const products = computed(
         使用于 {{ ticket.usedStoreId ? storeName(ticket.usedStoreId) : '' }} · {{ time(ticket.usedAt) }}
       </p>
     </section>
+    <p
+      v-if="campaign.instruction"
+      style="white-space: pre-wrap; padding: 0 16px 12px; overflow-wrap: anywhere"
+    >
+      {{ campaign.instruction }}
+    </p>
   </article>
 </template>
 <style scoped>

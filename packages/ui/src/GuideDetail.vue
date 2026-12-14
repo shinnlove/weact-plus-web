@@ -20,6 +20,12 @@ watch(matches, (list) => (page.value = Math.max(1, Math.min(page.value, Math.cei
 <template>
   <el-drawer :model-value="true" title="导购详情" size="min(790px, 100vw)" @close="emit('close')">
     <div class="identity-row">
+      <img
+        v-if="guide.avatar"
+        :src="guide.avatar"
+        style="width: 64px; height: 64px; border-radius: 50%; object-fit: cover"
+        alt="导购头像"
+      />
       <div>
         <h2>
           {{ guide.name }} <span v-if="guide.nickname">（{{ guide.nickname }}）</span>

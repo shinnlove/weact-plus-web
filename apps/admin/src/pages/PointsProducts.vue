@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import type { MerchantApi, Profile, Product, MemberTier, ExchangeSettings } from '@weact/api'
+import type {
+  ScoreShelfAction,
+  Redemption,
+  MerchantApi,
+  Profile,
+  Product,
+  MemberTier,
+  ExchangeSettings,
+} from '@weact/api'
 import { Download, RefreshCw, Search } from '@lucide/vue'
-import { ElMessage } from 'element-plus'
-import { failureText } from '@weact/ui/OrderList'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { failureText, orderTime } from '@weact/ui/OrderList'
 import { downloadCsv } from '@weact/ui/csv'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
@@ -12,6 +20,24 @@ const allowed = computed(
     profile.scope === 'admin' &&
     ['member:points', 'product:write'].every((p) => profile.permissions.includes(p)),
 )
+const readOrders = profile.permissions.includes('redemption:read')
+const orders = ref<Redemption[]>([])
+const soldBySku = computed(() => {
+  const counts = new Map<string, number>()
+  for (const order of orders.value) {
+    if (order.status === 'cancelled') continue
+    const key = order.productId + '/' + order.skuId
+    counts.set(key, (counts.get(key) ?? 0) + (order.amount ?? 1))
+  }
+  return counts
+})
+function sold(product: Product, sku?: string) {
+  return product.skus.reduce(
+    (sum, row) =>
+      sum + (!sku || row.id === sku ? (soldBySku.value.get(product.id + '/' + row.id) ?? 0) : 0),
+    0,
+  )
+}
 const catalog = ref<Product[]>([])
 const tiers = ref<MemberTier[]>([])
 const keyword = ref('')
@@ -26,6 +52,58 @@ const editing = ref(false)
 const saving = ref(false)
 const formError = ref('')
 const draft = ref<{ tier: MemberTier; enabled: boolean; points: string }[]>([])
+const selected = ref<Product[]>([])
+const shelf = ref('all')
+const activeShelf = (row: Product) =>
+  row.score_onshelf === undefined ? !!row.exchangeEnabled : row.score_onshelf === 1
+const shelfTime = (row: Product) =>
+  row.score_onshelf_time && row.score_onshelf_time > 0
+    ? orderTime(new Date(row.score_onshelf_time * 1000).toISOString())
+    : ''
+const shelfSaving = ref(false)
+const demo = __WEACT_BACKEND__ !== 'api'
+function select(rows: Product[]) {
+  selected.value = rows
+}
+async function manage(action: ScoreShelfAction, rows: Product[]) {
+  if (!demo || !allowed.value || !rows.length || shelfSaving.value || saving.value) return
+  const label = { publish: '上架积分商城', remove: '移出积分商城', deleteRules: '删除换购规则' }[action]
+  if (action === 'publish' && rows.some((p) => !p.exchangeEnabled))
+    return ElMessage.warning('请先为每件商品启用至少一个会员等级的换购规则')
+  const consequence =
+    action === 'deleteRules'
+      ? '全部等级的换购规则将被删除，商城将不再允许换购。已有兑换单不变。'
+      : action === 'remove'
+        ? '保留各等级的换购规则，普通商品仍按原状态销售。'
+        : '符合已启用等级规则的会员将能在商城查看可换购商品。'
+  try {
+    await ElMessageBox.confirm(
+      rows.map((p) => p.name).join('、') + '，共 ' + rows.length + ' 件。' + consequence,
+      label,
+      {
+        type: action === 'publish' ? 'info' : 'warning',
+        confirmButtonText: '确认' + label,
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  shelfSaving.value = true
+  try {
+    await api.scoreShelf(
+      action,
+      rows.map((p) => p.id),
+    )
+    ElMessage.success('已' + label + '，共 ' + rows.length + ' 件')
+    selected.value = []
+    await load()
+  } catch (e) {
+    ElMessage.error(failureText(e))
+  } finally {
+    shelfSaving.value = false
+  }
+}
 const activeCount = computed(() => catalog.value.filter((p) => p.exchangeEnabled).length)
 const stock = (p: Product) => p.skus.reduce((sum, s) => sum + s.stock, 0)
 function rule(p: Product, n: number) {
@@ -36,12 +114,13 @@ const filtered = computed(() => {
   return catalog.value.filter(
     (p) =>
       (status.value === 'all' || !!p.exchangeEnabled === (status.value === 'active')) &&
+      (shelf.value === 'all' || activeShelf(p) === (shelf.value === 'on')) &&
       (!level.value || rule(p, level.value)) &&
       [p.name, p.code, p.category].some((text) => text.toLowerCase().includes(q)),
   )
 })
 const shown = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size))
-watch([keyword, level, status], () => {
+watch([keyword, level, status, shelf], () => {
   page.value = 1
 })
 watch(filtered, (rows) => {
@@ -52,7 +131,12 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [products, program] = await Promise.all([api.products(), api.memberProgram()])
+    const [products, program, records] = await Promise.all([
+      api.products(),
+      api.memberProgram(),
+      readOrders ? api.redemptions() : Promise.resolve([]),
+    ])
+    orders.value = records
     tiers.value = program.tiers
     catalog.value = products
   } catch (e) {
@@ -65,12 +149,25 @@ onMounted(load)
 
 function exportList() {
   downloadCsv('积分商品.csv', [
-    ['货号', '商品名称', '分类', '云库可用', '换购状态', ...tiers.value.map((t) => t.name + '所需积分')],
+    [
+      '货号',
+      '商品名称',
+      '分类',
+      '云库可用',
+      ...(readOrders ? ['已兑换件数'] : []),
+      '积分商城',
+      '上架时间',
+      '换购规则',
+      ...tiers.value.map((t) => t.name + '所需积分'),
+    ],
     ...filtered.value.map((p) => [
       p.code,
       p.name,
       p.category,
       stock(p),
+      ...(readOrders ? [sold(p)] : []),
+      activeShelf(p) ? '已上架' : '未上架',
+      shelfTime(p),
       p.exchangeEnabled ? '已开启' : '未开启',
       ...tiers.value.map((t) => rule(p, t.level) || '—'),
     ]),
@@ -144,7 +241,7 @@ async function save() {
       </div>
     </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <div v-else class="panel exchange" v-loading="loading">
+    <div v-else class="panel exchange" v-loading="loading || shelfSaving">
       <div class="toolbar">
         <el-radio-group v-model="status" aria-label="换购状态">
           <el-radio-button value="active">已开启 {{ activeCount }}</el-radio-button>
@@ -160,20 +257,57 @@ async function save() {
         />
         <el-select v-model="level" aria-label="可换购等级">
           <el-option :value="0" label="全部等级" />
-          <el-option v-for="t in tiers" :key="t.level" :label="t.name + '可换购'" :value="t.level" />
+          <el-option
+            v-for="t in tiers.filter((t) => !t.removed)"
+            :key="t.level"
+            :label="t.name + '可换购'"
+            :value="t.level"
+          />
         </el-select>
+        <el-select v-model="shelf" aria-label="积分商城上架状态"
+          ><el-option label="全部上架状态" value="all" /><el-option
+            label="已上架积分商城"
+            value="on" /><el-option label="未上架积分商城" value="off"
+        /></el-select>
       </div>
-      <el-table :data="shown" row-key="id" empty-text="没有符合条件的商品，请调整筛选">
+      <div v-if="demo" class="toolbar">
+        <span>本页已选 {{ selected.length }} 件</span>
+        <el-button :disabled="!selected.length" @click="manage('publish', selected)">批量上架</el-button>
+        <el-button :disabled="!selected.length" @click="manage('remove', selected)">批量下架</el-button>
+        <el-button
+          :disabled="!selected.length"
+          type="danger"
+          plain
+          @click="manage('deleteRules', selected)"
+          >删除换购规则</el-button
+        >
+      </div>
+      <el-table
+        :data="shown"
+        row-key="id"
+        empty-text="没有符合条件的商品，请调整筛选"
+        @selection-change="select"
+      >
+        <el-table-column v-if="demo" type="selection" width="44" />
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="stock">
               <strong>云库可用库存</strong
               ><span v-for="sku in row.skus" :key="sku.id"
-                >{{ sku.color }} / {{ sku.size }}　<b>{{ sku.stock }}</b></span
+                >{{ sku.color }} / {{ sku.size }}　<b>{{ sku.stock }}</b
+                ><small v-if="readOrders"> · 已兑换 {{ sold(row, sku.id) }} 件</small></span
               >
             </div>
           </template>
         </el-table-column>
+        <el-table-column
+          v-if="readOrders"
+          label="已兑换"
+          width="96"
+          :sortable="true"
+          :sort-method="(a: Product, b: Product) => sold(a) - sold(b)"
+          ><template #default="{ row }">{{ sold(row) }} 件</template></el-table-column
+        >
         <el-table-column label="商品信息" min-width="235">
           <template #default="{ row }"
             ><div class="product">
@@ -188,7 +322,7 @@ async function save() {
           ><template #default="{ row }">{{ stock(row) }}</template></el-table-column
         >
         <el-table-column
-          v-for="tier in tiers"
+          v-for="tier in tiers.filter((t) => !t.removed)"
           :key="tier.level"
           :label="tier.name"
           min-width="115"
@@ -199,16 +333,32 @@ async function save() {
             ><span v-else class="muted">未开启</span></template
           >
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="115" align="center"
+        <el-table-column label="积分商城" width="154">
+          <template #default="{ row }"
+            ><el-tag :type="activeShelf(row) ? 'success' : 'info'">{{
+              activeShelf(row) ? '已上架' : '未上架'
+            }}</el-tag>
+            <small v-if="shelfTime(row)" style="display: block">{{ shelfTime(row) }}</small></template
+          >
+        </el-table-column>
+        <el-table-column label="操作" fixed="right" width="160" align="center"
           ><template #default="{ row }"
             ><el-button type="primary" link @click="open(row)">{{
               row.exchangeEnabled ? '编辑规则' : '设置换购'
-            }}</el-button></template
+            }}</el-button
+            ><el-button
+              v-if="demo"
+              link
+              type="primary"
+              :disabled="!activeShelf(row) && !row.exchangeEnabled"
+              @click="manage(activeShelf(row) ? 'remove' : 'publish', [row])"
+              >{{ activeShelf(row) ? '下架' : '上架' }}</el-button
+            ></template
           ></el-table-column
         >
       </el-table>
       <footer>
-        <span>展开商品行可查看各规格库存</span
+        <span>下架保留换购规则。删除规则后需重新配置。</span
         ><el-pagination
           v-model:current-page="page"
           :page-size="size"
@@ -233,7 +383,7 @@ async function save() {
           <strong>{{ target.name }}</strong><small>{{ target.code }} · {{ target.category }}</small>
         </div>
       </div>
-      <div v-for="row in draft" :key="row.tier.level" class="tier">
+      <div v-for="row in draft.filter((r) => !r.tier.removed)" :key="row.tier.level" class="tier">
         <el-switch
           v-model="row.enabled"
           :disabled="saving"

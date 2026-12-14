@@ -168,6 +168,7 @@ function download() {
       'SKU',
       '颜色',
       '尺码',
+      '数量',
       '等级',
       '兑换积分',
       '退回积分',
@@ -192,6 +193,7 @@ function download() {
       r.skuId,
       r.color,
       r.size,
+      r.amount ?? 1,
       r.levelName,
       r.points,
       r.status === 'cancelled' ? r.points : 0,
@@ -286,7 +288,9 @@ function download() {
               ><div class="product">
                 <img :src="row.image" alt="" />
                 <div>
-                  <b>{{ row.productName }}</b><small>{{ row.color }} / {{ row.size }} · 1 件</small>
+                  <b>{{ row.productName }}</b><small
+                    >{{ row.color }} / {{ row.size }} · {{ row.amount ?? 1 }} 件</small
+                  >
                 </div>
               </div></template
             >
@@ -354,7 +358,7 @@ function download() {
       <div class="product detail">
         <img :src="detail.image" alt="" />
         <div>
-          <b>{{ detail.productName }} × 1</b
+          <b>{{ detail.productName }} × {{ detail.amount ?? 1 }}</b
           ><small>{{ detail.color }} / {{ detail.size }} · {{ detail.skuId }}</small>
         </div>
       </div>

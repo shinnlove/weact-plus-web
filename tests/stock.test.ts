@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ImportRow, MerchantApi, Scope } from '@weact/api'
+import type { ImportRow, Scope } from '@weact/api'
 import { createMockApi } from '../packages/mocks/src/engine'
 import { seedLedger } from '../packages/mocks/src/fixtures'
 import { MemoryStorage } from './memory'
@@ -14,10 +14,7 @@ async function login(storage: Storage, username = 'suchuan.ops', scope: Scope = 
 
 const coat = 'SC-26103'
 const skuId = coat + '-OT-M'
-async function balance(
-  api: Omit<MerchantApi, 'postage' | 'directory' | 'authority' | 'catering'>,
-  storeId: string,
-) {
+async function balance(api: ReturnType<typeof createMockApi>, storeId: string) {
   const product = (await api.erpProducts(storeId)).find((p) => p.id === coat)!
   return product.skus.find((s) => s.id === skuId)!
 }

@@ -17,29 +17,48 @@ export function lookup(db: Ledger, id: string) {
   return db.catalog.find((p) => p.id === id && !p.recycledAt) ?? fail(404, '未找到该商品，请刷新列表')
 }
 
-export function presentProduct(p: StockedProduct, actor: Profile): Product {
-  const { byStore, branchActive, ...fields } = p
+type WithWarnings = StockedProduct & { branchThresholds?: Record<string, number> }
+// PHP syncAddSub 与 Java insertBranchListing 在建立门店档案时复制预警值。
+// 旧账本没有单列门店值，第一次总店改值前保留旧值。
+export function rememberThresholds(p: WithWarnings) {
+  const thresholds = (p.branchThresholds ??= {})
+  for (const id of Object.keys(p.byStore)) {
+    if (id !== cloud && id !== 'online') thresholds[id] ??= p.warningThreshold
+  }
+}
+export function presentProduct(p: WithWarnings, actor: Profile): Product {
+  const { byStore, branchActive, branchThresholds, ...fields } = p
+  fields.warningThreshold = branchThresholds?.[actor.storeId] ?? fields.warningThreshold
   const skus = byStore[actor.storeId]
-  if (!skus) fail(403, '本店尚未开通该商品的销售权限')
-  const authorizedStoreIds = branches
-    .filter(
-      (store) =>
-        byStore[store.id] &&
-        (actor.scope === 'admin' ||
-          store.region === branches.find((b) => b.id === actor.storeId)?.region),
-    )
-    .map((store) => store.id)
+  if (!skus || (actor.scope === 'subbranch' && !Object.hasOwn(branchActive, actor.storeId)))
+    fail(403, '本店尚未开通该商品的销售权限')
+  const authorizedStoreIds =
+    actor.scope === 'admin'
+      ? Object.keys(branchActive).filter((id) => byStore[id])
+      : branches
+          .filter(
+            (store) =>
+              byStore[store.id] &&
+              Object.hasOwn(branchActive, store.id) &&
+              store.region === branches.find((b) => b.id === actor.storeId)?.region,
+          )
+          .map((store) => store.id)
   return { ...fields, active: branchActive[actor.storeId] ?? p.active, skus, authorizedStoreIds }
 }
 
 export function visibleProducts(db: Ledger, actor: Profile) {
   return db.catalog
-    .filter((p) => !p.recycledAt && p.byStore[actor.storeId])
+    .filter(
+      (p) =>
+        !p.recycledAt &&
+        p.byStore[actor.storeId] &&
+        ([cloud, 'online'].includes(actor.storeId) || Object.hasOwn(p.branchActive, actor.storeId)),
+    )
     .map((p) => presentProduct(p, actor))
 }
 
-function emptyRow(sku: Sku): Sku {
-  const { lastReceipt, ...identity } = sku
+export function emptyRow(sku: Sku): Sku {
+  const { lastReceipt, receipts, ...identity } = sku
   return { ...identity, stock: 0, transit: 0, sold: 0 }
 }
 
@@ -75,9 +94,10 @@ export function authorize(db: Ledger, product: StockedProduct, storeIds: string[
     if (storeIds.includes(store.id)) {
       if (!rows) {
         table[store.id] = table[cloud].map(emptyRow)
-        product.branchActive[store.id] = product.active
       }
-    } else if (rows) {
+      product.branchActive[store.id] ??= product.active
+      rememberThresholds(product)
+    } else if (rows && Object.hasOwn(product.branchActive, store.id)) {
       // 即使来源店库存刚好清零，撤单时仍需把商品退回原仓位。
       const pending = db.documents.some(
         (doc) =>
@@ -89,6 +109,8 @@ export function authorize(db: Ledger, product: StockedProduct, storeIds: string[
       if (pending || rows.some((row) => row.stock || row.transit)) {
         fail(409, store.name + '还有库存或待收货单据，暂不能收回授权')
       }
+      const memory = (product as WithWarnings).branchThresholds
+      if (memory) delete memory[store.id]
       delete table[store.id]
       delete product.branchActive[store.id]
     }
@@ -122,6 +144,7 @@ function reconcileSkus(
   original?: StockedProduct,
 ) {
   if (!Array.isArray(data.skus) || !data.skus.length) fail(400, '至少添加一个商品规格')
+  if (data.skus.length > 500) fail(400, '每款商品最多添加 500 项规格')
   const previous = original?.byStore ?? { [cloud]: [], online: [] }
   const existing = previous[cloud]
   const byId = new Map(existing.map((row) => [row.id, row]))
@@ -140,8 +163,8 @@ function reconcileSkus(
   const seen = new Set<string>()
   const retained = new Set<string>()
   const rows: Sku[] = Array.from(data.skus, (line) => {
-    const color = field(line?.color, '颜色', 24)
-    const size = field(line?.size, '尺码', 24)
+    const color = field(line?.color, '颜色', 50)
+    const size = field(line?.size, '尺码', 50)
     if (kind === 'general' && color !== '默认') fail(400, '普通商品的颜色应为默认')
     const key = skuKey(color, size)
     if (seen.has(key)) fail(400, '颜色和尺码组合不能重复')
@@ -150,7 +173,7 @@ function reconcileSkus(
     const old = line.id === undefined ? byKey.get(key) : byId.get(line.id)
     if (line.id !== undefined && !old) fail(409, '规格编号已变化，请刷新后重试')
     const barcode =
-      line.barcode === undefined ? (old?.barcode ?? '') : field(line.barcode, '条形码', 40, false)
+      line.barcode === undefined ? (old?.barcode ?? '') : field(line.barcode, '条形码', 50, false)
     const sortOrder =
       line.sortOrder === undefined ? (old?.sortOrder ?? 0) : integer(line.sortOrder, '规格排序')
     if (old) {
@@ -210,7 +233,7 @@ export function saveProduct(
     code,
     tags: original?.tags ?? [],
     warningThreshold: original?.warningThreshold ?? 0,
-    id: original?.id ?? 'P-' + crypto.randomUUID(),
+    id: original?.id ?? crypto.randomUUID().replaceAll('-', ''),
     byStore: reconcileSkus(db, data, fields.kind, original),
     branchActive: original?.branchActive ?? {},
   }
@@ -254,7 +277,13 @@ export function submit(db: Ledger, actor: Profile, data: MoveInput) {
   const product = lookup(db, productId)
   const from = product.byStore[sourceId]
   const to = product.byStore[targetId]
-  if (!from || !to) fail(403, '调出方和收货方均须先开通该商品的销售权限')
+  if (
+    !from ||
+    !to ||
+    !Object.hasOwn(product.branchActive, targetId) ||
+    (sourceId !== cloud && !Object.hasOwn(product.branchActive, sourceId))
+  )
+    fail(403, '调出方和收货方均须先开通该商品的销售权限')
   const note = field(data.note ?? '', '备注', 200, false)
   const seen = new Set<string>()
   const lines = data.lines.map((line) => {

@@ -201,11 +201,45 @@ export function tradeClient(opts: WireOptions) {
       ),
   }
 }
+export * from './express'
+import type { DeliveryForm, MerchantEvent } from './express'
+
+/** 与运费模板共同使用 Java 的 OrderManageRequest 控制器和会话。 */
+export function merchantOrderClient(opts: WireOptions) {
+  const request = spring(opts)
+  const path = '/Admin/OrderManageRequest/'
+  return {
+    events: (oid: string, page = 1, rows = 10) =>
+      request<{ rows: MerchantEvent[]; total: number }>(
+        path + 'getOrderStatus',
+        new URLSearchParams({ oid, page: String(page), rows: String(rows) }),
+      ),
+    negotiate: (nego: string) =>
+      request<{ errCode: number; errMsg: string; data: string }>(
+        path + 'negotiateCancelOrder',
+        new URLSearchParams({ nego }),
+      ),
+    deliver: (data: DeliveryForm) =>
+      request<{ errCode: number; errMsg: string; data: string }>(
+        path + 'deliverConfirm',
+        new URLSearchParams({ ...data }),
+      ),
+  }
+}
 export function postageClient(opts: WireOptions) {
   const request = spring(opts)
   const form = <T>(name: string, params: Record<string, string>) =>
     request<T>('/Admin/OrderManageRequest/' + name, new URLSearchParams(params))
   return {
+    orders: merchantOrderClient(opts),
+    search: (searchcondition: 'mode_name' | 'exp_company', searchcontent: string, page = 1) =>
+      form<{ rows: Mode[]; total: number }>('searchMode', {
+        searchcondition,
+        searchcontent,
+        page: String(page),
+        rows: '20',
+      }),
+    deleteDetail: (delid: string) => form('deleteDetail', { delid }),
     list: (page = 1) =>
       form<{ rows: Mode[]; total: number }>('read', { page: String(page), rows: '20' }),
     details: async (mid: string) =>

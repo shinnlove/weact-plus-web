@@ -11,6 +11,6 @@ defineProps<{ session: ConsoleSession }>()
     :session="session"
     role="门店运营"
     title="分店后台"
-    description="服装门店管理库存和区域调拨，餐饮门店维护本店菜单与菜品。"
+    description="服装门店管理库存和区域调拨，餐饮门店维护本店菜单、接单、上餐与结账。"
   />
 </template>

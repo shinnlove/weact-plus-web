@@ -6,12 +6,12 @@ import {
   type Profile,
 } from '@weact/api'
 import type { Ledger, StockedProduct } from './fixtures'
-import { fail, integer } from './productRules'
+import { fail, integer, validateUpload } from './productRules'
 
 export type CategoryRow = Omit<Category, 'references' | 'recycled'>
 // 旧账本首次读取时只补树。不将未识别的历史分类或 CSV 的「未分类」挂在错误的节点上。
 export function categoryRows(db: Ledger) {
-  return (db.categories ??= productCategories.flatMap((group) =>
+  const rows: CategoryRow[] = (db.categories ??= productCategories.flatMap((group) =>
     group.children.map((leaf, i) => ({
       kind: group.value,
       id: leaf.value,
@@ -21,6 +21,47 @@ export function categoryRows(db: Ledger) {
       version: 1,
     })),
   ))
+  if (!rows.some((row) => row.isRoot)) {
+    const groups = [
+      {
+        kind: 'apparel',
+        name: '成衣系列',
+        id: 'nav-clothing',
+        second: '下装系列',
+        other: 'nav-bottoms',
+        ids: ['jeans', 'trousers'],
+      },
+      {
+        kind: 'general',
+        name: '居家系列',
+        id: 'nav-living',
+        second: '随身系列',
+        other: 'nav-carry',
+        ids: ['accessories', 'bags'],
+      },
+    ] as const
+    for (const g of groups) {
+      for (const row of rows.filter((r) => r.kind === g.kind))
+        row.parentId = g.ids.some((id) => row.id === id) ? g.other : g.id
+      for (const [i, id] of [g.id, g.other].entries()) {
+        const base = i ? g.second : g.name
+        let name: string = base
+        let index = 1
+        while (rows.some((r) => r.name === name) || db.catalog.some((p) => p.category === name))
+          name = base + ++index
+        rows.push({
+          kind: g.kind,
+          id,
+          name,
+          isRoot: true,
+          description: '',
+          sortOrder: 10 * (i + 1),
+          version: 1,
+        })
+      }
+    }
+  }
+  return rows
 }
 
 function linked(p: StockedProduct, row: CategoryRow) {
@@ -53,6 +94,7 @@ export function categories(db: Ledger, actor: Profile) {
     .map((row) => summary(db, row))
     .sort(
       (a, b) =>
+        Number(!!a.isRoot) - Number(!!b.isRoot) ||
         Number(a.kind === 'general') - Number(b.kind === 'general') ||
         a.sortOrder - b.sortOrder ||
         a.name.localeCompare(b.name, 'zh-CN'),
@@ -69,7 +111,7 @@ function validate(data: unknown, keys: string[]) {
 }
 function existing(db: Ledger, id: string, version: number) {
   if (!Number.isSafeInteger(version) || version < 1) fail(400, '分类版本错误')
-  const row = categoryRows(db).find((c) => c.id === id) ?? fail(404, '未找到该末级分类，请刷新列表')
+  const row = categoryRows(db).find((c) => c.id === id) ?? fail(404, '未找到该分类，请刷新列表')
   if (row.version !== version) fail(409, '分类已变更，请刷新后重试')
   return row
 }
@@ -92,15 +134,46 @@ function draft(db: Ledger, data: CategoryDraft, current?: CategoryRow): Category
     db.catalog.some((p) => (!current || !linked(p, current)) && key(p.category) === n)
   )
     fail(409, '分类名称已使用，请更换名称')
-  return { kind, name: name.trim(), description: description.trim(), sortOrder }
+  const icon =
+    data.icon === undefined ? current?.icon : data.icon === '' ? '' : validateUpload(data.icon)
+  const clean = {
+    kind,
+    name: name.trim(),
+    description: description.trim(),
+    sortOrder,
+    ...(icon === undefined ? {} : { icon }),
+  }
+  if (current?.isRoot) {
+    if (data.parentId !== undefined) fail(400, '一级分类不能更换上级')
+    return clean
+  }
+  const roots = categoryRows(db).filter((c) => c.isRoot && c.kind === kind)
+  const parentId = data.parentId === undefined ? (current?.parentId ?? roots[0]?.id) : data.parentId
+  const parent = roots.find((c) => c.id === parentId) ?? fail(400, '请选择同类型的一级分类')
+  if (current && parentId !== current.parentId && db.catalog.some((p) => linked(p, parent)))
+    fail(409, '请先处理上级分类下已有的商品')
+  return { ...clean, parentId }
 }
 
-const fields = ['kind', 'name', 'description', 'sortOrder']
+function relocate(db: Ledger, source: CategoryRow, target: CategoryRow, confirmed?: number) {
+  const items = db.catalog.filter((p) => linked(p, source))
+  if ((items.length || confirmed !== undefined) && (!items.length || items.length !== confirmed))
+    fail(409, '关联商品数量已变化或未确认迁移，请刷新后核对')
+  for (const product of items) {
+    product.categoryId = target.id
+    product.category = target.name
+    product.categoryOrder = target.sortOrder
+  }
+}
+
+const fields = ['kind', 'name', 'description', 'sortOrder', 'icon', 'parentId']
 export function createCategory(db: Ledger, actor: Profile, data: CategoryDraft) {
   requireAdmin(actor, true)
-  validate(data, fields)
+  validate(data, [...fields, 'moveProducts'])
   const clean = draft(db, data)
   const row = { ...clean, id: clean.kind + '-' + crypto.randomUUID(), version: 1 }
+  const parent = categoryRows(db).find((c) => c.id === clean.parentId)!
+  relocate(db, parent, row, data.moveProducts)
   categoryRows(db).push(row)
   return summary(db, row)
 }
@@ -119,11 +192,24 @@ export function updateCategory(db: Ledger, actor: Profile, id: string, data: Cat
   Object.assign(row, clean, { version: row.version + 1 })
   return summary(db, row)
 }
-export function deleteCategory(db: Ledger, actor: Profile, id: string, data: { version: number }) {
+export function deleteCategory(
+  db: Ledger,
+  actor: Profile,
+  id: string,
+  data: { version: number; moveProducts?: number },
+) {
   requireAdmin(actor, true)
-  validate(data, ['version'])
+  validate(data, ['version', 'moveProducts'])
   const row = existing(db, id, data.version)
-  if (db.catalog.some((p) => linked(p, row)))
-    fail(409, '该分类仍有关联商品，请先调整商品分类，包括回收站商品')
+  const rows = categoryRows(db)
+  if (rows.some((c) => c.parentId === row.id)) fail(409, '该分类仍有子类，无法删除')
+  if (row.isRoot && !rows.some((c) => c.isRoot && c.kind === row.kind && c.id !== row.id))
+    fail(409, '请保留至少一个可选的一级分类')
+  if (db.catalog.some((p) => linked(p, row)) || data.moveProducts !== undefined) {
+    const target = rows.find((c) => c.isRoot && c.id === row.parentId)
+    if (!target || rows.some((c) => c.id !== row.id && c.parentId === row.parentId))
+      fail(409, '该分类仍有关联商品，请先调整商品分类，包括回收站商品')
+    relocate(db, row, target, data.moveProducts)
+  }
   db.categories = categoryRows(db).filter((c) => c.id !== id)
 }

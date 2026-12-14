@@ -28,6 +28,7 @@ const removed = computed(
   () => props.product?.skus.filter((s) => !rows.value.some((r) => r.id === s.id)) ?? [],
 )
 function add() {
+  if (rows.value.length >= 500) return
   const max = rows.value.reduce((n, row) => Math.max(n, Number(row.order) || 0), 0)
   rows.value.push(makeRow(undefined, Math.min(max + 1, 999999)))
 }
@@ -61,7 +62,7 @@ function read() {
     if (!/^\d+$/.test(row.stock.trim()) || !Number.isSafeInteger(Number(row.stock)))
       throw new Error(prefix + '的库存必须为非负整数')
     if (!row.id && Number(row.stock) > 999999) throw new Error(prefix + '初始库存最多为 999999')
-    if (!/^\d{1,6}$/.test(row.order.trim()))
+    if (!/^\d{0,6}$/.test(row.order.trim()))
       throw new Error(prefix + '的排序须为 0 到 999999 之间的整数')
     const token = JSON.stringify([color.toUpperCase(), size.toUpperCase()])
     if (keys.has(token)) throw new Error(prefix + '与已有规格重复，请检查规格名称或颜色和尺码')
@@ -88,12 +89,15 @@ defineExpose({ read })
   <section class="skus">
     <header>
       <h3>规格与库存</h3>
-      <el-button link type="primary" @click="add"><Plus :size="16" />添加规格</el-button>
+      <el-button link type="primary" :disabled="rows.length >= 500" @click="add"
+        ><Plus :size="16" />添加规格</el-button
+      >
     </header>
     <p v-if="product">
       已有规格可改排序和条形码。库存、在途、已售均为零且无单据关联，才可删除。库存增量请通过入库登记。
     </p>
     <p v-else>新增规格可填写初始库存，保存后按排序值从小到大展示。</p>
+    <p v-if="rows.length >= 500" role="alert">每款最多 500 项规格。</p>
     <div class="grid-scroll">
       <div class="grid labels">
         <span>颜色</span><span>{{ kind === 'general' ? '规格' : '尺码' }}</span
@@ -110,18 +114,23 @@ defineExpose({ read })
           v-else
           v-model="sku.color"
           :disabled="!!sku.id"
-          :maxlength="24"
+          :maxlength="50"
           placeholder="颜色"
           :aria-label="'规格 ' + (i + 1) + ' 颜色'"
         />
         <el-input
           v-model="sku.size"
           :disabled="!!sku.id"
-          :maxlength="24"
+          :maxlength="50"
           :placeholder="kind === 'general' ? '规格名称' : '尺码'"
           :aria-label="'规格 ' + (i + 1) + (kind === 'general' ? ' 名称' : ' 尺码')"
         />
-        <el-input v-model="sku.order" inputmode="numeric" :aria-label="'规格 ' + (i + 1) + ' 排序'" />
+        <el-input
+          v-model="sku.order"
+          inputmode="numeric"
+          placeholder="0"
+          :aria-label="'规格 ' + (i + 1) + ' 排序'"
+        />
         <el-input
           v-model="sku.stock"
           inputmode="numeric"
@@ -131,7 +140,7 @@ defineExpose({ read })
         <span>{{ sku.sold }}</span>
         <el-input
           v-model="sku.barcode"
-          :maxlength="40"
+          :maxlength="50"
           placeholder="选填"
           :aria-label="'规格 ' + (i + 1) + ' 条形码'"
         />

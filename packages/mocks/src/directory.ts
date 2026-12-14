@@ -114,6 +114,19 @@ export function manageDirectory(db: Ledger, op: string, f: Partial<ShopForm> & R
     return { total: hits.length, rows: hits.slice((page - 1) * n, page * n) }
   }
   const current = () => owned.find((r) => r.subbranch_id === f.sid) ?? fail(404, '门店不存在')
+  if (op === 'delSubbranch') {
+    const row = current(),
+      id = row.subbranch_id
+    if (
+      db.guides?.records.some((g) => g.storeId === id) ||
+      db.catalog.some((p) => p.byStore[id] !== undefined) ||
+      db.orders.some((o) => o.storeId === id) ||
+      db.meals?.orders.some((o) => o.branchId === id && !o.deleted)
+    )
+      fail(409, '此店有导购、商品或订单，可改为停业')
+    row.is_del = 1
+    return { errCode: 0 }
+  }
   if (op === 'closeSubbranch') {
     const row = current()
     const closed = f.closed == null ? 1 - row.closed_status : Number(f.closed)

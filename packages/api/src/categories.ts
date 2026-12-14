@@ -5,10 +5,15 @@ export interface CategoryDraft {
   name: string
   description: string
   sortOrder: number
+  parentId?: string
+  icon?: string
+  /** 新增首个子类时确认移动的原上级商品数。 */
+  moveProducts?: number
 }
-export type CategoryUpdate = CategoryDraft & { version: number }
+export type CategoryUpdate = Omit<CategoryDraft, 'moveProducts'> & { version: number }
 export interface Category extends CategoryUpdate {
   id: string
+  isRoot?: boolean
   /** 商品款数，包含回收站中的商品 */
   references: number
   recycled: number

@@ -122,7 +122,8 @@ function classification(
   if (old?.kind && old.kind !== kind) fail(409, '已建商品不可变更商品类型')
   const category = field(data.category, '分类', 64)
   if ([...category].length > 32) fail(400, '分类不能超过 32 个字符')
-  const leaves = rows.filter((row) => row.kind === kind)
+  const parents = new Set(rows.map((row) => row.parentId))
+  const leaves = rows.filter((row) => row.kind === kind && !parents.has(row.id))
   if (data.categoryId !== undefined || data.kind !== undefined) {
     const leaf = leaves.find((child) => child.id === data.categoryId)
     if (!leaf || leaf.name !== category) fail(400, '请选择当前商品类型下的末级分类')

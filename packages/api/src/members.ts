@@ -1,6 +1,7 @@
 export type MemberLevel = 1 | 2 | 3
 
 export interface MemberTier {
+  removed?: boolean
   level: MemberLevel
   name: string
   minPoints: number
@@ -8,6 +9,8 @@ export interface MemberTier {
 }
 
 export interface MemberProgram {
+  cover?: string
+  privilegeImage?: string
   version: number
   cardName: string
   theme: 'ink' | 'gold' | 'jade'

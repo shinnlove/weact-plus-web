@@ -110,13 +110,15 @@ export function profileFor(scope: Scope, user: DemoUser): Profile {
   }
 }
 
-// 仓库或门店有该商品的库存行即表示已授权，库存为零也保留货架记录。
+// branchActive 对应键表示销售授权，值表示是否上架。撤回资格时保留原库存行。
 export type StockedProduct = Omit<Product, 'skus' | 'authorizedStoreIds'> & {
   byStore: Record<string, Sku[]>
   branchActive: Record<string, boolean>
 }
 export type DocumentRow = Omit<Movement, 'canReceive' | 'canCancel'> & { sourceId: string }
 export type Ledger = {
+  merchantDishes?: import('./merchantDishes').MerchantCatalog
+  office?: Record<string, { revision: string; data: unknown }>
   catering?: import('./catering').CateringState
   meals?: import('./meal').MealState
   branchGrants?: import('./authority').Grant[]
@@ -126,6 +128,7 @@ export type Ledger = {
   tradeRequests?: { owner: string; key: string; fingerprint: string; orderId: string }[]
   categories?: import('./categories').CategoryRow[]
   redemptions?: RedemptionState
+  feedback?: import('./questions').FeedbackRecord[]
   support?: SupportState
   reviews?: ReviewState
   guides?: GuideState

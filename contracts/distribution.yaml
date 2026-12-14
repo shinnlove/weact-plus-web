@@ -1,0 +1,147 @@
+openapi: 3.0.3
+info:
+  title: 微动云总店 · 按商品维护门店销售资格
+  version: 1.0.0
+  description: 核对 weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的 SubbranchProductController 与 SubbranchProductService。商家登录会话由浏览器携带。资格变更不划拨库存。
+paths:
+  /auth/status:
+    get:
+      operationId: distributionSession
+      responses:
+        '200':
+          description: 会话与防跨站令牌
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated: { type: boolean }
+                  csrfToken: { type: string, nullable: true }
+  /Admin/ProductManageRequest/getAllCategory:
+    get:
+      operationId: getAllCategory
+      parameters:
+        - { in: query, name: type, required: true, schema: { type: integer, enum: [2, 5] } }
+        - { in: query, name: id, schema: { type: string, default: '-1' } }
+      responses:
+        '200':
+          description: 当前商家指定商品类型和上级下的节点，closed 表示继续请求其子级
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, text, state]
+                  properties:
+                    id: { type: string }
+                    text: { type: string }
+                    state: { type: string, enum: [open, closed] }
+        '400': { description: 缺少类型 }
+        '403': { description: 无商品读取权限 }
+  /Admin/SubbranchProduct/distributeProduct:
+    get:
+      operationId: distributeProduct
+      description: Accept 为 application/json 时返回顶层数据，HTML 导航重定向。
+      parameters:
+        - { in: query, name: pid, required: true, schema: { type: string, maxLength: 32 } }
+      responses:
+        '200':
+          description: 当前商家商品、门店销售资格和两级可用库存，数量按件
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [branches, head_sku, branch_sku]
+                properties:
+                  branches: { type: array, items: { $ref: '#/components/schemas/Branch' } }
+                  head_sku: { type: array, items: { $ref: '#/components/schemas/HeadSku' } }
+                  branch_sku: { type: array, items: { $ref: '#/components/schemas/BranchSku' } }
+        '302': { description: HTML 导航 }
+        '403': { description: 非当前商家 }
+  /Admin/SubbranchProductRequest/handleDistributor:
+    post:
+      operationId: handleDistributor
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pid]
+              properties:
+                pid: { type: string, maxLength: 32 }
+                sidlist: { $ref: '#/components/schemas/Stores' }
+      responses:
+        '200': { $ref: '#/components/responses/Saved' }
+        '400': { description: 无效编号 }
+        '403': { description: 身份或令牌错误 }
+        '409': { description: 停业门店不能新增销售资格 }
+  /Admin/SubbranchProductRequest/batchAllocateProduct:
+    post:
+      operationId: batchAllocateProduct
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pidlist]
+              properties:
+                pidlist:
+                  { type: string, description: 逗号分隔商品编号，每批最多 100 项，乘门店数不超 1000 }
+                sidlist: { $ref: '#/components/schemas/Stores' }
+      responses:
+        '200': { $ref: '#/components/responses/Saved' }
+        '400': { description: 无效编号或超过批量限制 }
+        '403': { description: 身份或令牌错误 }
+        '409': { description: 停业门店不能新增销售资格 }
+components:
+  parameters:
+    Csrf: { in: header, name: X-CSRF-Token, required: true, schema: { type: string } }
+  responses:
+    Saved:
+      description: 资格更新成功
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [errCode, errMsg]
+            properties:
+              errCode: { type: integer, example: 0 }
+              errMsg: { type: string, example: ok }
+  schemas:
+    Stores:
+      type: string
+      description: 逗号分隔门店全集，最多 100 项。空串撤回全部资格。
+      default: ''
+    Branch:
+      type: object
+      properties:
+        subbranch_id: { type: string }
+        subbranch_name: { type: string }
+        sub_pro_id: { type: string, nullable: true }
+        on_shelf: { type: integer, nullable: true }
+        closed_status: { type: integer }
+        distribution_enabled: { type: integer }
+        current_storage: { type: integer }
+    HeadSku:
+      type: object
+      properties:
+        sizecolor_id: { type: string }
+        product_color: { type: string }
+        product_size: { type: string }
+        available: { type: integer }
+    BranchSku:
+      type: object
+      properties:
+        sizecolor_id: { type: string }
+        sub_sku_id: { type: string }
+        subbranch_id: { type: string }
+        sku_color: { type: string }
+        sku_size: { type: string }
+        available: { type: integer }

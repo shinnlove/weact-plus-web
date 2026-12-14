@@ -1,0 +1,94 @@
+openapi: 3.0.3
+info:
+  title: 微动云总店 · 积分商城上下架与换购规则移除
+  version: 1.0.0
+  description: 基于 weact-plus 204ff64f7719ada7a81dfa6dc02def2f795997e6 的 ScoreProductManageController 和 ScoreProductCatalog.manageProducts。使用商家登录会话。上架可按逗号拼接产品编号，最多 100 个不同产品。下架不删除等级规则。
+paths:
+  /auth/status:
+    get:
+      operationId: scoreSession
+      responses:
+        '200':
+          description: 商户会话和 CSRF 令牌
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated: { type: boolean }
+                  csrfToken: { type: string, nullable: true }
+  /Admin/ScoreExchangeRequest/onShelf:
+    post:
+      operationId: publishScoreProducts
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody: { $ref: '#/components/requestBodies/Products' }
+      responses: { '200': { $ref: '#/components/responses/Result' } }
+  /Admin/ScoreExchangeRequest/removeProduct:
+    post:
+      operationId: removeScoreProduct
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody: { $ref: '#/components/requestBodies/Products' }
+      responses: { '200': { $ref: '#/components/responses/Result' } }
+  /Admin/ScoreExchangeRequest/removebatch:
+    post:
+      operationId: removeScoreProducts
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [proidlist]
+              properties:
+                proidlist: { $ref: '#/components/schemas/Ids' }
+      responses: { '200': { $ref: '#/components/responses/Result' } }
+  /Admin/ScoreProductManageRequest/delProductExchangeRule:
+    post:
+      operationId: deleteScoreRules
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [pidlist]
+              properties:
+                pidlist: { $ref: '#/components/schemas/Ids' }
+      responses: { '200': { $ref: '#/components/responses/Result' } }
+components:
+  parameters:
+    Csrf:
+      in: header
+      name: X-CSRF-Token
+      required: true
+      schema: { type: string }
+  schemas:
+    Ids:
+      type: string
+      example: SC-26103,SC-26126
+      description: 以逗号分隔的产品编号，每个 1 到 32 个字符，按编号去重后最多 100 件
+  requestBodies:
+    Products:
+      required: true
+      content:
+        application/x-www-form-urlencoded:
+          schema:
+            type: object
+            required: [proid]
+            properties:
+              proid: { $ref: '#/components/schemas/Ids' }
+  responses:
+    Result:
+      description: 成功返回 errCode 0、errMsg ok 和 data true。10001 表示编号或批量数量非法，10004 表示尚未启用换购规则。
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [errCode, errMsg]
+            properties:
+              errCode: { type: integer }
+              errMsg: { type: string }
+              data: { type: boolean, nullable: true }
+          example: { errCode: 0, errMsg: ok, data: true }
