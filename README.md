@@ -19,6 +19,10 @@ pnpm build
 pnpm preview
 ```
 
+[联合预览服务](scripts/preview.mjs)从各应用的 `dist/` 读取页面。访问根路径会跳到 `/admin/`。若上表入口显示 `Missing preview file`，先确认对应应用的 `dist/index.html` 已生成。只执行 `pnpm build:demo` 不会生成这些文件，需运行 `pnpm build`。
+
+如果 4173 端口已被占用，可在 macOS 或 Linux 终端运行 `PORT=4174 pnpm preview`，按终端打印的地址打开四端。跨端演示时请统一使用同一主机名和端口。仓库的 [Playwright 配置](playwright.config.ts)固定使用 4173，运行 `pnpm test:e2e` 时请确保该端口空闲或已由本项目的联合预览使用。
+
 在同一浏览器配置中分别打开上表链接。登录令牌按端在当前标签页保存，顾客使用独立模拟身份。要同时查看多家分店，可在新标签页再打开分店入口。切换页面或点击顶部刷新图标获取最新数据。演示数据只存在浏览器中。
 
 两个后台在登录页按“演示身份”自动填写账号，演示密码统一为 `weact123`。Plus、Pro100、Pro200 和 Ultra 是演示分档，具体规则见[商户后台菜单与授权](docs/menu-mapping.md)。当前有 19 个演示身份，包含只读、到期和手工增补或收回权限的场景。
@@ -38,7 +42,14 @@ pnpm preview
 
 ### 双后台 P0 验收
 
-用 Chrome 打开 `dist-demo/WeAct.html`，在「本轮验收」选择到店核销、餐单跨页筛选、商品订单筛选、公众号授权或积分换购。每步按顶部说明在真实页面操作，点击「下一步」切换到相应入口。更换登录身份后点「重进本步」。[五项原页面、操作与接口差异](docs/p0.md)列明可复现步骤和 Mock 边界。运行 `pnpm test:p0` 可在断网环境下重放五条路径。
+用 Chrome 打开 `dist-demo/WeAct.html`，在「本轮验收」选择到店核销、餐单跨页筛选、商品订单筛选、公众号授权或积分换购。每步按顶部说明在真实页面操作，点击「下一步」切换到相应入口。更换登录身份后点「重进本步」。[五项原页面、操作与接口差异](docs/p0.md)列明可复现步骤和 Mock 边界。
+
+自动验收前先准备好 Chromium（安装方式见下方命令表）。[验收脚本](scripts/test-p0.mjs)直接打开本地 `dist-demo/WeAct.html`，无需启动联合预览。首次运行或修改页面后，先重新生成离线文件，再由脚本在离线浏览器中重放五条路径，避免测到旧页面。
+
+```bash
+pnpm build:demo
+pnpm test:p0
+```
 
 ### 双后台演示和原页面对照
 
@@ -161,7 +172,7 @@ pnpm preview
 | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | `pnpm dev`                                                                         | 同时启动四个 Vite 服务，端口为 5173、5174、5175、5176             |
 | `pnpm dev:admin`、`pnpm dev:subbranch`、`pnpm dev:wemall`、`pnpm dev:cateindustry` | 独立开发对应应用                                                  |
-| `pnpm --filter @weact/wemall build`（也可选 admin 或 subbranch）                   | 仅构建一个应用，输出到各自的 `dist/`                              |
+| `pnpm --filter @weact/wemall build`（也可选 admin、subbranch 或 cateindustry）     | 仅构建一个应用，输出到各自的 `dist/`                              |
 | `pnpm build` 后运行 `pnpm preview`                                                 | 运行带 MSW 的联合预览，适合跨店验证                               |
 | `pnpm build:demo`                                                                  | 输出四份独立 HTML 及一个四端联动的 `dist-demo/WeAct.html`         |
 | `pnpm test:office` | 用已构建的离线演示逐一核对双后台入口、授权边界及宽窄屏布局 |
