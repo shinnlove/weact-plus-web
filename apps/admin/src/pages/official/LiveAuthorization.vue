@@ -22,6 +22,7 @@ type OfficialAccount = {
 type Session = { authenticated: boolean; role: string; userId: string; tenantId: string }
 const binding = ref<Binding>()
 const account = ref<OfficialAccount>()
+const scopes = ref<number[]>()
 const busy = ref(false)
 const warning = ref('')
 const secure = window.isSecureContext
@@ -42,6 +43,7 @@ async function read() {
   busy.value = true
   warning.value = ''
   account.value = undefined
+  scopes.value = undefined
   binding.value = undefined
   owner = undefined
   try {
@@ -55,6 +57,10 @@ async function read() {
     binding.value = row
     if (row.mode === 'component' && row.appid) {
       try {
+        const granted = await request<number[]>('/wechat/open/authorizer/scopes')
+        if (!Array.isArray(granted) || !granted.every(Number.isSafeInteger))
+          throw new Error('微信权限记录无效')
+        scopes.value = granted
         const result = await request<OfficialAccount>('/wechat/open/authorizer/profile')
         if (!result.user_name || (row.original_id && row.original_id !== result.user_name))
           throw new Error('公众号标识待复核')
@@ -109,6 +115,8 @@ onMounted(read)
       <dt>应用 AppID</dt><dd>{{ binding.appid || '待平台登记' }}</dd>
       <dt>公众号原始 ID</dt><dd>{{ binding.original_id || account?.user_name || '待平台登记' }}</dd>
       <template v-if="binding.mode === 'component'">
+        <dt>微信权限集 ID</dt>
+          <dd>{{ scopes ? scopes.join('、') || '暂无有效权限记录' : '未取得授权记录' }}</dd>
         <dt>授权资料</dt><dd>{{ account ? '已从微信读取' : busy ? '查询中' : '待核实' }}</dd>
         <template v-if="account">
           <dt>公众号名称</dt><dd>{{ account.nick_name || '微信未返回' }}</dd>
@@ -126,6 +134,7 @@ onMounted(read)
     <template v-else-if="binding.mode === 'component'">
       <p v-if="!binding.appid">请先由平台登记本企业公众号 AppID。</p>
       <template v-else>
+        <p>取消授权请在微信公众平台的第三方授权管理中操作，收到微信撤权通知后，此处将清除权限。换绑时先撤销旧账号，再由平台登记新账号并重新扫码。</p>
         <p>请在微信官方页面扫码并确认。完成授权后返回本页，点击“重新读取”核对公众号资料。</p>
         <el-button type="primary" :loading="busy" @click="authorize">
           {{ account ? '重新发起微信授权' : '前往微信扫码授权' }}

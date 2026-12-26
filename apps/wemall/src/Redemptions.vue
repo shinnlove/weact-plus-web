@@ -91,9 +91,21 @@ async function act(action: 'cancel' | 'receive') {
         return
       }
     }
-    if (!cancel && order.storeId === 'cloud') {
-      await api.score.sign(order.id)
+    if (cancel && !demo) {
+      if ((await api.score.cancel(order.id, reason.value.trim())) !== true)
+        throw new Error('取消结果待确认，请刷新兑换记录')
+      cancelling.value = false
       await load()
+      if (failure.value || current.value?.status !== 'cancelled')
+        throw new Error('取消结果待确认，请刷新兑换记录')
+      showToast('已取消并退回 ' + order.points + ' 积分')
+      return
+    }
+    if (!cancel && order.storeId === 'cloud') {
+      if ((await api.score.sign(order.id)) !== true) throw new Error('签收结果待确认，请刷新兑换记录')
+      await load()
+      if (failure.value || current.value?.status !== 'completed')
+        throw new Error('签收结果待确认，请刷新兑换记录')
       showToast('已确认收货')
       return
     }
@@ -164,7 +176,7 @@ async function act(action: 'cancel' | 'receive') {
           <span class="row"><Store :size="16" />{{ item.storeName }}</span
           ><span class="accent">{{ title(item) }}</span>
         </div>
-        <span class="muted">{{ item.id }}</span>
+        <span class="muted">{{ item.visualNumber || item.id }}</span>
         <RedemptionItem :order="item" />
         <div class="split">
           <span class="muted">{{ time(item.createdAt) }}</span><span class="row"
@@ -190,7 +202,7 @@ async function act(action: 'cancel' | 'receive') {
             <h2 class="display">{{ title(current) }}</h2>
           </div>
           <button
-            v-if="demo && current.status === 'pending'"
+            v-if="current.status === 'pending' && (demo || current.canCancel !== false)"
             class="button small outline"
             :disabled="saving"
             @click="beginCancel"
@@ -207,28 +219,35 @@ async function act(action: 'cancel' | 'receive') {
           </button>
         </div>
         <p v-if="current.status === 'cancelled'" class="reason">
-          已退回 {{ current.points }} 积分 · {{ current.reason }}
+          <template v-if="current.reason"
+            >已退回 {{ current.points }} 积分 · {{ current.reason }}</template
+          >
+          <template v-else>请在积分明细中核对退回记录。</template>
+        </p>
+        <p
+          v-else-if="!demo && current.status === 'pending' && current.canCancel === false"
+          class="reason"
+        >
+          此兑换单暂不支持在线取消，请联系商家核对。
         </p>
         <p v-else-if="current.status === 'pending'" class="reason">
-          已扣除 {{ current.points }} 积分。<template v-if="demo"
-            >演示中{{
-              current.deliveryMethod === 'express'
-                ? '发货'
-                : current.storeId === 'cloud'
-                  ? '备货'
-                  : '交付'
-            }}前可取消。</template
-          >
+          已扣除 {{ current.points }} 积分。{{
+            current.deliveryMethod === 'express'
+              ? '发货'
+              : current.storeId === 'cloud'
+                ? '备货'
+                : '交付'
+          }}前可取消。
         </p>
         <p v-if="error && !cancelling" class="failure" role="alert">{{ error }}</p>
       </section>
       <section class="panel stack">
         <strong class="row"><Store :size="17" />{{ current.storeName }}</strong>
         <RedemptionItem :order="current" />
-        <div class="split muted">
-          <span>货号</span><span>{{ current.code }}</span>
+        <div class="split muted" v-if="current.code && (current.scoreLines?.length ?? 1) === 1">
+          <span>{{ demo ? '货号' : '商品编号' }}</span><span>{{ current.code }}</span>
         </div>
-        <div class="split muted">
+        <div class="split muted" v-if="current.levelName">
           <span>兑换时等级</span><span>{{ current.levelName }}</span>
         </div>
       </section>
@@ -243,7 +262,10 @@ async function act(action: 'cancel' | 'receive') {
       </section>
       <section class="panel stack">
         <div class="split">
-          <span>兑换单号</span><span>{{ current.id }}</span>
+          <span>兑换单号</span><span>{{ current.visualNumber || current.id }}</span>
+        </div>
+        <div v-if="current.visualNumber && current.visualNumber !== current.id" class="split muted">
+          <span>兑换编号</span><span>{{ current.id }}</span>
         </div>
         <div class="split muted">
           <span>兑换时间</span><time>{{ time(current.createdAt) }}</time>

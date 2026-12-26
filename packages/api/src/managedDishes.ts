@@ -26,6 +26,15 @@ export type ManagedDish = {
   off_shell: number
   unit_name: string
   hot_level: number
+  cate_type: number
+  unit: number
+  brief_description: string | null
+  description: string | null
+  recommend_level: number
+  is_new: number
+  is_popular: number
+  macro_path: string | null
+  micro_path: string | null
 }
 export type DishAction = 'on' | 'off' | 'ok' | 'no' | 'del'
 export function managedDishes(options: WireOptions) {
@@ -34,12 +43,25 @@ export function managedDishes(options: WireOptions) {
   return {
     read(page: number, searchcontent: string) {
       const query = new URLSearchParams({ page: String(page), rows: '20', searchcontent })
-      return request<{ total: number; rows: ManagedDish[] }>(
-        root + (searchcontent ? 'searchCate' : 'read') + '?' + query,
-      )
+      return request<{
+        total: number
+        rows: ManagedDish[]
+        categories: { nav_id: string; nav_name: string }[]
+      }>(root + (searchcontent ? 'searchCate' : 'read') + '?' + query)
     },
-    save(form: DishForm, cid?: string) {
+    async upload(file: File) {
+      const body = new FormData()
+      body.append('file', file)
+      return (
+        await request<{ data: { uploadpath: string; nowifipath: string } }>(root + 'cateImgUpload', body)
+      ).data
+    },
+    save(form: DishForm, cid?: string, replaceCover = true) {
       const fields = new URLSearchParams(form)
+      if (cid && !replaceCover) {
+        fields.delete('mip')
+        fields.delete('mii')
+      }
       if (cid) fields.set('cid', cid)
       return request<{ errCode: 0; cate_id: string }>(
         root + (cid ? 'editCateConfirm' : 'addCateConfirm'),

@@ -98,11 +98,23 @@ function save() {
   const row = editing.value
   const data = draft.value
   if (!data) return
-  if (!/^1[3-9]\d{9}$/.test(data.phone)) {
-    error.value = '请填写 11 位手机号码'
+  if (demo ? !/^1[3-9]\d{9}$/.test(data.phone) : !/^(?=.*\d)[+0-9 ()-]{6,18}$/.test(data.phone)) {
+    error.value = demo
+      ? '请填写 11 位手机号码'
+      : '请填写 6 至 18 位联系电话，可包含空格、括号、加号和短横线'
     return
   }
-  if (addressLine(data).length > 180) {
+  if (
+    ![data.receiver, data.province, data.city, data.district, data.detail].every((field) => field.trim())
+  ) {
+    error.value = '请完整填写收货人和地址'
+    return
+  }
+  if (!demo && data.detail.length > 100) {
+    error.value = '详细地址不能超过 100 字'
+    return
+  }
+  if (demo && addressLine(data).length > 180) {
     error.value = '完整收货地址不能超过 180 字'
     return
   }
@@ -167,21 +179,26 @@ async function remove(row: DeliveryAddress) {
         </Notice>
         <p v-if="error" role="alert" class="failure">{{ error }}</p>
         <button v-if="conflict" class="link" @click="reload">重新加载地址</button>
-        <button class="button add" :disabled="busy || records.length >= 10" @click="edit()">
-          <Plus :size="16" />{{ records.length >= 10 ? '已达 10 个地址上限' : '新增地址' }}
+        <button class="button add" :disabled="busy || (demo && records.length >= 10)" @click="edit()">
+          <Plus :size="16" />{{ demo && records.length >= 10 ? '已达 10 个地址上限' : '新增地址' }}
         </button>
       </template>
       <form v-else class="account-form" @submit.prevent="save">
         <h3>{{ editing ? '编辑地址' : '新增地址' }}</h3>
         <label class="field"
-          >收货人<input v-model.trim="draft.receiver" autocomplete="name" maxlength="40" required
+          >收货人<input
+            v-model.trim="draft.receiver"
+            autocomplete="name"
+            :maxlength="demo ? 40 : 50"
+            required
         /></label>
         <label class="field"
-          >手机号码<input
+          >{{ demo ? '手机号码' : '联系电话'
+          }}<input
             v-model.trim="draft.phone"
             type="tel"
             autocomplete="tel"
-            maxlength="11"
+            :maxlength="demo ? 11 : 18"
             required
         /></label>
         <div class="pair">
@@ -189,7 +206,7 @@ async function remove(row: DeliveryAddress) {
             >省份<input
               v-model.trim="draft.province"
               list="provinces"
-              maxlength="30"
+              :maxlength="demo ? 30 : 50"
               placeholder="省或直辖市"
               required
           /></label>
@@ -198,7 +215,7 @@ async function remove(row: DeliveryAddress) {
             >城市<input
               v-model.trim="draft.city"
               list="cities"
-              maxlength="30"
+              :maxlength="demo ? 30 : 50"
               placeholder="城市名称"
               required
           /></label>
@@ -208,7 +225,7 @@ async function remove(row: DeliveryAddress) {
           >区县<input
             v-model.trim="draft.district"
             list="districts"
-            maxlength="30"
+            :maxlength="demo ? 30 : 50"
             placeholder="区、县或县级市"
             required
         /></label>
@@ -216,7 +233,7 @@ async function remove(row: DeliveryAddress) {
         <label class="field"
           >详细地址<textarea
             v-model.trim="draft.detail"
-            maxlength="120"
+            :maxlength="demo ? 120 : 100"
             rows="2"
             placeholder="街道、楼栋及门牌号"
             required

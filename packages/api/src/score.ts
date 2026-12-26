@@ -51,6 +51,7 @@ export interface ScoreOrder {
   score_pay: number
   logistics_method: number
   normal_status: number
+  cancel_reason?: string
   tracking_number: string | null
   receive_person: string
   receive_tel: string
@@ -186,12 +187,14 @@ export function scoreMember(options: WireOptions, checkSession?: Parameters<type
           key,
         )
       ).data,
+    cancel: async (oid: string, reason: string) =>
+      (await send<Ajax<boolean>>(member + 'cancel', form({ oid, reason }))).data,
     sign: async (oid: string) =>
       (await send<Ajax<boolean>>(member + 'signExchangeReceiveOrder', form({ oid }))).data,
   }
 }
 
-// 旧演示单缺少 Java 所需的总部归属，取消也没有现行 Java 接口。仅演示环境附加本地历史与展示字段。
+// 旧演示单缺少 Java 所需的总部归属。仅演示环境附加本地历史与展示字段。
 export function scoreHistory(
   options: WireOptions,
   merchant: boolean,
@@ -203,17 +206,40 @@ export function scoreHistory(
     const details = options.mock || options.adapter ? await legacy() : []
     const snapshots = new Map(details.map((x) => [x.id, x]))
     const rows: Redemption[] = []
+    const seen = new Set<string>()
     for (let offset = 0; ; offset += 30) {
       const { data } = await send<Ajax<ScoreOrder[]>>(path + '?nextstart=' + offset)
       for (const row of data) {
+        if (seen.has(row.order_id)) throw Error('兑换记录已变化，请刷新后查看')
+        seen.add(row.order_id)
         const line = row.items[0]
-        if (!line) throw new Error('兑换单缺少明细，请核对 ' + row.order_id)
         const old = snapshots.get(row.order_id)
         rows.push({
           id: row.order_id,
+          visualNumber: row.visual_number,
+          scoreLines: row.items.map((item) => ({
+            name: item.product_name || item.product_id,
+            color: item.pro_color || '',
+            size: item.pro_size || '',
+            amount: item.amount,
+            unitPoints: item.unit_score,
+          })),
+          canCancel:
+            row.normal_status === 1 &&
+            row.items.length === 1 &&
+            line.amount > 0 &&
+            row.score_pay > 0 &&
+            line.unit_score * line.amount === row.score_pay,
           version: old?.version ?? row.normal_status,
+          reason: row.cancel_reason || old?.reason,
           status:
-            row.normal_status === 3 ? 'completed' : row.normal_status === 2 ? 'delivered' : 'pending',
+            row.normal_status === -1
+              ? 'cancelled'
+              : row.normal_status >= 3
+                ? 'completed'
+                : row.normal_status === 2
+                  ? 'delivered'
+                  : 'pending',
           storeId: 'cloud',
           storeName: '总部积分商城',
           createdAt: new Date(row.order_time * 1000).toISOString(),
@@ -224,13 +250,13 @@ export function scoreHistory(
           phone: row.receive_tel,
           trackingNo: row.tracking_number || undefined,
           deliveryMethod: row.logistics_method === 1 ? 'pickup' : 'express',
-          productId: line.product_id,
-          productName: line.product_name,
-          amount: line.amount,
-          color: line.pro_color,
-          size: line.pro_size,
+          productId: line?.product_id ?? '',
+          productName: line?.product_name || line?.product_id || '历史兑换单（明细缺失）',
+          amount: line?.amount,
+          color: line?.pro_color || '',
+          size: line?.pro_size || '',
           skuId: old?.skuId ?? '',
-          code: old?.code ?? line.product_id,
+          code: old?.code ?? line?.product_id ?? '',
           image: old?.image ?? '',
           deliveredAt: old?.deliveredAt,
           completedAt: old?.completedAt,
@@ -238,8 +264,9 @@ export function scoreHistory(
       }
       if (data.length < 30) break
     }
-    return [...rows, ...details.filter((x) => x.storeId !== 'cloud' || x.status === 'cancelled')].sort(
-      (a, b) => b.createdAt.localeCompare(a.createdAt),
-    )
+    return [
+      ...rows,
+      ...details.filter((x) => !seen.has(x.id) && (x.storeId !== 'cloud' || x.status === 'cancelled')),
+    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }
 }

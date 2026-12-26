@@ -37,6 +37,26 @@ export interface BranchReceipt {
   payMethod: 1 | 3
 }
 
+export type StaffTarget = { orderId: string; mode: 'append' | 'new' }
+export type StaffMenu = {
+  tableId: string | null
+  dishes: { dishId: string; category: string; name: string; unitName: string; unitPrice: number }[]
+}
+type StaffOrder = StaffTarget & {
+  requestId: string
+  tableId: string | null
+  items: { dishId: string; amount: number; specialMark: string; unitPrice: number }[]
+}
+type StaffReturn = {
+  orderId: string
+  lineId: string
+  expectedAmount: number
+  expectedTotalFen: number
+  quantity: number
+  requestId: string
+}
+type StaffReceipt = { orderId: string; roundNo: number; amountFen: number }
+
 type Saved = { errCode: 0; errMsg: 'ok' }
 const orders = '/Subbranch/CateOrder/'
 const bills = '/Subbranch/CateBill/'
@@ -73,6 +93,69 @@ export function branchMealClient(options: WireOptions) {
   }
 
   return {
+    async staffIdentity(userId: string, branchId: string, tenantId: string) {
+      const session = await request<{
+        authenticated: boolean
+        role: string
+        userId: string
+        tenantId: string
+        branchId: string
+      }>('/auth/status')
+      if (
+        !session.authenticated ||
+        session.role !== 'BRANCH' ||
+        session.userId !== userId ||
+        session.branchId !== branchId ||
+        session.tenantId !== tenantId
+      )
+        throw new Error('登录账号已变化，请重新进入。')
+    },
+    staffMenu({ orderId, mode }: StaffTarget) {
+      const query = new URLSearchParams({ order_id: orderId, mode })
+      return request<StaffMenu>(orders + 'staffMenu?' + query)
+    },
+    async staffOrder({ orderId, mode, tableId, items, requestId }: StaffOrder) {
+      const form = new URLSearchParams({ orderId, mode, tableId: tableId ?? '' })
+      let total = 0
+      items.forEach(({ dishId, amount, unitPrice, specialMark }, i) => {
+        const prefix = 'items[' + i + '].'
+        form.set(prefix + 'dishId', dishId)
+        form.set(prefix + 'amount', String(amount))
+        form.set(prefix + 'unitPrice', String(unitPrice))
+        form.set(prefix + 'specialMark', specialMark)
+        total += Math.round(unitPrice * 100) * amount
+      })
+      const result = await request<StaffReceipt>(orders + 'staffOrder', form, requestId)
+      if (
+        !present(result.orderId) ||
+        !Number.isSafeInteger(result.roundNo) ||
+        result.roundNo < 1 ||
+        result.amountFen !== total ||
+        (mode === 'new' && result.roundNo !== 1)
+      )
+        throw new Error('代点回执与预览不符，请核对原单。')
+      return result
+    },
+    async returnLine({
+      orderId,
+      lineId,
+      expectedAmount,
+      expectedTotalFen,
+      quantity,
+      requestId,
+    }: StaffReturn) {
+      const form = new URLSearchParams({
+        orderId,
+        lineId,
+        expectedAmount: String(expectedAmount),
+        expectedTotalFen: String(expectedTotalFen),
+        quantity: String(quantity),
+      })
+      const result = await request<StaffReceipt>(orders + 'returnLine', form, requestId)
+      if (result.orderId !== orderId || !Number.isSafeInteger(result.amountFen) || result.amountFen < 0)
+        throw new Error('退菜回执异常，请核对原单。')
+      return result
+    },
     list(page = 1, rows = 20, search = '') {
       const query = new URLSearchParams({ page: String(page), rows: String(rows) })
       if (search) query.set('searchcontent', search)

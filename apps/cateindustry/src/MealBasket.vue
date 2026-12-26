@@ -168,14 +168,10 @@ function proceed() {
 
 // 与 Java 的重放范围一致。只存随机键、报价指纹和本次桌号，不保存顾客资料或菜品明细。
 type Attempt = { key: string; token: string; table: string; uncertain: boolean }
-// 演示服务在同一次提交内校验原用餐记录，避免选菜期间门店已收款，旧追加被当成新单。
-// Java 保留原随机 UUID，不附加演示约定。结果不明的请求先原键重放，不经过这里。
+// 追加请求绑定原用餐记录，避免顾客选菜期间收银员已结账，旧追加被当成新单。
 function requestKey(token: string) {
   const sessionId = props.addition?.sessionId
-  const prefix =
-    __WEACT_BACKEND__ !== 'api' && sessionId && /^[0-9a-f]{32}$/.test(sessionId)
-      ? 'extra.' + sessionId + '.'
-      : ''
+  const prefix = sessionId && /^[0-9a-f]{32}$/.test(sessionId) ? 'extra.' + sessionId + '.' : ''
   const original = pending.value
   if (
     original?.token === token &&

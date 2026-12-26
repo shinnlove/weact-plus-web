@@ -17,6 +17,27 @@
 - 顾客从 `/shop/?eid=企业编号` 或 `/shop/?eid=企业编号&sid=分店编号` 进入。收银台读取服务端结果，渠道需另行开通。餐饮菜单沿用企业、门店和桌号参数，入口为 `/dining/`。
 - 下方联合预览和离线验收使用独立演示数据。修改演示内容不会生成联调环境订单。请仅在一次性的本地测试库运行 `check-*-live.mjs`。测试账号的密码通过环境变量提供。
 
+### 联调验收
+
+平台管理员在独立平台域名使用 `/platform/?e_id=企业编号`，复用 Admin 的静态构建。平台可以开通企业、续期、按套餐或单项调整总部和分店授权。商家刷新工作台后查看已开通的服务。
+
+测试前安装 Playwright 的 Chromium，设置 `WEACT_DEMO_PASSWORD`。如使用本机已有浏览器，配置 `CHROMIUM_PATH`。使用本机 HTTPS 环境和一次性演示数据，按每个脚本开头的说明准备对应样本。每个用例会真实写入本地数据，重复验收前请重建测试库。以下命令在前端根目录执行。
+
+| 范围 | 命令 |
+| --- | --- |
+| 前后台接口映射、后台入口 | `node scripts/check-routes-live.mjs && node scripts/check-entries-live.mjs` |
+| 顾客下单、收银台、签收评价及售后 | `WEACT_SHIPPED_FIXTURES=1 node scripts/check-storefront-live.mjs` |
+| 总店与分店履约、售后、领券核销 | `node scripts/check-office-live.mjs && node scripts/check-refunds-live.mjs && node scripts/check-coupon-live.mjs` |
+| 会员、门店、导购、地址、兑换 | `node scripts/check-directory-live.mjs && node scripts/check-member-live.mjs && node scripts/check-score-live.mjs` |
+| 商品和库存 | `node scripts/check-catalog-live.mjs && node scripts/check-inventory-live.mjs` |
+| 跨页履约与补录 | `node scripts/check-fulfilment-live.mjs` |
+| 菜品、加菜退菜、合结 | `node scripts/check-dishes-live.mjs && node scripts/check-dining-live.mjs` |
+| 门店分类、菜品定价、沽清、恢复 | `node scripts/check-menu-live.mjs` |
+| 积分上架、兑换、发货和签收 | `node scripts/check-rewards-live.mjs` |
+| 平台与服务权限 | `node scripts/check-contract-live.mjs && node scripts/check-authority-live.mjs` |
+
+路由检查从相邻后端工程读取联调清单，也可设置 `WEACT_ROUTE_MATRIX` 指向本机清单。通过 OPTIONS 核对方法后，仍需运行各模块的业务用例。商户配置用例 `check-merchant-live.mjs` 另外需要独立测试密钥和本机合成渠道配置。渠道签约、真实支付退款与微信扫码授权需在对应商户环境单独验收。
+
 ## 快速体验
 
 在仓库根目录使用 Node.js 24 与 pnpm 11.25.0。下列命令构建四个应用并启动同源预览。

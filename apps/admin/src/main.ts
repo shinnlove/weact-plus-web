@@ -3,7 +3,12 @@ import Dashboard from '@weact/ui/Dashboard.vue'
 import App from './App.vue'
 
 // 本应用只编译自身拥有的业务页面。服务端菜单只能启用已登记的路由。
-void start('admin', App, {
+if (__WEACT_BACKEND__ === 'api' && location.pathname.startsWith('/platform/')) {
+  void Promise.all([import('vue'), import('./pages/PlatformContracts.vue')]).then(([vue, page]) => {
+    document.title = '企业服务与授权 · 微动'
+    vue.createApp(page.default).mount('#app')
+  })
+} else void start('admin', App, {
   '/dashboard': __WEACT_BACKEND__ === 'api' ? () => import('@weact/ui/LiveDashboard.vue') : Dashboard,
   '/dishes': () => import('./pages/Dishes.vue'),
   '/trade': () => import('./pages/payments/Trade.vue'),
@@ -45,9 +50,9 @@ void start('admin', App, {
       ? () => import('@weact/ui/LiveAftercare.vue')
       : () => import('@weact/ui/RefundTable.vue'),
   '/coupons': () => import('./pages/Coupons.vue'),
-  '/guides': () => import('./pages/Guides.vue'),
+  '/guides': __WEACT_BACKEND__ === 'api' ? () => import('./pages/LiveGuides.vue') : () => import('./pages/Guides.vue'),
   '/gifts': () => import('./pages/Gifts.vue'),
-  '/members': () => import('./pages/Members.vue'),
+  '/members': __WEACT_BACKEND__ === 'api' ? () => import('./pages/LiveMembers.vue') : () => import('./pages/Members.vue'),
   '/points': () => import('./pages/Points.vue'),
   '/points-products': () => import('./pages/PointsProducts.vue'),
   '/products': () => import('./pages/Products.vue'),
@@ -55,7 +60,7 @@ void start('admin', App, {
   '/erp': () => import('./pages/Erp.vue'),
   '/import': () => import('./pages/Import.vue'),
   '/recycle': () => import('./pages/Recycle.vue'),
-  '/allocate': () => import('./pages/Allocate.vue'),
+  '/allocate': __WEACT_BACKEND__ === 'api' ? () => import('@weact/ui/LiveInventory.vue') : () => import('./pages/Allocate.vue'),
   '/redemptions': () => import('@weact/ui/Redemptions.vue'),
   '/support': () => import('./pages/Support.vue'),
   '/reviews': () => import('@weact/ui/Reviews.vue'),
