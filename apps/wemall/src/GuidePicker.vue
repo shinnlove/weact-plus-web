@@ -3,7 +3,7 @@ import { computed, ref, onMounted } from 'vue'
 import { Popup as VanPopup, showToast } from 'vant'
 import { Check, X, UserRoundCheck, ChevronLeft } from '@lucide/vue'
 import type { MallGuide, Store } from '@weact/api'
-import { api, useShop } from './shop'
+import { api, demo, useShop } from './shop'
 import { errorText } from './format'
 import Notice from './Notice.vue'
 import ReviewFeed from './ReviewFeed.vue'
@@ -105,7 +105,7 @@ async function choose(guideId: string) {
           >
             <UserRoundCheck :size="20" />
             <span class="stretch">
-              {{ person.name }} <small>{{ person.level }} · {{ person.role }}</small>
+              {{ person.name }} <small v-if="demo">{{ person.level }} · {{ person.role }}</small>
               <img
                 v-if="person.avatar"
                 :src="person.avatar"
@@ -124,7 +124,7 @@ async function choose(guideId: string) {
             服务评价
           </button>
         </div>
-        <button class="pick row" :disabled="saving" @click="choose('')">
+        <button v-if="demo" class="pick row" :disabled="saving" @click="choose('')">
           <span class="stretch">暂不选择</span><Check v-if="!current" :size="19" />
         </button>
       </template>

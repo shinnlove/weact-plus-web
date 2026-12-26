@@ -2,6 +2,7 @@
 import { computed, ref, onMounted } from 'vue'
 import { LockKeyhole, UserRound, ArrowRight } from '@lucide/vue'
 import type { ConsoleSession } from './session'
+import { signInOffice } from './liveOffice'
 import Logo from './Logo.vue'
 import NetworkArt from './NetworkArt.vue'
 
@@ -11,6 +12,8 @@ const props = defineProps<{
   role: string
   description: string
 }>()
+const live = __WEACT_BACKEND__ === 'api'
+const tenant = ref(new URL(location.href).searchParams.get('e_id') || '')
 const admin = props.session.scope === 'admin'
 const accounts = props.session.accounts
 const username = ref(accounts[0]?.username || '')
@@ -76,7 +79,24 @@ async function submit() {
       <div class="visual-foot"><i /> {{ admin ? '品牌商品与云库分拨' : '分店独立经营' }}</div>
     </section>
     <section class="login-panel">
-      <form @submit.prevent="submit" class="auth" autocomplete="off">
+      <form v-if="live" class="auth" @submit.prevent="signInOffice(tenant)">
+        <span class="entry">微动 · 统一登录</span>
+        <h1>{{ title }}登录</h1>
+        <p>前往认证中心，使用{{ admin ? '企业' : '门店员工' }}账号登录。</p>
+        <label for="tenant">企业编号</label>
+        <el-input
+          id="tenant"
+          v-model.trim="tenant"
+          maxlength="64"
+          placeholder="请输入企业编号"
+          size="large"
+        />
+        <div role="alert" class="error">{{ session.authError.value }}</div>
+        <el-button type="primary" size="large" native-type="submit" :disabled="!tenant"
+          >前往统一登录<ArrowRight :size="17"
+        /></el-button>
+      </form>
+      <form v-else @submit.prevent="submit" class="auth" autocomplete="off">
         <span class="entry">{{ admin ? '品牌独立入口' : '门店独立入口' }}</span>
         <h1>{{ title }}登录</h1>
         <p>{{ admin ? '使用品牌企业账号登录' : '使用门店授权的员工账号登录' }}</p>

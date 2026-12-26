@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import type { CouponOffer, CouponTicket } from '@weact/api'
-import { useShop } from './shop'
+import { demo, useShop } from './shop'
 import { money, time } from './format'
 
 const { campaign, ticket } = defineProps<{ campaign: CouponOffer; ticket?: CouponTicket }>()
@@ -59,7 +59,13 @@ const products = computed(
       <p v-if="campaign.daysAfterClaim && !ticket">自领取时刻起算，每张独立计时</p>
       <p v-else>有效期　{{ time(campaign.startsAt) }} 起，{{ time(campaign.endsAt) }} 前</p>
       <p>适用商品　{{ products }}{{ campaign.originalOnly ? '（仅正价商品）' : '' }}</p>
-      <p>仅适用商品计入门槛和抵扣，运费不参与。每人限领一次，每单限用一张，退款后不自动返券。</p>
+      <p>
+        仅适用商品计入门槛和抵扣，运费不参与。{{
+          demo
+            ? '每人限领一次，每单限用一张，退款后不自动返券。'
+            : '每单限用一张。全额退款确认并完成权益回补后返券，部分退款不返券。'
+        }}
+      </p>
       <p v-if="ticket">领取于 {{ storeName(ticket.storeId) }} · {{ time(ticket.claimedAt) }}</p>
       <p v-if="ticket?.usedAt">
         使用于 {{ ticket.usedStoreId ? storeName(ticket.usedStoreId) : '' }} · {{ time(ticket.usedAt) }}

@@ -4,7 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { RefreshCw, ChevronRight, ReceiptText } from '@lucide/vue'
 import { useMember } from './useMember'
 import type { ScoreOffer } from '@weact/api'
-import { productPath, useShop, api } from './shop'
+import { productPath, useShop, api, demo } from './shop'
 import { time } from './format'
 import MemberCard from './MemberCard.vue'
 import PageHeader from './PageHeader.vue'
@@ -87,6 +87,7 @@ function refresh() {
         <p v-if="!center.member.enabled" class="failure">
           会员已停用，可查看积分记录。如有疑问请联系门店。
         </p>
+        <p v-else-if="!demo" class="muted">会员等级以品牌登记为准</p>
         <p v-else-if="next" class="muted">
           再积 {{ next.minPoints - center.member.points }} 分可升至 {{ next.name }}
         </p>
@@ -108,14 +109,14 @@ function refresh() {
       </div>
       <section v-if="tab === '积分明细'" class="content">
         <div class="split">
-          <p class="muted">品牌积分在各门店通用</p>
+          <p class="muted">{{ demo ? '品牌积分在各门店通用' : '近期积分变动' }}</p>
           <RouterLink class="link" to="/redemptions"
             ><ReceiptText :size="15" />兑换记录<ChevronRight :size="14"
           /></RouterLink>
         </div>
         <article class="split" v-for="entry in center.entries" :key="entry.id">
           <div class="stretch">
-            <h3>{{ labels[entry.type] }}</h3>
+            <h3>{{ demo ? labels[entry.type] : entry.reason || '积分变动' }}</h3>
             <p class="muted">{{ time(entry.at) }}</p>
             <RouterLink
               class="link"
@@ -130,7 +131,7 @@ function refresh() {
               >礼品凭证 {{ entry.orderNumber }}<ChevronRight :size="14"
             /></RouterLink>
             <p class="muted" v-else-if="entry.orderNumber">订单 {{ entry.orderNumber }}</p>
-            <p class="muted" v-else-if="entry.reason && entry.reason !== labels[entry.type]">
+            <p class="muted" v-else-if="demo && entry.reason && entry.reason !== labels[entry.type]">
               {{ entry.reason }}
             </p>
           </div>
@@ -138,7 +139,7 @@ function refresh() {
             <strong :class="{ accent: entry.delta > 0 }"
               >{{ entry.delta > 0 ? '+' : '' }}{{ entry.delta }}</strong
             >
-            <p class="muted">余额 {{ entry.balance }}</p>
+            <p v-if="demo" class="muted">余额 {{ entry.balance }}</p>
           </div>
         </article>
         <Notice v-if="!center.entries.length" title="暂无积分变动" />
@@ -157,7 +158,7 @@ function refresh() {
               {{ tier.name }}
               <span v-if="center.member.level === tier.level" class="accent">当前等级</span>
             </h3>
-            <span class="muted">{{ tier.minPoints }} 积分起</span>
+            <span v-if="demo" class="muted">{{ tier.minPoints }} 积分起</span>
           </div>
           <p class="muted">{{ tier.benefit }}</p>
         </article>
@@ -184,7 +185,7 @@ function refresh() {
             class="row stretch"
             :to="productPath(offer.product_id)"
           >
-            <img :src="offer.macro_path" alt="" />
+            <img v-if="offer.macro_path" :src="offer.macro_path" alt="" />
             <div class="stretch">
               <h3>
                 {{ offer.product_name

@@ -4,7 +4,7 @@ import { CheckCircle2, RefreshCw, Star, UserRound } from '@lucide/vue'
 import { showConfirmDialog } from 'vant'
 import type { MallOrder, Rating, Review, ReviewDraft } from '@weact/api'
 import { useRoute } from 'vue-router'
-import { api, orderPath } from './shop'
+import { api, demo, orderPath } from './shop'
 import { errorText } from './format'
 import PageHeader from './PageHeader.vue'
 import Notice from './Notice.vue'
@@ -21,7 +21,7 @@ const id = String(useRoute().params.id)
 const order = ref<MallOrder>()
 const subjects = ref<Subject[]>([])
 const entries = ref<Review[]>([])
-const anonymous = ref(true)
+const anonymous = ref(demo)
 const pending = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -64,6 +64,17 @@ function targets(data: MallOrder) {
   }
   return list
 }
+function attachSubjects(records: Review[], source: MallOrder) {
+  if (demo) return records
+  const list = targets(source)
+  return records.map((row) => ({
+    ...row,
+    storeId: source.storeId,
+    storeName: source.storeName,
+    targetName: list.find((t) => t.id === row.targetId && t.kind === row.kind)?.name || row.targetId,
+    author: '我',
+  }))
+}
 async function load() {
   if (pending.value) return
   pending.value = true
@@ -72,8 +83,8 @@ async function load() {
     const current = await api.order(id)
     if (current.id !== id) throw new Error('未找到对应订单')
     if (current.reviewed) {
-      entries.value = await api.orderReviews(id)
-      if (!entries.value.length) throw new Error('未查到已提交的评价，请刷新重试')
+      entries.value = attachSubjects(await api.orderReviews(id), current)
+      if (demo && !entries.value.length) throw new Error('未查到已提交的评价，请刷新重试')
     } else if (current.status === 'completed') {
       subjects.value = targets(current).map((subject) => {
         const old = subjects.value.find((s) => s.kind === subject.kind && s.id === subject.id)
@@ -106,8 +117,11 @@ async function submit() {
       await showConfirmDialog({
         title: '发表评价',
         message:
-          (anonymous.value ? '商城将匿名展示评价，商家可核对订单。' : '商城将展示脱敏后的姓名。') +
-          '提交后不能修改，请勿填写个人联系方式。',
+          (!demo
+            ? '商城可能展示您的昵称。'
+            : anonymous.value
+              ? '商城将匿名展示评价，商家可核对订单。'
+              : '商城将展示脱敏后的姓名。') + '提交后不能修改，请勿填写个人联系方式。',
         confirmButtonText: '确认发表',
         cancelButtonText: '继续编辑',
       })
@@ -123,7 +137,7 @@ async function submit() {
         .map((s) => ({ productId: s.id, ...rating(s) })),
       ...(guide ? { guide: rating(guide) } : {}),
     }
-    entries.value = await api.submitReview(id, data)
+    entries.value = attachSubjects(await api.submitReview(id, data), current)
     order.value = { ...current, reviewed: true }
     subjects.value = []
     window.scrollTo(0, 0)
@@ -167,6 +181,7 @@ async function submit() {
       </header>
       <template v-if="order.reviewed">
         <div class="history">
+          <p v-if="!entries.length" class="muted">本单已评价，暂无可展示的评价记录。</p>
           <ReviewEntry v-for="row in entries" :key="row.id" :row="row" personal />
         </div>
         <footer class="fixed-bar row">
@@ -221,7 +236,7 @@ async function submit() {
               :aria-label="target(s) + '评价内容'"
               :disabled="saving"
               rows="3"
-              maxlength="300"
+              :maxlength="!demo && s.kind === 'guide' ? 255 : 300"
               :placeholder="
                 s.kind === 'guide' ? '导购的尺码建议和服务怎么样？' : '分享版型、面料或实际使用感受…'
               "
@@ -230,16 +245,24 @@ async function submit() {
               <span v-if="attempted && !ready(s)" class="failure" role="alert">{{
                 s.stars ? '请填写评价内容' : '请先选择星级'
               }}</span>
-              <span class="count">{{ s.content.length }} / 300</span>
+              <span class="count"
+                >{{ s.content.length }} / {{ !demo && s.kind === 'guide' ? 255 : 300 }}</span
+              >
             </div>
           </div>
         </section>
         <div class="privacy">
-          <label class="row"
+          <label v-if="demo" class="row"
             ><input v-model="anonymous" type="checkbox" :disabled="saving" />匿名评价</label
           >
           <p class="muted">
-            {{ anonymous ? '商城匿名展示，商家可核对订单。' : '商城将展示脱敏后的姓名。' }}
+            {{
+              !demo
+                ? '商城可能展示您的昵称。'
+                : anonymous
+                  ? '商城匿名展示，商家可核对订单。'
+                  : '商城将展示脱敏后的姓名。'
+            }}
             每笔订单仅可评价一次。
           </p>
         </div>

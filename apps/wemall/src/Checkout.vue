@@ -139,13 +139,13 @@ async function price() {
   try {
     const [fees, staff, wallet] = await Promise.all([
       api.trade.quote(shop.storeId, quoteBody(selection.value)),
-      shop.online || !demo ? [] : api.guides(shop.storeId),
-      couponId.value && demo ? api.wallet(shop.storeId) : undefined,
+      shop.online ? [] : api.guides(shop.storeId),
+      couponId.value ? api.wallet(shop.storeId) : undefined,
     ])
     if (current !== revision) return
     // 另一端改绑或停用后必须由顾客确认最新选择，不能把当前订单悄悄计给其他导购。
     const active = staff.find((g) => g.storeId === shop.storeId && g.selected)
-    if (demo && (active?.id !== shop.guide?.id || active?.name !== shop.guide?.name))
+    if (active?.id !== shop.guide?.id || active?.name !== shop.guide?.name)
       throw new Error('本店导购已变动，请点击导购重新确认')
     const ticket = wallet?.tickets.find((t) => t.id === couponId.value)
     const items = selection.value.items.map(({ productId, skuId, quantity }) => {
@@ -226,7 +226,7 @@ async function submit() {
   saving.value = true
   formError.value = ''
   try {
-    if (!shop.online && demo) {
+    if (!shop.online) {
       const active = (await api.guides(shop.storeId)).find((g) => g.selected)
       if (active?.id !== shop.guide?.id || active?.name !== shop.guide?.name)
         throw Object.assign(new Error('本店专属导购已变更，请重新选择'), { status: 409 })
@@ -281,7 +281,7 @@ async function submit() {
             <Truck :size="17" />快递配送
           </button>
           <button
-            v-if="!shop.online"
+            v-if="!shop.online || !demo"
             type="button"
             :disabled="saving"
             :aria-pressed="delivery === 'pickup'"

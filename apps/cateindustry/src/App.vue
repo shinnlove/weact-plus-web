@@ -39,6 +39,16 @@ const props = defineProps<{
   addition?: Addition
 }>()
 const emit = defineEmits<{ history: []; submitted: [oid: string] }>()
+const live = __WEACT_BACKEND__ === 'api'
+function signIn() {
+  const params = new URLSearchParams({
+    e_id: props.eid,
+    sid: props.branchId,
+    returnTo: location.pathname + location.search + location.hash,
+    force: 'true',
+  })
+  location.assign('/auth/login?' + params)
+}
 const menu = ref<CateMenu>()
 const loading = ref(false)
 const {
@@ -396,6 +406,16 @@ onMounted(async () => {
         >
         <span class="basket-hint" v-else>{{ cart.rows.length ? '请核对菜品' : '餐车还是空的' }}</span>
         <span class="basket-action">我的餐车 <ArrowRight :size="16" aria-hidden="true" /></span>
+      </button>
+      <button
+        v-else-if="
+          live && eid && branchId && ['登录后可点餐', '请使用本店的顾客账号点餐'].includes(access)
+        "
+        type="button"
+        class="access-note"
+        @click="signIn"
+      >
+        {{ access }} · 前往登录
       </button>
       <p v-else class="access-note">{{ access }}</p>
     </footer>

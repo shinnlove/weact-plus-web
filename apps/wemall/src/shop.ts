@@ -9,35 +9,28 @@ import {
   type MallGuide,
   type Store,
 } from '@weact/api'
+import { customerSession, shopLink } from './live/context'
 import { errorText } from './format'
 
 export const demo = __WEACT_BACKEND__ !== 'api'
 export let api: MallApi
 let prefix = 'weact:wemall:demo:'
 export async function connect() {
+  if (__WEACT_BACKEND__ === 'api') {
+    const session = await customerSession()
+    if (!session) return false
+    prefix = 'weact:wemall:live:' + session.key + ':'
+    api = (await import('./live')).liveMall(session.context)
+    return true
+  }
   let adapter
   if (__WEACT_BACKEND__ === 'offline') {
     adapter = (await import('@weact/mocks')).offlineAdapter('wemall')
   } else if (__WEACT_BACKEND__ === 'msw') {
     await (await import('@weact/mocks/worker')).startWorker('wemall')
   }
-  const credential =
-    __WEACT_BACKEND__ === 'api' ? sessionStorage.getItem('weact:wemall:token') || '' : 'wemall-demo'
-  if (__WEACT_BACKEND__ === 'api') {
-    // 正式登录尚待接入。按会话隔离购物车、收藏与草稿，禁止把明文凭据当作持久化键。
-    const scope =
-      credential && crypto.subtle
-        ? new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(credential)))
-        : crypto.getRandomValues(new Uint8Array(16))
-    prefix =
-      'weact:wemall:live:' + Array.from(scope, (b) => b.toString(16).padStart(2, '0')).join('') + ':'
-  }
-  api = createMallClient({
-    token: () => credential,
-    adapter,
-    mock: demo,
-    baseURL: __WEACT_BACKEND__ === 'api' ? import.meta.env.VITE_API_BASE_URL : undefined,
-  })
+  api = createMallClient({ token: () => 'wemall-demo', adapter, mock: true })
+  return true
 }
 
 type Item = MallSelection['items'][number]
@@ -158,7 +151,7 @@ export const useShop = defineStore('wemall', () => {
     try {
       stores.value = await api.stores()
       if (!stores.value.length) throw new Error('暂无可选门店')
-      const id = localStorage.getItem(prefix + 'store') || 'jinhua'
+      const id = demo ? localStorage.getItem(prefix + 'store') || 'jinhua' : stores.value[0].id
       await loadStore((stores.value.find((s) => s.id === id) || stores.value[0]).id)
       ready.value = true
     } catch (e) {
@@ -172,6 +165,10 @@ export const useShop = defineStore('wemall', () => {
     loading.value = true
     failure.value = ''
     try {
+      if (!demo && id !== storeId.value) {
+        location.assign(shopLink(id))
+        return
+      }
       if (id !== storeId.value) await loadStore(id)
       sheet.value = ''
     } catch (e) {

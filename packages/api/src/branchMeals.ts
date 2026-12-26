@@ -2,6 +2,8 @@ import type { MealHistoryRow, MealOrderLine } from './catering'
 import { spring, type WireOptions } from './trade'
 
 export interface BranchMeal extends MealHistoryRow {
+  nickname?: string | null
+  pay_indeed?: number | null
   send_address: string | null
   remark: string | null
 }

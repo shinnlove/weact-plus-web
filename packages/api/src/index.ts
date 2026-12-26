@@ -159,3 +159,4 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     reset: () => post('/reset'),
   }
 }
+export * from './merchantSettings'

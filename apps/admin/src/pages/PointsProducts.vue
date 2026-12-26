@@ -38,7 +38,7 @@ function sold(product: Product) {
 const catalog = ref<Product[]>([])
 const tiers = ref<MemberTier[]>([])
 const keyword = ref('')
-const status = ref('active')
+const status = ref(__WEACT_BACKEND__ === 'api' ? 'all' : 'active')
 const level = ref(0)
 const page = ref(1)
 const size = 8
@@ -72,7 +72,7 @@ function select(rows: Product[]) {
   selected.value = rows
 }
 async function manage(action: ScoreShelfAction, rows: Product[]) {
-  if (!demo || !allowed.value || !rows.length || shelfSaving.value || saving.value) return
+  if (!allowed.value || !rows.length || shelfSaving.value || saving.value) return
   const label = { publish: '上架积分商城', remove: '移出积分商城', deleteRules: '删除换购规则' }[action]
   if (action === 'publish' && rows.some((p) => !p.exchangeEnabled))
     return ElMessage.warning('请先为每件商品启用至少一个会员等级的换购规则')
@@ -138,8 +138,17 @@ async function load() {
   error.value = ''
   try {
     const [products, program, records] = await Promise.all([
-      api.products(),
-      api.memberProgram(),
+      demo ? api.products() : api.score.catalog(),
+      demo
+        ? api.memberProgram()
+        : {
+            tiers: ([1, 2, 3] as const).map((level) => ({
+              level,
+              name: level + ' 级会员',
+              minPoints: 0,
+              benefit: '',
+            })),
+          },
       readOrders ? api.redemptions() : Promise.resolve([]),
     ])
     orders.value = records
@@ -303,7 +312,7 @@ async function save() {
             value="on" /><el-option label="未上架积分商城" value="off"
         /></el-select>
       </div>
-      <div v-if="demo" class="toolbar">
+      <div class="toolbar">
         <span>本页已选 {{ selected.length }} 件</span>
         <el-button :disabled="!selected.length" @click="manage('publish', selected)">批量上架</el-button>
         <el-button :disabled="!selected.length" @click="manage('remove', selected)">批量下架</el-button>
@@ -322,7 +331,7 @@ async function save() {
         @selection-change="select"
         @expand-change="expanded"
       >
-        <el-table-column v-if="demo" type="selection" width="44" />
+        <el-table-column type="selection" width="44" />
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="stock">
@@ -345,7 +354,7 @@ async function save() {
         <el-table-column label="商品信息" min-width="235">
           <template #default="{ row }"
             ><div class="product">
-              <img :src="row.image" alt="" />
+              <img v-if="row.image" :src="row.image" alt="" />
               <div>
                 <strong>{{ row.name }}</strong><small>{{ row.code }} · {{ row.category }}</small>
               </div>
@@ -381,7 +390,6 @@ async function save() {
               row.exchangeEnabled ? '编辑规则' : '设置换购'
             }}</el-button
             ><el-button
-              v-if="demo"
               link
               type="primary"
               :disabled="!activeShelf(row) && !row.exchangeEnabled"
@@ -412,7 +420,7 @@ async function save() {
       :close-on-press-escape="!saving"
     >
       <div v-if="target" class="product">
-        <img :src="target.image" alt="" />
+        <img v-if="target.image" :src="target.image" alt="" />
         <div>
           <strong>{{ target.name }}</strong><small>{{ target.code }} · {{ target.category }}</small>
         </div>

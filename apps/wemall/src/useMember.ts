@@ -3,7 +3,7 @@ import type { MemberCenter } from '@weact/api'
 import { api } from './shop'
 import { errorText } from './format'
 
-export function useMember() {
+export function useMember(enabled = true) {
   const center = ref<MemberCenter>()
   const loading = ref(false)
   const failure = ref('')
@@ -19,6 +19,6 @@ export function useMember() {
       loading.value = false
     }
   }
-  onMounted(reload)
+  if (enabled) onMounted(reload)
   return { center, loading, failure, reload }
 }
