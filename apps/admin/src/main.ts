@@ -4,12 +4,16 @@ import App from './App.vue'
 
 // 本应用只编译自身拥有的业务页面。服务端菜单只能启用已登记的路由。
 void start('admin', App, {
-  '/dashboard': Dashboard,
+  '/dashboard': __WEACT_BACKEND__ === 'api' ? () => import('@weact/ui/LiveDashboard.vue') : Dashboard,
   '/dishes': () => import('./pages/Dishes.vue'),
   '/trade': () => import('./pages/payments/Trade.vue'),
   // PHP 有依据但仍使用本地数据的页面不注册到联调构建。
   ...(__WEACT_BACKEND__ === 'api'
-    ? {}
+    ? {
+        '/official': () => import('./pages/official/LiveAuthorization.vue'),
+        '/enterprise': () => import('./pages/payments/MerchantSettings.vue'),
+        '/create': Dashboard,
+      }
     : {
         '/storefront': () => import('./pages/sites/Design.vue'),
         '/navigation': () => import('./pages/sites/Navigation.vue'),
@@ -32,8 +36,14 @@ void start('admin', App, {
   '/branches': () => import('./pages/Branches.vue'),
   '/postage': () => import('./pages/Postage.vue'),
   '/carriers': () => import('./pages/Carriers.vue'),
-  '/orders': () => import('./pages/Orders.vue'),
-  '/refunds': () => import('@weact/ui/RefundTable.vue'),
+  '/orders':
+    __WEACT_BACKEND__ === 'api'
+      ? () => import('@weact/ui/LiveOrders.vue')
+      : () => import('./pages/Orders.vue'),
+  '/refunds':
+    __WEACT_BACKEND__ === 'api'
+      ? () => import('@weact/ui/LiveAftercare.vue')
+      : () => import('@weact/ui/RefundTable.vue'),
   '/coupons': () => import('./pages/Coupons.vue'),
   '/guides': () => import('./pages/Guides.vue'),
   '/gifts': () => import('./pages/Gifts.vue'),

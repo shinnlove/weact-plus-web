@@ -3,12 +3,15 @@ import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import type { LocatedShop, ShopDetail } from '@weact/api'
 import { MapPin, ChevronRight, Navigation } from '@lucide/vue'
+import { currentShop, shopLink } from './live/context'
 import { api, demo } from './shop'
 import { errorText } from './format'
 import PageHeader from './PageHeader.vue'
 const route = useRoute()
 const eid = String(
-  route.query.eid || new URLSearchParams(location.search).get('eid') || (demo ? 'demo' : ''),
+  demo
+    ? route.query.eid || new URLSearchParams(location.search).get('eid') || 'demo'
+    : currentShop().eid,
 )
 const sid = String(route.params.sid || '')
 const shops = ref<LocatedShop[]>([]),
@@ -80,6 +83,7 @@ onMounted(() => load())
         <h2>{{ detail.store.subbranch_name }}</h2>
         <div class="row"><MapPin :size="17" />{{ detail.store.subbranch_address }}</div>
         <p>{{ detail.store.subbranch_description }}</p>
+        <a v-if="!demo" class="button" :href="shopLink(sid)">进入本店</a>
         <template v-if="detail.guidelist.length"
           ><h3>本店导购</h3>
           <div class="split" v-for="g in detail.guidelist" :key="g.guide_id">
@@ -94,6 +98,7 @@ onMounted(() => load())
     </template>
     <template v-else>
       <div class="panel split">
+        <a v-if="!demo" class="link" :href="shopLink('online')">进入云总店</a>
         <span class="muted">{{ coords ? '按距离排序' : '营业门店' }}</span>
         <button type="button" class="link row" :disabled="busy" @click="locate">
           <Navigation :size="14" />{{ coords ? '取消定位' : demo ? '使用金华示例位置' : '使用当前位置' }}

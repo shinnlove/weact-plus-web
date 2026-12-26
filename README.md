@@ -9,6 +9,14 @@
 | WeMall 顾客商城      | [联合预览 · 手机商城](http://127.0.0.1:4173/wemall/)   | 选店与导购、商品、收藏、购物车、领券、结算、模拟付款、签收、售后、会员卡、兑换、评价、地址簿、咨询与礼品                                      |
 | CateIndustry 餐饮 H5 | [联合预览 · 餐饮](http://127.0.0.1:4173/cateindustry/) | 门店分类、菜品详情、价格与供应、扫码确认、餐车、堂食点单、我的订单和模拟微信付款                                                              |
 
+## 联调版
+
+在两个工程都已准备好后运行 `pnpm build:api`，按后端部署说明将四个 `dist-api/` 挂到对应的 HTTPS 站点。联调版复用当前站点的登录会话，建议保持 `VITE_API_BASE_URL` 为空。总店与分店商城共用一份构建，可通过 `VITE_HOME_ORIGIN` 与 `VITE_WEMALL_ORIGIN` 指定切店地址。
+
+- 总店和分店分别从 `/admin/`、`/subbranch/` 进入，菜单取决于账号和已开通服务。商品和券管理会打开原有表单，浏览器后退可返回工作台。
+- 顾客从 `/shop/?eid=企业编号` 或 `/shop/?eid=企业编号&sid=分店编号` 进入。收银台读取服务端结果，渠道需另行开通。餐饮菜单沿用企业、门店和桌号参数，入口为 `/dining/`。
+- 下方联合预览和离线验收使用独立演示数据。修改演示内容不会生成联调环境订单。请仅在一次性的本地测试库运行 `check-*-live.mjs`。测试账号的密码通过环境变量提供。
+
 ## 快速体验
 
 在仓库根目录使用 Node.js 24 与 pnpm 11.25.0。下列命令构建四个应用并启动同源预览。
@@ -191,7 +199,7 @@ pnpm test:p0
 - `packages/api` 提供 Axios 客户端与 TypeScript 类型。菜单树来自登录和 `/me` 的响应，前端仅启用本应用已注册且获准的路由。
 - `packages/mocks` 用 MSW 拦截同源 HTTP 请求，离线文件改用 Axios 适配器，两者走同一套业务校验。Prism 用于查看静态响应，可发送 `Prefer: example=subbranch` 选择支持分店示例的接口。交易接口可单独运行 `pnpm dlx @stoplight/prism-cli@5.16.0 mock contracts/checkout.yaml`。
 - `apps/admin` 与 `apps/subbranch` 分别构建自己的商品、单据及订单页面。两端各自创建 Pinia 和 Vue Router，复用 `packages/ui` 的登录控件、布局、图表、样式变量和通用导航。Element Plus 按需加载。独立的 `apps/wemall` 使用 Vant、Pinia 和 Vue Router。海报和 18 款示例商品图为生成素材。
-- 联调时可设 `VITE_API_BASE_URL` 为 Java 服务根地址，例如 `http://127.0.0.1:8080`，再运行 `pnpm build:api`。留空则使用同源接口。真实后端须独立校验身份、授权、库存和并发写入。禁止将演示凭据或浏览器校验用作生产鉴权。
+- 后台登录和页面跳转依赖当前站点，联调时用同源 HTTPS 代理。真实后端须独立校验身份、授权、库存和并发写入。禁止将演示凭据或浏览器校验用作生产鉴权。
 
 ### 商品、商城与验收边界
 

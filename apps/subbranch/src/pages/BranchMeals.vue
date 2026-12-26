@@ -20,7 +20,7 @@ const StaffMeal =
   __WEACT_BACKEND__ !== 'api' ? defineAsyncComponent(() => import('./StaffMeal.vue')) : undefined
 const ordering = ref<BranchMeal>()
 const canWork = computed(() => profile.permissions.includes('cate-order-receive'))
-const canCollect = computed(() => demo && profile.permissions.includes('cate-order-collect'))
+const canCollect = computed(() => profile.permissions.includes('cate-order-collect'))
 const rows = ref<BranchMeal[]>([])
 const total = ref(0)
 const pending = ref<number>()
@@ -98,8 +98,8 @@ const labels = {
   serve: ['整单上齐', '确认上齐'],
   remark: ['整单备注', '保存备注'],
   detail: ['餐单明细', ''],
-  collect: ['单笔收款', '确认模拟收款'],
-  combine: ['核对本次用餐', '确认模拟合结'],
+  collect: ['单笔收款', demo ? '确认模拟收款' : '已收款，确认入账'],
+  combine: ['核对本次用餐', demo ? '确认模拟合结' : '已收款，确认合结'],
 }
 const sheet = ref<Sheet>()
 const note = ref('')
@@ -241,6 +241,14 @@ async function readList(
       )
     }
     if (!current()) return
+    if (!demo) {
+      for (const row of list.rows) {
+        info.set(row.order_id, {
+          nickname: row.nickname ?? undefined,
+          paid: row.pay_indeed ?? undefined,
+        })
+      }
+    }
     facts.value = info
     page.value = list.page
     total.value = list.total
@@ -393,12 +401,14 @@ async function submit() {
       if (kind === 'combine') {
         if (!bill) throw new Error('请重新预览。')
         await settle(anchor, bill)
-        notice.value = '已完成模拟合结，共 ' + bill.orderIds.length + ' 张餐单。'
+        notice.value =
+          (demo ? '已完成模拟合结，共 ' : '已完成合结，共 ') + bill.orderIds.length + ' 张餐单。'
       } else {
         // 单收接口不接受合结指纹。避免在核对期间另一店员退菜后仍按原金额确认。
         await inspect(anchor)
         await api.branchMeals.collect(anchor.order_id, anchor.pay_method)
-        notice.value = '已模拟收款，仅结清餐单 ' + number(anchor) + '。'
+        notice.value =
+          (demo ? '已模拟收款，仅结清餐单 ' : '已登记收款，仅结清餐单 ') + number(anchor) + '。'
       }
     } else {
       if (!canWork.value) throw new Error('当前账号没有操作权限。')
@@ -451,7 +461,10 @@ async function submit() {
     <p v-if="notice" class="feedback" role="status">{{ notice }}</p>
     <aside v-if="receipt" class="feedback receipt">
       <div>
-        <strong>最近模拟合结 · {{ method(receipt.payMethod) }} {{ money(receipt.amountFen) }}</strong>
+        <strong
+          >{{ demo ? '最近模拟合结' : '最近合结' }} · {{ method(receipt.payMethod) }}
+          {{ money(receipt.amountFen) }}</strong
+        >
         <p>合结单号　{{ receipt.billId }}</p>
         <p>收款记录　{{ receipt.collectionId }}</p>
       </div>
@@ -562,7 +575,7 @@ async function submit() {
           <span>订单号 {{ number(r) }}</span>
           <span>{{ r.order_time == null ? '—' : date.format(r.order_time * 1000) }}</span>
         </div>
-        <div v-if="demo" class="spread minor meal-facts">
+        <div class="spread minor meal-facts">
           <span>顾客昵称　{{ facts.get(r.order_id)?.nickname ?? '—' }}</span>
           <span>实收　{{ yuan(facts.get(r.order_id)?.paid ?? null) }}</span>
         </div>
@@ -641,7 +654,7 @@ async function submit() {
           "
           class="minor"
         >
-          顾客在订单详情选择现金或刷卡后，可在此模拟收款。
+          顾客在订单详情选择现金或刷卡后，可在此{{ demo ? '模拟收款' : '登记已收款项' }}。
         </p>
       </article>
     </section>
@@ -793,10 +806,17 @@ async function submit() {
           </section>
         </template>
         <p v-if="sheet.kind === 'collect'" class="memo">
-          仅结清此单，按{{ method(sheet.orders[0].pay_method) }}模拟收取
+          {{ demo ? '仅结清此单，按' : '请先核对已到账金额。仅登记此单的'
+          }}{{ method(sheet.orders[0].pay_method) }}{{ demo ? '模拟收取' : '收款' }}
           {{ yuan(sheet.orders[0].total_price) }}。
         </p>
-        <p v-if="sheet.bill" class="memo">请逐单核对。确认后将模拟一次收款，结清上列餐单。</p>
+        <p v-if="sheet.bill" class="memo">
+          {{
+            demo
+              ? '请逐单核对。确认后将模拟一次收款，结清上列餐单。'
+              : '请逐单核对实际到账金额。确认后将登记收款并结清上列餐单。'
+          }}
+        </p>
         <p v-if="formError" role="alert" class="alert">{{ formError }}</p>
       </div>
       <template #footer>

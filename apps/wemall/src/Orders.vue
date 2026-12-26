@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Check, ChevronRight, RefreshCw, Store, Truck, Package } from '@lucide/vue'
 import { showConfirmDialog, showToast } from 'vant'
 import type { MallOrder } from '@weact/api'
+import { javaPage } from './live/context'
 import { api, demo, orderPath, useShop } from './shop'
 import { errorText, money, time } from './format'
 import PageHeader from './PageHeader.vue'
@@ -66,8 +67,22 @@ async function load() {
   loading.value = true
   failure.value = ''
   try {
-    if (id) order.value = await api.order(id)
-    else orders.value = await api.orders()
+    if (id) {
+      const current = await api.order(id)
+      if (!demo) {
+        current.storeName = shop.stores.find((s) => s.id === current.storeId)?.name || current.storeName
+        current.guideName = shop.guides.find((g) => g.id === current.guideId)?.name || current.guideName
+        for (const item of current.items) item.image = shop.catalog.get(item.productId)?.image || ''
+      }
+      order.value = current
+    } else {
+      const list = await api.orders()
+      if (!demo)
+        for (const current of list)
+          current.storeName =
+            shop.stores.find((s) => s.id === current.storeId)?.name || current.storeName
+      orders.value = list
+    }
   } catch (e) {
     failure.value = errorText(e)
   } finally {
@@ -165,7 +180,7 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
           <span v-else-if="o.status === 'completed'"> · 待评价</span>
           <span v-if="o.refund?.status === 'rejected'"> · 退款申请未通过</span>
         </p>
-        <OrderLines :items="o.items" />
+        <OrderLines v-if="o.items.length" :items="o.items" />
         <div class="split card-bottom">
           <span class="muted">{{ time(o.createdAt) }}</span><b class="row"
             >{{ o.status === 'unpaid' ? '应付' : '实付' }}
@@ -193,7 +208,11 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
           {{ order.deliveryMethod === 'pickup' ? '到店自提' : '快递配送' }}
         </p>
         <p v-if="order.status === 'unpaid'">
-          {{ demo ? '此订单可模拟支付，不会实际扣款。' : '请通过商户提供的支付渠道完成付款。' }}
+          {{
+            demo
+              ? '此订单可模拟支付，不会实际扣款。'
+              : '进入收银台选择支付渠道。若已扣款，请先查询支付结果。'
+          }}
         </p>
       </section>
       <RefundPanel
@@ -207,7 +226,9 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
         <div class="row" v-if="order.logistics">
           <Truck :size="18" />{{ order.logistics.carrier }}　{{ order.logistics.trackingNo }}
         </div>
-        <span v-if="order.logistics" class="muted">发货时间　{{ time(order.logistics.shippedAt) }}</span>
+        <span v-if="order.logistics?.shippedAt" class="muted"
+          >发货时间　{{ time(order.logistics.shippedAt) }}</span
+        >
         <strong>{{ order.receiver }}　{{ order.phone }}</strong>
         <p class="muted">
           {{ order.deliveryMethod === 'pickup' ? '自提门店　' + order.storeName : order.address }}
@@ -274,6 +295,12 @@ async function act(action: 'pay' | 'receive' | 'cancel') {
         >
           模拟支付
         </button>
+        <a
+          v-else-if="!demo && order.status === 'unpaid'"
+          class="button stretch"
+          :href="javaPage('Order/orderInfo', { oid: order.id, sid: online ? '' : order.storeId })"
+          >进入收银台</a
+        >
         <button
           v-else-if="order.status === 'shipped'"
           :disabled="saving"

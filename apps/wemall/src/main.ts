@@ -16,7 +16,8 @@ import 'vant/es/toast/index.css'
 import 'vant/es/image/index.css'
 import 'vant/es/image-preview/index.css'
 import './theme.css'
-import { connect } from './shop'
+import { connect, demo } from './shop'
+import { currentShop, memberPage, shopLink } from './live/context'
 import App from './App.vue'
 import Storefront from './Storefront.vue'
 import Category from './Category.vue'
@@ -74,14 +75,31 @@ router.afterEach((to) => {
 })
 async function start() {
   try {
-    await connect()
+    if (!(await connect())) return
+    if (!demo) {
+      router.beforeEach((to) => {
+        const ctx = currentShop()
+        if (ctx.mall === 'WeMall' && !ctx.sid && !to.meta.directory) return '/stores'
+        if (ctx.mall === 'WeMall' && /^\/(points|redemptions|redeem)(?:\/|$)/.test(to.path)) {
+          const target = new URL(shopLink('online'))
+          target.hash = to.fullPath
+          location.assign(target.href)
+          return false
+        }
+        if (/^\/(profile|support|gifts)(?:\/|$)/.test(to.path)) {
+          location.assign(memberPage())
+          return false
+        }
+      })
+    }
     const app = createApp(App)
     app.use(createPinia()).use(router)
     await router.isReady()
     app.mount('#app')
   } catch (e) {
     console.error(e)
-    document.getElementById('app')!.textContent = '商城暂时无法加载，请检查网络及站点存储权限后刷新。'
+    document.getElementById('app')!.textContent =
+      e instanceof Error && !demo ? e.message : '商城暂时无法加载，请检查网络及站点存储权限后刷新。'
   }
 }
 void start()

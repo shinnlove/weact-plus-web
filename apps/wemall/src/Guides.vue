@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { RefreshCw, UserRound } from '@lucide/vue'
 import type { MallGuide, Store } from '@weact/api'
-import { api, useShop } from './shop'
+import { api, demo, useShop } from './shop'
 import { errorText, time } from './format'
 import GuidePicker from './GuidePicker.vue'
 import PageHeader from './PageHeader.vue'
@@ -71,7 +71,7 @@ onMounted(reload)
           <div class="stretch">
             <h3>
               {{ bindings[store.id]?.name }}
-              <small>{{ bindings[store.id]?.level }} · {{ bindings[store.id]?.role }}</small>
+              <small v-if="demo">{{ bindings[store.id]?.level }} · {{ bindings[store.id]?.role }}</small>
             </h3>
             <p class="muted">{{ bindings[store.id]?.introduction }}</p>
             <p v-if="bindings[store.id]?.selectedAt" class="muted">

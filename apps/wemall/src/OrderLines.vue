@@ -6,7 +6,7 @@ defineProps<{ items: MallOrderLine[] }>()
 <template>
   <div class="items">
     <div v-for="line in items" :key="line.skuId" class="row">
-      <img :src="line.image" :alt="line.name" />
+      <img v-if="line.image" :src="line.image" :alt="line.name" />
       <div class="stretch">
         <h3>{{ line.name }}</h3>
         <p class="muted">{{ [line.color, line.size].filter(Boolean).join(' / ') }}</p>

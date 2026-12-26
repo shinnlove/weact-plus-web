@@ -4,8 +4,10 @@ import { appRouter } from './history'
 import { ElMessage } from 'element-plus'
 import { createClient, type Profile, type Scope, type Account } from '@weact/api'
 
+import { readOffice, officeRequest, legacyPages } from './liveOffice'
 import { links, visibleMenu } from './navigation'
 export async function createSession(scope: Scope, pages: Record<string, Component>) {
+  const live = __WEACT_BACKEND__ === 'api'
   const key = 'weact:' + scope + ':token'
   const router = appRouter(scope, {
     routes: [
@@ -17,18 +19,18 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
   // The browser bundles own separate Pinia roots, router instances and session keys.
   const store = defineStore(scope, () => {
     const profile = shallowRef<Profile>()
-    const token = ref(sessionStorage.getItem(key) || '')
+    const token = ref(live ? '' : sessionStorage.getItem(key) || '')
     const menus = computed(() => visibleMenu(profile.value?.menus || [], new Set(Object.keys(pages))))
     const allowed = computed(() => links(menus.value).map((item) => item.path!))
     function clear() {
       profile.value = undefined
       token.value = ''
-      sessionStorage.removeItem(key)
+      if (!live) sessionStorage.removeItem(key)
     }
     function accept(user: Profile, credential: string) {
       if (
         user.scope !== scope ||
-        !credential ||
+        (!live && !credential) ||
         !visibleMenu(user.menus, new Set(Object.keys(pages))).length
       ) {
         clear()
@@ -36,7 +38,7 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
       }
       profile.value = user
       token.value = credential
-      sessionStorage.setItem(key, credential)
+      if (!live) sessionStorage.setItem(key, credential)
     }
     return { profile, token, menus, allowed, accept, clear }
   })()
@@ -75,7 +77,8 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
   }
   async function logout() {
     try {
-      await api.logout()
+      if (live) await officeRequest('/auth/logout', new URLSearchParams())
+      else await api.logout()
     } catch {
       ElMessage.warning('服务未响应，已清除本地登录状态')
     } finally {
@@ -83,7 +86,15 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
       await router.replace('/login')
     }
   }
-  if (store.token) {
+  const authError = ref('')
+  if (live) {
+    try {
+      const profile = await readOffice(scope)
+      if (profile) store.accept(profile, '')
+    } catch (e) {
+      authError.value = e instanceof Error ? e.message : '无法读取本次登录，请重新登录'
+    }
+  } else if (store.token) {
     try {
       store.accept(await api.me(), store.token)
     } catch {
@@ -101,7 +112,13 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
         requested = to.path
       return to.path === '/login' || '/login'
     }
-    if (store.allowed.includes(to.path)) return true
+    if (store.allowed.includes(to.path)) {
+      if (live && scope === 'admin' && Object.hasOwn(legacyPages, to.path.slice(1))) {
+        location.assign(legacyPages[to.path.slice(1)])
+        return false
+      }
+      return true
+    }
     if (!['/login', '/dashboard'].includes(to.path)) ElMessage.warning('当前账号没有此菜单权限')
     return store.allowed[0]
   })
@@ -112,6 +129,6 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
       : ['/catering', '/meal-orders'].includes(requested)
         ? 'cafe.chen'
         : ''
-  return { scope, store, accounts, api, router, login, logout, suggestedAccount }
+  return { scope, store, accounts, api, router, login, logout, suggestedAccount, authError }
 }
 export type ConsoleSession = Awaited<ReturnType<typeof createSession>>

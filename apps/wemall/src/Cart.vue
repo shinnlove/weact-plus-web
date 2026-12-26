@@ -141,8 +141,9 @@ function checkout() {
           <Check :size="13" />
         </button>
         <RouterLink v-if="row.product" :to="productPath(row.product.id)"
-          ><img :src="row.product.image" :alt="row.product.name"
-        /></RouterLink>
+          ><img v-if="row.product.image" :src="row.product.image" :alt="row.product.name" />
+          <span v-else class="missing">暂无商品图</span>
+        </RouterLink>
         <span v-else class="missing">已下架</span>
         <div class="stretch">
           <div class="split">

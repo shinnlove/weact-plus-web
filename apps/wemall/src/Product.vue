@@ -11,7 +11,7 @@ import {
   showToast,
 } from 'vant'
 import type { MallProduct } from '@weact/api'
-import { api, available, useShop } from './shop'
+import { api, demo, available, useShop } from './shop'
 import { money, errorText } from './format'
 import PageHeader from './PageHeader.vue'
 import Grid from './Grid.vue'
@@ -30,7 +30,11 @@ const size = ref('')
 const quantity = ref(1)
 const index = ref(0)
 const photos = computed(() =>
-  product.value?.images.length ? product.value.images : product.value ? [product.value.image] : [],
+  product.value?.images.length
+    ? product.value.images
+    : product.value?.image
+      ? [product.value.image]
+      : [],
 )
 const skus = computed(() => product.value?.skus || [])
 const colors = computed(() => [...new Set(skus.value.map((s) => s.color))])
@@ -44,7 +48,7 @@ const related = computed(() =>
 )
 function delivery(p: MallProduct) {
   const freight = p.postage === 'free' ? '快递包邮' : '运费以结算为准'
-  if (['online', 'cloud'].includes(p.storeId)) return freight + ' · 仅支持快递配送'
+  if (demo && ['online', 'cloud'].includes(p.storeId)) return freight + ' · 仅支持快递配送'
   return p.delivery === 'pickup' ? '仅支持到店自提' : freight + ' · 支持到店自提'
 }
 function preview(list: string[], start: number) {
@@ -82,7 +86,10 @@ async function confirm() {
   adding.value = true
   const direct = dialog.value !== 'cart'
   try {
-    const row = await shop.add(p, sku.id, quantity.value)
+    const row =
+      direct && !demo && shop.online
+        ? { cartid: '-1', productId: p.id, skuId: sku.id, quantity: quantity.value }
+        : await shop.add(p, sku.id, quantity.value)
     if (!row) return
     if (direct) {
       shop.checkout([row], false)
@@ -108,13 +115,21 @@ async function confirm() {
     <template v-else>
       <section class="overview">
         <div class="gallery">
-          <VanSwipe :show-indicators="false" :loop="photos.length > 1" @change="index = $event">
+          <VanSwipe
+            v-if="photos.length"
+            :show-indicators="false"
+            :loop="photos.length > 1"
+            @change="index = $event"
+          >
             <VanSwipeItem v-for="(src, i) in photos" :key="i">
               <button :aria-label="'放大商品图 ' + (i + 1)" @click="preview(photos, i)">
                 <img :src="src" :alt="product.name" />
               </button>
             </VanSwipeItem>
           </VanSwipe>
+          <div v-else class="missing-photo muted">
+            <ShoppingBag :size="40" :stroke-width="1" />暂无商品图
+          </div>
           <small v-if="photos.length > 1">{{ index + 1 }} / {{ photos.length }}</small>
         </div>
         <div class="intro">
@@ -194,7 +209,7 @@ async function confirm() {
           <button class="icon" aria-label="关闭" @click="dialog = ''"><X :size="21" /></button>
         </header>
         <div class="row summary">
-          <img :src="product.image" :alt="product.name" />
+          <img v-if="product.image" :src="product.image" :alt="product.name" />
           <div>
             <p>{{ product.name }}</p>
             <strong class="price">{{ money(product.price) }}</strong>
@@ -248,6 +263,12 @@ async function confirm() {
   position: relative;
   background: var(--oat);
   min-width: 0;
+}
+.missing-photo {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 42px 0;
 }
 .gallery button {
   display: block;

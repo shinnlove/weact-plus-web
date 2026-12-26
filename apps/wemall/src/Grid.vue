@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Heart } from '@lucide/vue'
+import { Heart, ShoppingBag } from '@lucide/vue'
 import type { MallProduct } from '@weact/api'
 import { money } from './format'
 import { available, productPath, useShop } from './shop'
@@ -17,7 +17,15 @@ function badge(item: MallProduct) {
     <article v-for="(item, i) in products" :key="item.id" :data-product-id="item.id">
       <RouterLink :to="productPath(item.id)" :aria-label="item.name">
         <figure>
-          <img :src="item.image" :alt="item.name" :loading="i < 4 ? 'eager' : 'lazy'" />
+          <img
+            v-if="item.image"
+            :src="item.image"
+            :alt="item.name"
+            :loading="i < 4 ? 'eager' : 'lazy'"
+          />
+          <div v-else class="missing-photo muted">
+            <ShoppingBag :size="32" :stroke-width="1" />暂无商品图
+          </div>
           <span v-if="!available(item)" class="out">已售罄</span>
           <span v-else-if="badge(item)" class="flag">{{ badge(item) }}</span>
         </figure>
@@ -55,6 +63,13 @@ figure {
   overflow: hidden;
   aspect-ratio: 4/5;
   background: var(--oat);
+}
+.missing-photo {
+  height: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
 }
 figure img {
   object-fit: contain;

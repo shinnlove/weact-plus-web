@@ -63,14 +63,15 @@ async function submit(claim: boolean) {
       if (!(now.value >= claimTime.value)) return
       try {
         await showConfirmDialog({
-          title: '申领退款',
-          message:
-            (demo ? '将关闭整笔订单，模拟退回 ' : '确认申请全额退款并关闭整笔订单？退款金额为 ') +
-            money(paidAmount) +
-            '。' +
-            (props.order.coupon ? '已用券不自动退还。' : '') +
-            (demo ? '不会发生真实资金变动。' : '到账时间以支付渠道为准。'),
-          confirmButtonText: '确认申领',
+          title: demo ? '申领退款' : '催办退款申请',
+          message: demo
+            ? '将关闭整笔订单，模拟退回 ' +
+              money(paidAmount) +
+              '。' +
+              (props.order.coupon ? '已用券不自动退还。' : '') +
+              '不会发生真实资金变动。'
+            : '申请已满 72 小时。催办后仍需商家审核，催办不会直接退款。',
+          confirmButtonText: demo ? '确认申领' : '确认催办',
         })
       } catch {
         return
@@ -81,7 +82,7 @@ async function submit(claim: boolean) {
       : await api.applyRefund(id, { version, reason: reason.value.trim() })
     open.value = false
     emit('saved', saved)
-    showToast(claim ? (demo ? '模拟退款成功' : '已提交申领') : '已提交退款申请')
+    showToast(claim ? (demo ? '模拟退款成功' : '已催办退款申请') : '已提交退款申请')
     if (saved.refund?.restocked) void shop.refresh().catch(() => showToast('库存暂未刷新'))
   } catch (e) {
     if (!claim && (e as { status?: number })?.status !== 409) {
@@ -112,7 +113,7 @@ async function submit(claim: boolean) {
       <div class="record">
         <div class="split">
           <b>{{ refund.source === 'customer' ? '您提交了退款申请' : '商家发起退单' }}</b>
-          <time class="muted">{{ time(refund.appliedAt) }}</time>
+          <time v-if="refund.appliedAt" class="muted">{{ time(refund.appliedAt) }}</time>
         </div>
         <p class="muted">{{ refund.reason }}</p>
       </div>
@@ -128,6 +129,11 @@ async function submit(claim: boolean) {
           <time v-if="refund.resolvedAt" class="muted">{{ time(refund.resolvedAt) }}</time>
         </div>
         <p v-if="refund.status === 'rejected'" class="muted">{{ refund.rejectionReason }}</p>
+        <p v-else-if="!demo" class="muted">
+          <template v-if="order.status === 'refunded'">整笔订单已关闭。</template>
+          <template v-else>累计退差价 {{ money(refund.amount || 0) }}，原订单继续履约。</template>
+          全额退款确认并完成权益回补后返券，部分退款不返券。
+        </p>
         <p v-else class="muted">
           整笔订单已关闭。{{ order.coupon ? '已用券不自动退还。' : ''
           }}{{ demo ? '本次为模拟退款。' : '' }}
@@ -140,15 +146,21 @@ async function submit(claim: boolean) {
         <p class="row muted">
           <Clock3 :size="16" />
           <span v-if="now < claimTime"
-            >等待商家审核。申请满 72 小时仍未处理，可于 {{ deadline(claimTime) }} 起申领退款。</span
+            >等待商家审核。申请满 72 小时仍未处理，可于 {{ deadline(claimTime) }} 起{{
+              demo ? '申领退款' : '催办'
+            }}。</span
           >
-          <span v-else>商家已满 72 小时未处理，您可申领全额退款。</span>
+          <span v-else
+            >商家已满 72 小时未处理，{{ demo ? '您可申领全额退款。' : '可以催办，仍须商家审核。' }}</span
+          >
         </p>
         <button v-if="now >= claimTime" class="button" :disabled="busy" @click="submit(true)">
-          申领退款
+          {{ demo ? '申领退款' : '催办退款' }}
         </button>
       </template>
-      <p v-else class="muted">等待商家审核，处理结果将在这里更新。</p>
+      <p v-else class="muted">
+        {{ !demo && refund.source === 'customer' ? '已催办。' : '' }}等待商家审核，处理结果将在这里更新。
+      </p>
     </template>
     <p v-if="order.status === 'completed'" class="muted">
       {{
@@ -180,7 +192,10 @@ async function submit(claim: boolean) {
       </div>
       <p class="muted">
         此申请涉及整笔订单。请与商家协商退款金额{{ order.status !== 'paid' ? '及退货方式' : '' }}。
-        {{ order.coupon ? '已用券不自动退还。' : '' }}{{ demo ? '演示环境仅模拟退款。' : '' }}
+        <template v-if="demo"
+          >{{ order.coupon ? '已用券不自动退还。' : '' }}演示环境仅模拟退款。</template
+        >
+        <template v-else>商家可审批退差价。全额退款确认并完成权益回补后返券，部分退款不返券。</template>
       </p>
       <label>
         <span class="split"

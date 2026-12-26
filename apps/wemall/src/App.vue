@@ -3,7 +3,8 @@ import { watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { House, LayoutGrid, ShoppingBag, UserRound, X, Check, Store } from '@lucide/vue'
 import { Popup as VanPopup } from 'vant'
-import { useShop } from './shop'
+import { shopLink } from './live/context'
+import { demo, useShop } from './shop'
 import Notice from './Notice.vue'
 import GuidePicker from './GuidePicker.vue'
 
@@ -78,7 +79,8 @@ watch(
         <Store :size="19" /><span class="stretch">{{ store.name }}</span
         ><Check v-if="shop.storeId === store.id" :size="19" />
       </button>
-      <RouterLink class="pick row" :to="{ path: '/stores', query: { eid: route.query.eid } }"
+      <a v-if="!demo" class="pick row" :href="shopLink()"><Store :size="19" /> 查看所有实体门店与地址</a>
+      <RouterLink v-else class="pick row" :to="{ path: '/stores', query: { eid: route.query.eid } }"
         ><Store :size="19" /> 查看所有实体门店与地址</RouterLink
       >
       <p v-if="shop.failure" class="failure">{{ shop.failure }}</p>

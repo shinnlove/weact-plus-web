@@ -17,11 +17,15 @@ import {
   Truck,
   PackageCheck,
 } from '@lucide/vue'
-import { useShop } from './shop'
+import { memberPage, logout } from './live/context'
+import { showToast } from 'vant'
+import { errorText } from './format'
+import { demo, useShop } from './shop'
 import { useMember } from './useMember'
 import MemberCard from './MemberCard.vue'
 const shop = useShop()
-const { center, loading, failure, reload } = useMember()
+const { center, loading, failure, reload } = useMember(demo)
+const signOut = () => logout().catch((e) => showToast(errorText(e)))
 const statuses = [
   { status: 'unpaid', title: '待付款', icon: Wallet },
   { status: 'paid', title: '待发货', icon: Package },
@@ -33,7 +37,12 @@ const statuses = [
   <main class="screen narrow">
     <header>
       <div class="split">
-        <RouterLink to="/profile" class="row stretch" aria-label="个人资料">
+        <a v-if="!demo" class="row stretch" :href="memberPage()"
+          ><UserRound :size="21" />
+          <h1 class="display clamp">会员中心</h1>
+          <ChevronRight :size="14"
+        /></a>
+        <RouterLink v-else to="/profile" class="row stretch" aria-label="个人资料">
           <UserRound :size="21" />
           <h1 class="display clamp">
             {{ center?.member.nickname || center?.member.name || '我的素川' }}
@@ -47,7 +56,7 @@ const statuses = [
       <RouterLink v-if="center" to="/points" aria-label="会员卡与积分明细">
         <MemberCard :center="center" compact />
       </RouterLink>
-      <div v-else class="split muted" role="status">
+      <div v-else-if="demo" class="split muted" role="status">
         {{ failure || '正在读取会员卡…' }}
         <button v-if="failure" class="button small outline" :disabled="loading" @click="reload">
           重试
@@ -69,17 +78,20 @@ const statuses = [
       </div>
     </section>
     <section class="panel settings">
-      <RouterLink class="row" to="/profile">
+      <RouterLink v-if="demo" class="row" to="/profile">
         <UserRound :size="19" /><span class="stretch">编辑个人资料</span><ChevronRight :size="16" />
       </RouterLink>
-      <RouterLink class="row" to="/support"
+      <RouterLink v-if="demo" class="row" to="/support"
         ><Headset :size="19" /><span class="stretch">在线客服</span><ChevronRight :size="16"
       /></RouterLink>
       <RouterLink class="row" to="/orders?status=awaiting_review">
         <Star :size="19" /><span class="stretch">待评价</span><ChevronRight :size="16" />
       </RouterLink>
-      <RouterLink class="row" to="/gifts">
+      <RouterLink v-if="demo" class="row" to="/gifts">
         <PartyPopper :size="19" /><span class="stretch">礼品活动</span><ChevronRight :size="16" />
+      </RouterLink>
+      <RouterLink v-if="!demo" class="row" to="/points?tab=offers">
+        <Gift :size="19" /><span class="stretch">积分换购</span><ChevronRight :size="16" />
       </RouterLink>
       <RouterLink class="row" to="/redemptions">
         <Gift :size="19" /><span class="stretch">积分兑换单</span><ChevronRight :size="16" />
@@ -102,6 +114,7 @@ const statuses = [
         <RotateCcw :size="19" /><span class="stretch">退款审核中</span><ChevronRight :size="16" />
       </RouterLink>
     </section>
+    <button v-if="!demo" class="button outline" @click="signOut">退出登录</button>
   </main>
 </template>
 <style scoped>

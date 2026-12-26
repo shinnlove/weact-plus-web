@@ -1,8 +1,8 @@
 import type { MallSelection, QuoteBody, Fees } from '@weact/api'
 export function quoteBody(s: MallSelection, useCouponId = s.couponId): QuoteBody {
-  const items = s.items.map(({ cartid, quantity }) => {
+  const items = s.items.map(({ cartid, quantity, productId, skuId }) => {
     if (!cartid) throw new Error('请从购物车重新选择商品')
-    return { cartid, amount: quantity }
+    return { cartid, amount: quantity, ...(cartid === '-1' ? { pid: productId, skuid: skuId } : {}) }
   })
   return {
     items,
