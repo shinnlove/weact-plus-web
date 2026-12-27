@@ -1,4 +1,5 @@
 import type { ImportRow, ProductBatch, ProductInput, StockReceipt, Profile } from '@weact/api'
+import { categoryRows } from './categories'
 import { branches, cloud, type Ledger, type StockedProduct } from './fixtures'
 import {
   fail,
@@ -82,6 +83,23 @@ export function batchProducts(db: Ledger, actor: Profile, data: ProductBatch) {
   const products = ids.map((id) => (data.type === 'restore' ? recycled(db, id) : lookup(db, id)))
   for (const p of products) {
     switch (data.type) {
+      case 'assign': {
+        if (!actor.permissions.includes('product:erp')) fail(403, '没有 ERP 归类权限')
+        const rows = categoryRows(db)
+        const category = rows.find((c) => c.id === data.categoryId)
+        if (
+          !category ||
+          category.kind !== (p.kind ?? 'apparel') ||
+          rows.some((c) => c.parentId === category.id) ||
+          !p.byStore[cloud]?.length
+        )
+          fail(400, '请选择同类商品及对应末级分类')
+        p.category = category.name
+        p.categoryId = category.id
+        p.categoryOrder = category.sortOrder
+        p.active = true
+        break
+      }
       case 'tag': {
         if (!['feature', 'preferential', 'new'].includes(data.tag) || typeof data.enabled !== 'boolean')
           fail(400, '标签或操作无效')

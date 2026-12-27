@@ -7,14 +7,19 @@ import 'element-plus/theme-chalk/el-message.css'
 import 'element-plus/theme-chalk/el-message-box.css'
 import 'element-plus/theme-chalk/el-loading.css'
 import './theme.css'
-import type { Scope } from '@weact/api'
+import type { Scope, MerchantApi } from '@weact/api'
 import { createSession } from './session'
 
-export async function start(scope: Scope, root: Component, pages: Record<string, Component>) {
+export async function start(
+  scope: Scope,
+  root: Component,
+  pages: Record<string, Component>,
+  extend?: (api: MerchantApi) => Partial<MerchantApi>,
+) {
   try {
     const pinia = createPinia()
     setActivePinia(pinia)
-    const session = await createSession(scope, pages)
+    const session = await createSession(scope, pages, extend)
     const app = createApp({
       render: () => h(ElConfigProvider, { locale: zhCn }, () => h(root, { session })),
     })

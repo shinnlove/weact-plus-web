@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { deleteProduct } from './catalog/productSource'
+import { editorProduct } from './catalog/productForm'
 import { visibleCategories } from '@weact/api'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -15,10 +17,21 @@ const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const route = useRoute()
 const router = useRouter()
 const canWrite = computed(() => props.profile.permissions.includes('product:write'))
+const canCreate = computed(
+  () =>
+    props.profile.permissions.includes('create') ||
+    (props.profile.permissions.includes('product:write') &&
+      !props.profile.permissions.includes('products')),
+)
+const managed = computed(() => props.profile.permissions.includes('products'))
 const canRecycle = computed(() => props.profile.permissions.includes('product:recycle'))
 const canImport = computed(() => props.profile.permissions.includes('product:import'))
 const canAuthorize = computed(() => props.profile.permissions.includes('product:authorize'))
-const canAllocate = computed(() => props.profile.permissions.includes('movement:create'))
+const canAllocate = computed(
+  () =>
+    props.profile.permissions.includes('movement:create') ||
+    props.profile.permissions.includes('inventory:dispatch'),
+)
 
 const products = ref<Product[]>([])
 const loading = ref(false)
@@ -160,10 +173,23 @@ const detailImages = computed(() => {
 const sold = computed(() => detail.value?.skus.reduce((n, sku) => n + (sku.sold ?? 0), 0) ?? 0)
 const editor = ref<{ product?: Product }>()
 const changingId = ref('')
+async function showDetail(item: Product) {
+  detail.value = item
+  if (!managed.value) return
+  const snapshot = detail.value
+  try {
+    const row = await editorProduct(item)
+    if (detail.value === snapshot) detail.value = row
+  } catch (e) {
+    if (detail.value === snapshot) ElMessage.warning('图文详情未加载。' + message(e))
+  }
+}
 function showLinkedProduct() {
   const id = route.query.productId
   if (typeof id !== 'string' || !id || loading.value || error.value) return
-  detail.value = products.value.find((p) => p.id === id)
+  const linked = products.value.find((p) => p.id === id)
+  if (linked) void showDetail(linked)
+  else detail.value = undefined
   if (!detail.value) {
     ElMessage.warning('未找到该商品，请刷新列表后重试')
     clearQuery('productId')
@@ -186,7 +212,20 @@ async function load() {
   }
   showLinkedProduct()
 }
-onMounted(load)
+onMounted(async () => {
+  if (route.path === '/create' && canCreate.value) editor.value = {}
+  if (route.path !== '/create' || managed.value) await load()
+})
+watch(
+  () => route.path,
+  (path) => {
+    if (path === '/create' && canCreate.value) editor.value = {}
+  },
+)
+function closeEditor() {
+  editor.value = undefined
+  if (route.path === '/create') void router.replace(managed.value ? '/products' : '/dashboard')
+}
 
 function applyProduct(product: Product) {
   const index = products.value.findIndex((p) => p.id === product.id)
@@ -201,6 +240,29 @@ function applyProduct(product: Product) {
 }
 function allocate(product: Product) {
   if (canAllocate.value) void router.push({ path: '/allocate', query: { productId: product.id } })
+}
+async function removeItem(item: Product) {
+  if (!managed.value || !canWrite.value || changingId.value) return
+  if (
+    !(await ElMessageBox.confirm(
+      '将删除「' + item.name + '」及其规格和图片。删除后无法从此页面恢复。',
+      '确认删除商品',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
+    )
+      .then(() => true)
+      .catch(() => false))
+  )
+    return
+  changingId.value = item.id
+  try {
+    await deleteProduct(item.id)
+    await load()
+    ElMessage.success('商品已删除')
+  } catch (e) {
+    ElMessage.error(message(e))
+  } finally {
+    changingId.value = ''
+  }
 }
 async function toggleActive(product: Product) {
   if (!canWrite.value || changingId.value) return
@@ -225,7 +287,13 @@ async function toggleActive(product: Product) {
   }
 }
 
-const demoLinks = __WEACT_BACKEND__ !== 'api'
+async function editItem(item: Product) {
+  try {
+    editor.value = { product: managed.value ? await editorProduct(item) : item }
+  } catch (e) {
+    ElMessage.error(message(e))
+  }
+}
 const linkProduct = ref<Product>()
 const authorizing = ref<Product[]>([])
 function openAuthorization(product: Product) {
@@ -308,9 +376,14 @@ function exportCsv() {
     <header class="page-head">
       <div class="title">
         <h1>商品列表</h1>
-        <p>全品牌商品与云总库库存</p>
+        <p>{{ managed ? '全品牌商品与线上库存' : '全品牌商品与云总库库存' }}</p>
       </div>
       <div class="actions">
+        <el-button
+          v-if="profile.permissions.includes('category:write')"
+          @click="router.push('/categories')"
+          >商品分类</el-button
+        >
         <el-button v-if="canImport" @click="router.push('/import')"
           ><Upload :size="16" />批量导入</el-button
         >
@@ -319,7 +392,7 @@ function exportCsv() {
             selection.length ? '导出选中 (' + selection.length + ')' : '导出 CSV'
           }}
         </el-button>
-        <el-button v-if="canWrite" type="primary" :disabled="loading || !!error" @click="editor = {}">
+        <el-button v-if="canCreate" type="primary" :disabled="loading || !!error" @click="editor = {}">
           <Plus :size="16" />新增商品
         </el-button>
       </div>
@@ -395,9 +468,9 @@ function exportCsv() {
           <el-table-column label="商品 / 货号" min-width="202">
             <template #default="{ row }">
               <div class="product-identity">
-                <img :src="row.image" alt="" />
+                <img v-if="row.image" :src="row.image" alt="" />
                 <div class="labelled-product">
-                  <button class="product-link" @click="detail = row">
+                  <button class="product-link" @click="showDetail(row)">
                     <strong>{{ row.name }}</strong><small>{{ row.code }}</small>
                   </button>
                   <div v-if="row.tags.length" class="marks">
@@ -427,7 +500,7 @@ function exportCsv() {
           <el-table-column label="云库可用" min-width="108">
             <template #default="{ row }">
               <b :class="{ low: lowSkus(row).length }">{{ totalStock(row).toLocaleString() }}</b>
-              <button v-if="lowSkus(row).length" class="low-link" @click="detail = row">
+              <button v-if="lowSkus(row).length" class="low-link" @click="showDetail(row)">
                 {{ lowSkus(row).length }} 个规格预警
               </button>
             </template>
@@ -459,10 +532,10 @@ function exportCsv() {
                   type="primary"
                   link
                   :disabled="changingId === row.id"
-                  @click="editor = { product: row }"
+                  @click="editItem(row)"
                   >编辑</el-button
                 >
-                <el-button v-else type="primary" link @click="detail = row">详情</el-button>
+                <el-button v-else type="primary" link @click="showDetail(row)">详情</el-button>
                 <el-button v-if="canAllocate" type="primary" link @click="allocate(row)">分拨</el-button>
                 <el-dropdown
                   v-if="canWrite || canAuthorize || canRecycle"
@@ -474,10 +547,10 @@ function exportCsv() {
                   /></el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item v-if="demoLinks" @click="linkProduct = row"
-                        >商品链接与二维码</el-dropdown-item
+                      <el-dropdown-item @click="linkProduct = row">商品链接与二维码</el-dropdown-item>
+                      <el-dropdown-item v-if="canWrite" @click="showDetail(row)"
+                        >商品详情</el-dropdown-item
                       >
-                      <el-dropdown-item v-if="canWrite" @click="detail = row">商品详情</el-dropdown-item>
                       <el-dropdown-item v-if="canWrite" @click="batch('tag', [row])"
                         >商品标签</el-dropdown-item
                       >
@@ -495,6 +568,9 @@ function exportCsv() {
                       >
                         {{ row.active ? '下架' : '上架' }}
                       </el-dropdown-item>
+                      <el-dropdown-item v-if="managed && canWrite" @click="removeItem(row)"
+                        ><span class="danger">删除商品</span></el-dropdown-item
+                      >
                       <el-dropdown-item v-if="canRecycle" @click="batch('recycle', [row])">
                         <span class="danger">移入回收站</span>
                       </el-dropdown-item>
@@ -631,8 +707,8 @@ function exportCsv() {
       </template>
       <template #footer>
         <div v-if="detail" class="actions">
-          <el-button v-if="demoLinks" @click="linkProduct = detail">商品链接与二维码</el-button>
-          <el-button v-if="canWrite" @click="editor = { product: detail }">编辑商品</el-button>
+          <el-button @click="linkProduct = detail">商品链接与二维码</el-button>
+          <el-button v-if="canWrite" @click="editItem(detail)">编辑商品</el-button>
           <el-button v-if="canAuthorize" @click="openAuthorization(detail)">授权分店</el-button>
           <el-button v-if="canAllocate" type="primary" @click="allocate(detail)">分拨库存</el-button>
         </div>
@@ -646,20 +722,16 @@ function exportCsv() {
       @close="authorizing = []"
       @saved="authorizationSaved"
     />
-    <ProductLinks
-      v-if="linkProduct && demoLinks"
-      :product="linkProduct"
-      @close="linkProduct = undefined"
-    />
+    <ProductLinks v-if="linkProduct" :product="linkProduct" @close="linkProduct = undefined" />
 
     <ProductEditor
-      v-if="canWrite && editor"
+      v-if="(canWrite || canCreate) && editor"
       :api="api"
       :can-exchange="profile.permissions.includes('member:points')"
       :product="editor.product"
       :products="products"
       @saved="applyProduct"
-      @close="editor = undefined"
+      @close="closeEditor"
     />
   </section>
 </template>

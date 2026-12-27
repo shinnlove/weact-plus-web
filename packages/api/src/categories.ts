@@ -7,6 +7,7 @@ export interface CategoryDraft {
   sortOrder: number
   parentId?: string
   icon?: string
+  paused?: boolean
   /** 新增首个子类时确认移动的原上级商品数。 */
   moveProducts?: number
 }

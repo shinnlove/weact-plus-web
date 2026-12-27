@@ -1,120 +1,41 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { ArrowRight, Minus, Package, Plus, Store as Shop, Warehouse } from '@lucide/vue'
-import type { MerchantApi, Product, Profile, Store } from '@weact/api'
+import type { MerchantApi, Profile } from '@weact/api'
+import StockQuery from '@weact/ui/StockQuery.vue'
+import { useStock } from '@weact/ui/useStock'
+import StockGrant from './StockGrant.vue'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
-const route = useRoute()
 const router = useRouter()
-const canCreate = computed(() => props.profile.permissions.includes('movement:create'))
-const products = ref<Product[]>([])
-const stores = ref<Store[]>([])
-const productId = ref('')
-const targetId = ref('')
-const quantities = ref<Record<string, string>>({})
-const note = ref('')
-const loading = ref(false)
-const submitting = ref(false)
-const loadError = ref('')
-const submitError = ref('')
-const submittedId = ref('')
-
-const product = computed(() => products.value.find((p) => p.id === productId.value))
-const targets = computed(() =>
-  stores.value.filter((store) => product.value?.authorizedStoreIds?.includes(store.id)),
-)
-const target = computed(() => targets.value.find((store) => store.id === targetId.value))
-
-function selectProduct(id: string) {
-  if (id === productId.value) return
-  productId.value = id
-  targetId.value = ''
-  quantities.value = {}
-  note.value = ''
-  submitError.value = ''
-}
-
-function followQuery() {
-  const id = route.query.productId
-  selectProduct(typeof id === 'string' && id ? id : (products.value[0]?.id ?? ''))
-}
-watch(() => route.query.productId, followQuery)
-function changeProduct(id: string) {
-  selectProduct(id)
-  void router.replace({ query: { ...route.query, productId: id } })
-}
-
-async function load() {
-  if (!canCreate.value || loading.value) return
-  loading.value = true
-  loadError.value = ''
-  try {
-    const [catalog, branches] = await Promise.all([props.api.products(), props.api.stores()])
-    products.value = catalog
-    stores.value = branches
-    followQuery()
-    if (!target.value) targetId.value = ''
-  } catch (error) {
-    loadError.value = error instanceof Error ? error.message : '商品和门店加载失败，请重试'
-  } finally {
-    loading.value = false
-  }
-}
-onMounted(load)
-
-// 保留输入原文，不将小数或超库存的输入静默修正成另一笔分拨数量。
-const rows = computed(() =>
-  (product.value?.skus ?? []).map((sku) => {
-    const raw = quantities.value[sku.id]?.trim() || '0'
-    const quantity = Number(raw)
-    const valid = /^\d+$/.test(raw) && Number.isSafeInteger(quantity) && quantity <= sku.stock
-    return { sku, quantity, valid }
-  }),
-)
-const invalid = computed(() => rows.value.some((row) => !row.valid))
-const lines = computed(() =>
-  rows.value
-    .filter((row) => row.valid && row.quantity > 0)
-    .map((row) => ({ skuId: row.sku.id, quantity: row.quantity })),
-)
-const total = computed(() => lines.value.reduce((sum, line) => sum + line.quantity, 0))
-const ready = computed(
-  () =>
-    canCreate.value &&
-    !!target.value &&
-    !invalid.value &&
-    total.value > 0 &&
-    !loading.value &&
-    !submitting.value &&
-    !submittedId.value,
-)
-function selectNumber(event: FocusEvent) {
-  if (event.target instanceof HTMLInputElement) event.target.select()
-}
-
-async function submit() {
-  if (!ready.value || !product.value || !target.value) return
-  submitting.value = true
-  submitError.value = ''
-  try {
-    const saved = await props.api.move({
-      productId: product.value.id,
-      targetId: target.value.id,
-      lines: lines.value,
-      note: note.value.trim(),
-    })
-    submittedId.value = saved.id
-    ElMessage.success('分拨单已提交，等待分店收货')
-    if (route.path === '/allocate') await router.replace({ path: '/movements', query: { id: saved.id } })
-  } catch (error) {
-    if (!submittedId.value)
-      submitError.value = error instanceof Error ? error.message : '提交失败，请核对单据'
-  } finally {
-    submitting.value = false
-  }
-}
+const {
+  stock,
+  products,
+  product,
+  targetId,
+  targets,
+  quantities,
+  note,
+  rows,
+  invalid,
+  lines,
+  total,
+  ready,
+  term,
+  page,
+  more,
+  receipts,
+  loading,
+  submitting,
+  loadError,
+  submitError,
+  load,
+  changeProduct,
+  selectNumber,
+  submit,
+  accepts,
+  back,
+} = useStock(props)
 </script>
 
 <template>
@@ -124,26 +45,53 @@ async function submit() {
         <h1>向分店分拨库存</h1>
         <p>云库分拨</p>
       </div>
-      <el-button :disabled="submitting" @click="router.push('/products')">返回商品列表</el-button>
+      <div>
+        <el-button :disabled="submitting" @click="router.push('/movements')">单据记录</el-button>
+        <el-button :disabled="submitting" @click="router.push(back)">{{
+          back === '/products' ? '返回商品列表' : '返回工作台'
+        }}</el-button>
+      </div>
     </header>
 
-    <el-alert v-if="!canCreate" type="warning" :closable="false" title="当前账号没有云库分拨权限" />
-    <el-skeleton v-else-if="loading" class="panel" :rows="6" animated />
+    <StockQuery
+      :page="page"
+      :term="term"
+      :more="more"
+      :busy="loading || submitting"
+      @load="load"
+      @refresh="load()"
+    />
+    <el-skeleton v-if="loading" class="panel" :rows="6" animated />
     <div v-else-if="loadError" class="panel notice">
-      {{ loadError }} <el-button @click="load">重新加载</el-button>
+      {{ loadError }} <el-button @click="load()">重新加载</el-button>
     </div>
     <el-empty
       v-else-if="!products.length"
       class="panel"
-      description="暂无商品，请先在商品列表添加商品"
+      :description="term ? '未找到匹配的商品，请重新查询' : '暂无商品，请先在商品列表添加商品'"
     />
-    <div v-else-if="submittedId" class="panel notice">
+    <div v-else-if="receipts.length" class="panel notice">
       分拨单已提交
-      <router-link :to="{ path: '/movements', query: { id: submittedId } }">查看分拨单</router-link>
+      <router-link
+        v-for="receipt in receipts"
+        :key="receipt.id"
+        :to="{ path: '/movements', query: { id: receipt.id } }"
+        >{{ receipt.id }}</router-link
+      >
     </div>
     <template v-else>
       <section class="panel">
-        <h2>分拨范围</h2>
+        <div class="scope">
+          <h2>分拨范围</h2>
+          <StockGrant
+            v-if="stock.canGrant && product"
+            :key="product.id"
+            :api="api"
+            :product="product"
+            :disabled="submitting"
+            @saved="load()"
+          />
+        </div>
         <div class="range">
           <div>
             <label for="allocate-product">分拨商品</label>
@@ -165,7 +113,7 @@ async function submit() {
           </div>
           <div>
             <span class="field-label">来源仓库</span>
-            <div class="warehouse"><Warehouse :size="17" />{{ profile.storeName }}</div>
+            <div class="warehouse"><Warehouse :size="17" />{{ profile.storeName || '云总库' }}</div>
           </div>
           <ArrowRight class="arrow" :size="18" />
           <div>
@@ -188,18 +136,19 @@ async function submit() {
           </div>
         </div>
         <div v-if="!product" class="notice">未找到指定商品，请重新选择。</div>
-        <div v-else-if="!targets.length" class="notice">
+        <div v-else-if="!stock.canCreate" class="notice">当前账号可查询库存，未开通分拨权限。</div>
+        <div v-else-if="!targets.length && rows.some((r) => r.sku.stock > 0)" class="notice">
           该商品尚未授权给任何可接收的分店。
-          <router-link to="/products">前往商品列表管理销售授权</router-link>
+          <router-link v-if="back === '/products'" to="/products">前往商品列表管理销售授权</router-link>
         </div>
       </section>
 
       <template v-if="product">
         <section class="panel inventory">
           <div class="product">
-            <el-image :src="product.image" fit="cover" :alt="product.name">
-              <template #error><Package :size="22" /></template>
-            </el-image>
+            <el-image v-if="product.image" :src="product.image" fit="cover" :alt="product.name">
+              <template #error><Package :size="22" /></template> </el-image
+            ><Package v-else :size="22" />
             <div>
               <h2>{{ product.name }}</h2>
               <small>{{ product.code }}</small>
@@ -213,6 +162,8 @@ async function submit() {
                   <th>规格编码</th>
                   <th>颜色 / 尺码</th>
                   <th>云库可用</th>
+                  <th>待收</th>
+                  <th>已发在途</th>
                   <th>分拨数量</th>
                   <th>分拨后可用</th>
                 </tr>
@@ -223,9 +174,16 @@ async function submit() {
                   :key="sku.id"
                   :class="{ chosen: valid && quantity > 0 }"
                 >
-                  <td>{{ sku.id }}</td>
+                  <td>
+                    {{ sku.id
+                    }}<small v-if="sku.separate !== undefined">{{
+                      sku.separate ? '独立云库' : '共享库存'
+                    }}</small>
+                  </td>
                   <td>{{ sku.color }} / {{ sku.size }}</td>
                   <td>{{ sku.stock }}</td>
+                  <td>{{ sku.transit }}</td>
+                  <td>{{ sku.outbound }}</td>
                   <td>
                     <div class="counter" :class="{ invalid: !valid }">
                       <button
@@ -242,19 +200,30 @@ async function submit() {
                         placeholder="0"
                         :aria-label="sku.id + ' 分拨数量'"
                         :aria-invalid="!valid"
-                        :disabled="submitting || !targets.length || (!sku.stock && valid)"
+                        :disabled="
+                          submitting ||
+                          !targets.length ||
+                          ((!accepts(sku.id) || sku.stock <= 0) && valid)
+                        "
                         @focus="selectNumber"
                       />
                       <button
                         type="button"
-                        :disabled="!valid || quantity >= sku.stock || submitting || !targets.length"
+                        :disabled="
+                          !valid ||
+                          !accepts(sku.id) ||
+                          quantity >= sku.stock ||
+                          submitting ||
+                          !targets.length
+                        "
                         :aria-label="'增加 ' + sku.id"
                         @click="quantities[sku.id] = String(quantity + 1)"
                       >
                         <Plus :size="14" />
                       </button>
                     </div>
-                    <small v-if="!valid" class="error">请输入 0 至 {{ sku.stock }} 的整数</small>
+                    <small v-if="!accepts(sku.id)" class="error">所选门店无此规格货位</small>
+                    <small v-else-if="!valid" class="error">请输入 0 至 {{ sku.stock }} 的整数</small>
                   </td>
                   <td>{{ valid ? sku.stock - quantity : '—' }}</td>
                 </tr>
@@ -263,8 +232,8 @@ async function submit() {
           </div>
           <div v-if="!rows.some((r) => r.sku.stock > 0)" class="notice">当前商品没有可分拨库存。</div>
         </section>
-        <section class="panel summary">
-          <div>
+        <section v-if="stock.canCreate" class="panel summary">
+          <div v-if="stock.allowsNote">
             <label for="allocate-note">分拨备注</label>
             <el-input
               id="allocate-note"
@@ -278,12 +247,13 @@ async function submit() {
               placeholder="选填，例如补货原因或签收注意事项"
             />
           </div>
+          <div v-else>每个规格单独生成一张分拨单。</div>
           <div class="confirm">
             <strong aria-live="polite">{{
               invalid ? '请检查分拨数量' : '共 ' + lines.length + ' 个规格，合计 ' + total + ' 件'
             }}</strong>
             <div>
-              <el-button :disabled="submitting" @click="router.push('/products')">取消</el-button>
+              <el-button :disabled="submitting" @click="router.push(back)">取消</el-button>
               <el-button type="primary" :loading="submitting" :disabled="!ready" @click="submit"
                 >提交分拨</el-button
               >
@@ -294,7 +264,7 @@ async function submit() {
         <div v-if="submitError" class="panel notice" role="alert">
           <span class="error">{{ submitError }}</span>
           <router-link to="/movements">核对单据</router-link>
-          <el-button :disabled="submitting" @click="load">刷新库存</el-button>
+          <el-button :disabled="submitting" @click="load()">刷新库存</el-button>
         </div>
       </template>
     </template>
@@ -302,6 +272,11 @@ async function submit() {
 </template>
 
 <style scoped>
+.scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 .panel {
   padding: 22px 24px;
   margin-bottom: 18px;

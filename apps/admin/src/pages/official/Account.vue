@@ -1,12 +1,31 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, defineAsyncComponent } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import AuthorizationStatus from './AuthorizationStatus.vue'
+import MerchantSettings from '../payments/MerchantSettings.vue'
 import OpenAuthorization from './OpenAuthorization.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { MerchantApi, Profile } from '@weact/api'
 import { choosePicture, duplicate, stamp, useOfficial, validUrl } from './model'
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const { data, save, busy, ready, error, reload } = useOfficial(props.api, props.profile)
-const tabs = ['企业资料', '绑定公众号', '开放平台授权', '微信支付 V2', '微信支付 V3']
+const Replies =
+  __WEACT_BACKEND__ !== 'api' ? defineAsyncComponent(() => import('./Official.vue')) : undefined
+const route = useRoute()
+const router = useRouter()
+const binding = props.profile.permissions.includes('wechat:binding')
+const payments = props.profile.permissions.includes('payment:settings')
+const managed = binding || payments
+const tabs = managed
+  ? [...(binding ? ['开放平台授权'] : []), ...(payments ? ['支付签约设置'] : [])]
+  : ['企业资料', '绑定公众号', '开放平台授权', '微信支付 V2', '微信支付 V3']
+function select(index: number) {
+  if (!managed) tab.value = index
+  else void router.push(tabs[index] === '开放平台授权' ? '/official' : '/enterprise')
+}
+const activeTab = computed(() =>
+  managed ? tabs.indexOf(route.path === '/official' ? '开放平台授权' : '支付签约设置') : tab.value,
+)
 const tab = ref(0)
 const fields = {
   wechat: '微信账号 *',
@@ -111,8 +130,14 @@ async function savePay() {
 }
 </script>
 <template>
-  <section class="oa">
-    <div class="page-head">
+  <component
+    :is="Replies"
+    v-if="Replies && route.path === '/official' && !managed"
+    :api="api"
+    :profile="profile"
+  />
+  <section v-else class="oa">
+    <div v-if="!managed" class="page-head">
       <div>
         <h1>企业与公众号设置</h1>
         <small>仅使用虚构资料。演示不会连接微信、发起支付或读取真实凭据。</small>
@@ -120,19 +145,21 @@ async function savePay() {
       <el-button @click="reload()" :disabled="busy">重新读取</el-button>
     </div>
     <p v-if="error" role="alert" class="oa-error">{{ error }}</p>
-    <template v-if="ready">
+    <template v-if="ready || managed">
       <nav class="oa-launch">
         <button
           v-for="(label, i) in tabs"
           :key="i"
           :disabled="busy"
-          :class="{ active: tab === i }"
-          @click="tab = i"
+          :class="{ active: activeTab === i }"
+          @click="select(i)"
         >
           {{ label }}
         </button>
       </nav>
-      <div class="oa-split">
+      <AuthorizationStatus v-if="binding && route.path === '/official'" :profile="profile" />
+      <MerchantSettings v-else-if="payments && route.path === '/enterprise'" :profile="profile" />
+      <div v-else-if="!managed" class="oa-split">
         <aside class="oa-panel">
           <div class="oa-cover">
             <img v-if="data.info.rect" :src="data.info.rect" alt="横版标志" /><strong>{{

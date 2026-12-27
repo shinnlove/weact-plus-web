@@ -51,7 +51,7 @@ export function useOffice<T extends object>(
   const reload = () => run()
   const save = (modify: (draft: T) => void) => run(modify)
   onMounted(() => {
-    void reload()
+    if (__WEACT_BACKEND__ !== 'api') void reload()
   })
   return { data, busy, ready, error, save, reload }
 }

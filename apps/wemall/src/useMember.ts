@@ -3,7 +3,7 @@ import type { MemberCenter } from '@weact/api'
 import { api } from './shop'
 import { errorText } from './format'
 
-export function useMember(enabled = true) {
+export function useMember(enabled = true, read = () => api.memberCenter()) {
   const center = ref<MemberCenter>()
   const loading = ref(false)
   const failure = ref('')
@@ -12,7 +12,7 @@ export function useMember(enabled = true) {
     loading.value = true
     failure.value = ''
     try {
-      center.value = await api.memberCenter()
+      center.value = await read()
     } catch (e) {
       failure.value = errorText(e)
     } finally {

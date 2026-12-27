@@ -1,4 +1,5 @@
 import { computed, onMounted, ref, watch } from 'vue'
+import { officeOrders, type DeskOrder } from './officeOrders'
 import { useRoute, useRouter } from 'vue-router'
 import { merchantMatches, type MerchantOrderHit } from '@weact/api'
 import {
@@ -30,7 +31,9 @@ export const statusTone = {
   refund_pending: 'warning',
   refunded: 'info',
 } as const
-export function actionLabel(action: ActionType, order: Order) {
+export function actionLabel(action: ActionType, order: DeskOrder) {
+  if (order.summary && action === 'logistics') return '补录运单'
+  if (order.summary && action === 'ship') return '录入运单'
   return {
     accept: '接单',
     pickup: '确认自提',
@@ -43,9 +46,11 @@ export function actionLabel(action: ActionType, order: Order) {
   }[action]
 }
 export const orderCurrency = (value: number) =>
-  '¥ ' + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  !Number.isFinite(value)
+    ? '—'
+    : '¥ ' + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 export const orderTime = (value: string) =>
-  new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
+  !value ? '—' : new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
 // 日期选择器读取浏览器本地的年月日，先换算到上海营业日。
 const dayAt = (offset: number) =>
   new Date(orderTime(new Date(Date.now() - offset * 86400000).toISOString()).slice(0, 10) + 'T12:00:00')
@@ -58,7 +63,10 @@ export const dateShortcuts = [
 export const failureText = (error: unknown) =>
   error instanceof Error ? error.message : '操作未完成，请稍后重试'
 
-export function orderState(order: Order) {
+export function orderState(order: DeskOrder) {
+  if (order.unverifiedStage) return '待核对'
+  if (order.summary && order.status === 'shipped') return '待签收'
+  if (order.summary && order.status === 'paid' && !order.accepted) return '待接单'
   if (order.deliveryMethod === 'pickup') {
     if (order.status === 'paid') return '待自提'
     if (order.status === 'shipped') return '已交付自提'
@@ -66,7 +74,8 @@ export function orderState(order: Order) {
   return statusText[order.status]
 }
 
-export function allowedActions(order: Order, profile: Profile, priorities: ActionType[]) {
+export function allowedActions(order: DeskOrder, profile: Profile, priorities: ActionType[]) {
+  if (order.summary) return order.actions
   if (!profile.permissions.includes('order:write')) return []
   return priorities.filter((type) => {
     const permission =
@@ -76,13 +85,13 @@ export function allowedActions(order: Order, profile: Profile, priorities: Actio
 }
 
 function csvCell(value: string | number) {
-  const raw = String(value)
+  const raw = typeof value === 'number' && !Number.isFinite(value) ? '' : String(value)
   const text = typeof value === 'string' && /^[\s\uFEFF]*[=+@\-＝＋－＠]/.test(raw) ? "'" + raw : raw
   return '"' + text.replace(/"/g, '""') + '"'
 }
 
 // 导出全部筛选结果，逐单保留应付、实付与退款状态，不能把待审核的金额视作已退款。
-export function downloadOrders(title: string, orders: Order[]) {
+export function downloadOrders(title: string, orders: DeskOrder[]) {
   if (!orders.length) return
   const rows = [
     [
@@ -161,12 +170,12 @@ export function downloadOrders(title: string, orders: Order[]) {
         order.rewardPoints ?? '',
         order.buyerNote || '',
         order.coupon?.name ?? '',
-        order.coupon?.amount ?? 0,
+        order.summary ? '' : (order.coupon?.amount ?? 0),
         order.refund
           ? { pending: '待审核', rejected: '已驳回', refunded: '已退款' }[order.refund.status]
           : '',
-        refund,
-        net,
+        order.summary ? '' : refund,
+        order.summary ? '' : net,
         order.customerPhone ?? '',
         reviewLabel(order),
       ]
@@ -191,7 +200,7 @@ export function useOrderList(
 ) {
   const route = useRoute()
   const router = useRouter()
-  const rows = ref<Order[]>([])
+  const rows = ref<DeskOrder[]>([])
   const archived = ref(false)
   const hidden = ref<string[]>([])
   const busy = ref(false)
@@ -203,22 +212,31 @@ export function useOrderList(
   const queryError = ref('')
   const period = ref<string[] | null>([])
   const status = ref('all')
-  const readable = computed(() => props.profile.permissions.includes('order:read'))
-  async function reload() {
+  const source = officeOrders(props.profile, props.api)
+  const readable = computed(() => source.readable)
+  const serverPage = ref(1)
+  const more = ref(false)
+  let applied = { ...emptyOrderFilters(), number: '' }
+  function reload() {
+    return readPage(serverPage.value)
+  }
+  function search() {
+    applied = { ...filters.value, number: term.value }
+    return readPage(1)
+  }
+  async function readPage(target: number) {
     if (!readable.value || busy.value) return
     busy.value = true
     error.value = ''
     try {
-      if (__WEACT_BACKEND__ !== 'api') {
-        const { orderDesk } = await import('../../mocks/src/orderDesk')
-        hidden.value = await orderDesk(
-          localStorage,
-          props.profile.scope,
-          sessionStorage.getItem('weact:' + props.profile.scope + ':token') ?? '',
-        )
-      }
-      rows.value = (await props.api.orders()).filter(visible)
+      const result = await source.list(applied, target)
+      hidden.value = result.hidden
+      rows.value = result.rows.filter(visible)
+      more.value = result.more
+      serverPage.value = target
     } catch (e) {
+      rows.value = []
+      more.value = false
       error.value = failureText(e)
     } finally {
       busy.value = false
@@ -244,10 +262,11 @@ export function useOrderList(
     period.value = []
     archived.value = false
     changeStatus('all')
+    if (source.paged) void search()
   }
   // 企业筛选走独立表单。隐藏列表只存在于旧演示账本。分店不能调用云总店接口。
   const query = computed(() =>
-    readable.value && props.profile.scope === 'admin' && !archived.value
+    !source.paged && readable.value && props.profile.scope === 'admin' && !archived.value
       ? merchantQuery(filters.value)
       : undefined,
   )
@@ -272,14 +291,14 @@ export function useOrderList(
       clearTimeout(timer)
     })
   })
-  const matchesSearch = computed(() => {
+  const matchesSearch = computed<DeskOrder[]>(() => {
     if (querying.value || queryError.value) return []
-    const keyword = term.value.trim().toLowerCase()
+    const keyword = source.paged ? '' : term.value.trim().toLowerCase()
     const range = period.value
     const candidates = hits.value ? merchantRows(rows.value, hits.value) : rows.value
     return candidates.filter((order) => {
       if (!matches(order) || hidden.value.includes(order.id) !== archived.value) return false
-      if (!matchesOrderFilters(order, filters.value)) return false
+      if (!source.paged && !matchesOrderFilters(order, filters.value)) return false
       if (range?.length === 2) {
         const day = orderTime(order.createdAt).slice(0, 10)
         if (day < range[0] || day > range[1]) return false
@@ -305,14 +324,23 @@ export function useOrderList(
   })
   const counts = computed(() => {
     const totals: Record<string, number> = { all: matchesSearch.value.length }
-    for (const row of matchesSearch.value) totals[row.status] = (totals[row.status] ?? 0) + 1
+    for (const row of matchesSearch.value) {
+      if (!row.unverifiedStage) totals[row.status] = (totals[row.status] ?? 0) + 1
+    }
     return totals
   })
   const filtered = computed(() =>
-    matchesSearch.value.filter((row) => status.value === 'all' || row.status === status.value),
+    matchesSearch.value.filter(
+      (row) => status.value === 'all' || (!row.unverifiedStage && row.status === status.value),
+    ),
   )
   onMounted(reload)
   return {
+    source,
+    more,
+    serverPage,
+    readPage,
+    search,
     rows,
     archived,
     busy,

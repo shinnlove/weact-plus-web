@@ -90,12 +90,27 @@ async function check(site) {
     const profile = page.locator('form[data-member-profile]')
     const nick = profile.locator('input[name=nick_name]')
     const oldName = await nick.inputValue()
+    const card = page.locator('form[data-member-binding] input[name=memberCard]')
+    const oldCard = await card.inputValue()
+    await card.fill('invalid card')
+    await button(page, '绑定会员卡').click()
+    await expect(page.locator('form[data-member-binding] [role=alert]')).toContainText('卡号限')
+    expect(post.has('/Home/MemberHandle/bindMemberCard')).toBe(false)
+    await card.fill(oldCard)
     for (const name of [receiver, oldName]) {
       await nick.fill(name)
+      const saved = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === '/Home/MemberHandle/customerInfoModify' &&
+          r.request().method() === 'POST',
+      )
       await button(profile, '保存资料').click()
-      await expect(page.locator('main h1')).toHaveText('会员中心')
-      await link(page.locator('main'), '编辑资料').click()
+      expect([1, 2]).toContain((await (await saved).json()).status)
+      await expect(button(profile, '保存资料')).toBeEnabled()
       await expect(nick).toHaveValue(name)
+      await page.reload()
+      await expect(nick).toHaveValue(name)
+      await expect(card).toHaveValue(oldCard)
     }
     expect(post.has('/Home/MemberHandle/customerInfoModify')).toBe(true)
     console.log('Home 个人资料提交、回读和恢复通过')

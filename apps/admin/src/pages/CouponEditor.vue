@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { CouponDraft, MerchantApi, Product, Store } from '@weact/api'
+import type { CouponDraft } from '@weact/api'
+import type { CouponSource, CouponStore, CouponProduct } from './couponSource'
 import { failureText, orderTime } from '@weact/ui/OrderList'
 
 import LocalPhoto from '@weact/ui/LocalPhoto.vue'
-const demo = __WEACT_BACKEND__ !== 'api'
+
 const byClaim = ref(false),
   days = ref('7')
 const perClaim = ref('1'),
@@ -14,7 +15,8 @@ const perClaim = ref('1'),
   advertise = ref(''),
   instruction = ref(''),
   internalRemark = ref('')
-const props = defineProps<{ api: MerchantApi; stores: Store[]; products: Product[] }>()
+const props = defineProps<{ source: CouponSource; stores: CouponStore[]; products: CouponProduct[] }>()
+const demo = props.source.demo
 const emit = defineEmits<{ saved: []; close: [] }>()
 const busy = ref(false)
 const error = ref('')
@@ -36,8 +38,15 @@ const storeIds = ref<string[]>([])
 const productIds = ref<string[]>([])
 const ownStoreOnly = ref(false)
 const originalOnly = ref(false)
+watch(channel, (next) => {
+  if (!demo && next === 'online') {
+    someStores.value = false
+    storeIds.value = []
+    ownStoreOnly.value = false
+  }
+})
 const productGroups = computed(() => {
-  const groups = new Map<string, Product[]>()
+  const groups = new Map<string, CouponProduct[]>()
   for (const p of props.products) {
     const group = p.category || '未分类'
     const items = groups.get(group) ?? []
@@ -46,6 +55,28 @@ const productGroups = computed(() => {
   }
   return [...groups]
 })
+const categoryChoices = computed(() => {
+  const groups = new Map<string, string[]>()
+  for (const p of props.products) {
+    const path = p.path?.length ? p.path : [p.category || '未分类']
+    for (let i = 0; i < path.length; i++) {
+      const key = path.slice(0, i + 1).join(' / ')
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key)!.push(p.id)
+    }
+  }
+  const selected = new Set(productIds.value)
+  return [...groups].map(([name, ids]) => ({
+    name,
+    ids,
+    checked: ids.filter((id) => selected.has(id)).length,
+  }))
+})
+function setGroup(ids: string[], add: boolean) {
+  const next = new Set(productIds.value)
+  for (const id of ids) add ? next.add(id) : next.delete(id)
+  productIds.value = [...next]
+}
 const special = ref('')
 const panels = ref<string[]>([])
 watch(kind, (next) => {
@@ -97,7 +128,7 @@ async function submit() {
   if (error.value) return
   busy.value = true
   try {
-    await props.api.createCoupon({
+    await props.source.publish({
       name: name.value.trim(),
       kind: kind.value,
       channel: channel.value,
@@ -106,15 +137,13 @@ async function submit() {
       ),
       threshold: Number(threshold.value),
       limit: Number(limit.value),
-      ...(demo && {
-        ...(byClaim.value && { daysAfterClaim: Number(days.value) }),
-        perClaim: Number(perClaim.value),
-        maxRecipients: Number(maxRecipients.value),
-        cover: cover.value,
-        advertise: advertise.value,
-        instruction: instruction.value,
-        internalRemark: internalRemark.value,
-      }),
+      ...(byClaim.value && { daysAfterClaim: Number(days.value) }),
+      perClaim: Number(perClaim.value),
+      maxRecipients: Number(maxRecipients.value),
+      cover: cover.value,
+      advertise: advertise.value,
+      instruction: instruction.value,
+      internalRemark: internalRemark.value,
       startsAt: new Date(byClaim.value ? Date.now() : timestamp(start.value)).toISOString(),
       endsAt: new Date(
         byClaim.value ? Date.now() + Number(days.value) * 86400000 : timestamp(end.value),
@@ -158,7 +187,7 @@ async function submit() {
           <el-radio-group v-model="kind" aria-label="优惠类型">
             <el-radio-button value="cash">抵用券</el-radio-button>
             <el-radio-button value="discount">折扣券</el-radio-button
-            ><el-radio-button v-if="demo" value="special">特价券</el-radio-button>
+            ><el-radio-button value="special">特价券</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="kind === 'cash'" label="抵扣金额" for="coupon-value">
@@ -207,7 +236,7 @@ async function submit() {
           :closable="false"
           title="原 PHP 规则演示。当前 Java 每位会员仅支持领一张，人数与发行量不能分设。"
         />
-        <el-form-item v-if="demo" label="有效期类型" :style="byClaim ? {} : { gridColumn: '1/-1' }"
+        <el-form-item label="有效期类型" :style="byClaim ? {} : { gridColumn: '1/-1' }"
           ><el-radio-group v-model="byClaim" aria-label="有效期类型"
             ><el-radio-button :value="false">固定日期</el-radio-button
             ><el-radio-button :value="true">领取后计时</el-radio-button></el-radio-group
@@ -244,7 +273,7 @@ async function submit() {
           <el-radio-button value="offline">仅门店</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="适用门店">
+      <el-form-item v-if="demo || channel !== 'online'" label="适用门店">
         <el-radio-group v-model="someStores" aria-label="门店范围">
           <el-radio :value="false">全部门店</el-radio>
           <el-radio :value="true">指定门店</el-radio>
@@ -265,6 +294,16 @@ async function submit() {
           <el-radio :value="false" :disabled="kind === 'special'">全部商品</el-radio>
           <el-radio :value="true">指定商品</el-radio>
         </el-radio-group>
+        <div v-if="someProducts" class="groups">
+          <el-checkbox
+            v-for="group in categoryChoices"
+            :key="group.name"
+            :model-value="group.checked === group.ids.length"
+            :indeterminate="group.checked > 0 && group.checked < group.ids.length"
+            @change="setGroup(group.ids, !!$event)"
+            >{{ group.name }}</el-checkbox
+          >
+        </div>
         <el-select
           v-if="someProducts"
           v-model="productIds"
@@ -279,10 +318,12 @@ async function submit() {
         </el-select>
       </el-form-item>
       <div class="options">
-        <el-checkbox v-model="ownStoreOnly">仅限领券门店使用</el-checkbox>
+        <el-checkbox v-if="demo || channel !== 'online'" v-model="ownStoreOnly"
+          >仅限领券门店使用</el-checkbox
+        >
         <el-checkbox v-model="originalOnly">仅限正价商品</el-checkbox>
       </div>
-      <el-collapse v-if="demo" v-model="panels">
+      <el-collapse v-model="panels">
         <el-collapse-item title="券面、宣传语与使用说明" name="copy">
           <el-form-item label="优惠券封面 · 建议 600 × 300"
             ><LocalPhoto label="选择优惠券封面" v-model="cover"
@@ -299,7 +340,7 @@ async function submit() {
       ></el-collapse>
       <p>
         仅符合条件的商品计入最低消费，运费不参与抵扣。每位顾客限领一次，每次
-        {{ perClaim }} 张，停止发放后已领券仍可在有效期内使用。
+        {{ perClaim }} 张<template v-if="demo">，停止发放后已领券仍可在有效期内使用</template>。
       </p>
     </el-form>
     <template #footer>
@@ -315,6 +356,12 @@ async function submit() {
   </el-drawer>
 </template>
 <style scoped>
+.groups {
+  width: 100%;
+  max-height: 136px;
+  overflow: auto;
+  margin-bottom: 8px;
+}
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

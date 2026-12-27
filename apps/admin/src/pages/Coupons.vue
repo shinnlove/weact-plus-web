@@ -2,13 +2,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { BadgeCheck, HandCoins, LockKeyhole, Plus, RefreshCw, Search, Ticket } from '@lucide/vue'
-import type { CouponCampaign, CouponRecord, MerchantApi, Product, Profile, Store } from '@weact/api'
+import type { CouponCampaign, CouponRecord, MerchantApi, Profile } from '@weact/api'
 import CouponRecords from '@weact/ui/CouponRecords.vue'
 import { failureText, orderTime } from '@weact/ui/OrderList'
 import EnterCoupon from './community/EnterCoupon.vue'
 import CouponEditor from './CouponEditor.vue'
+import CouponClaims from './CouponClaims.vue'
 
-const demo = __WEACT_BACKEND__ !== 'api'
+import { couponSource, type CouponProduct, type CouponStore } from './couponSource'
 function claimLink(id: string) {
   const path = '/wemall/#/coupons?campaign=' + encodeURIComponent(id)
   return location.protocol.startsWith('http') ? new URL(path, location.href).href : path
@@ -21,19 +22,55 @@ async function copyLink(id: string) {
     ElMessage.warning('浏览器未授权复制，请选中链接手动复制')
   }
 }
-function showDetail(row: CouponCampaign) {
-  personQuery.value = ''
-  detail.value = row
-}
 const personQuery = ref('')
+const claimsFor = ref<string>()
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
-const allowed = computed(
-  () => props.profile.scope === 'admin' && props.profile.permissions.includes('coupon:manage'),
-)
+const source = couponSource(props.profile, props.api)
+const { demo, allowed } = source
+const showNumber = (value: number) => (Number.isFinite(value) ? value.toLocaleString('zh-CN') : '—')
+async function showDetail(row: CouponCampaign) {
+  if (loading.value) return
+  personQuery.value = ''
+  if (demo) {
+    detail.value = row
+    return
+  }
+  loading.value = true
+  try {
+    await readDetail(row)
+  } catch (e) {
+    ElMessage.error(failureText(e))
+  } finally {
+    loading.value = false
+  }
+}
+async function readDetail(row: CouponCampaign) {
+  const result = await source.detail(row)
+  stores.value = result.stores
+  products.value = result.products
+  detail.value = result.updated
+  campaigns.value = campaigns.value.map((c) => (c.id === row.id ? result.updated : c))
+}
+async function start() {
+  if (loading.value) return
+  loading.value = true
+  try {
+    if (!demo) {
+      const result = await source.choices()
+      stores.value = result.stores
+      products.value = result.products
+    }
+    editing.value = true
+  } catch (e) {
+    ElMessage.error(failureText(e))
+  } finally {
+    loading.value = false
+  }
+}
 const campaigns = ref<CouponCampaign[]>([])
 const records = ref<CouponRecord[]>([])
-const stores = ref<Store[]>([])
-const products = ref<Product[]>([])
+const stores = ref<CouponStore[]>([])
+const products = ref<CouponProduct[]>([])
 const loading = ref(false)
 const stopping = ref('')
 const error = ref('')
@@ -53,7 +90,7 @@ const labels = {
   exhausted: '已领完',
 }
 const channels = { both: '线上线下', offline: '仅门店', online: '仅商城' }
-const canStop = (c: CouponCampaign) => ['active', 'upcoming'].includes(c.status)
+const canStop = (c: CouponCampaign) => !!source.stop && ['active', 'upcoming'].includes(c.status)
 const title = (c: CouponCampaign) =>
   c.kind === 'special' ? '特价 ¥' + c.value : c.kind === 'cash' ? '¥' + c.value : c.value + ' 折'
 const minimum = (c: CouponCampaign) => (c.threshold ? '满 ' + c.threshold + ' 元' : '无门槛')
@@ -97,21 +134,19 @@ function clear() {
   page.value = 1
 }
 async function load() {
-  if (!allowed.value || loading.value) return
+  if (!allowed || loading.value) return
   loading.value = true
   error.value = ''
   try {
-    const [list, used, branches, catalog] = await Promise.all([
-      props.api.coupons(),
-      demo ? props.api.couponRecords() : Promise.resolve([]),
-      props.api.stores(),
-      props.api.products(),
-    ])
-    campaigns.value = list
-    records.value = used
-    stores.value = branches
-    products.value = catalog
-    if (detail.value) detail.value = list.find((c) => c.id === detail.value?.id)
+    const result = await source.load()
+    campaigns.value = result.list
+    records.value = result.records
+    stores.value = result.stores
+    products.value = result.products
+    if (detail.value) {
+      detail.value = result.list.find((c) => c.id === detail.value?.id)
+      if (detail.value && !demo) await readDetail(detail.value)
+    }
   } catch (e) {
     error.value = failureText(e)
     detail.value = undefined
@@ -124,6 +159,43 @@ function saved() {
   editing.value = false
   clear()
   load()
+}
+async function remove(c: CouponCampaign) {
+  if (!source.remove || loading.value || stopping.value) return
+  stopping.value = c.id
+  try {
+    const { total } = await source.claims('coupon_name', '', 1, c.id)
+    const input = await ElMessageBox.prompt(
+      '“' +
+        c.name +
+        '”已有 ' +
+        total +
+        ' 条领取记录。删除后活动将下架，已领取的券可能无法使用，后台无法恢复。请输入活动编号 ' +
+        c.id +
+        ' 确认删除。',
+      '删除优惠券模板',
+      {
+        type: 'warning',
+        inputPlaceholder: '活动编号',
+        inputValidator: (value: string) => value?.trim() === c.id || '请准确输入上方活动编号',
+        confirmButtonText: '确认删除模板',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+        closeOnClickModal: false,
+      },
+    ).catch(() => undefined)
+    if (!input) return
+    try {
+      await source.remove(c.id, input.value)
+      ElMessage.success('优惠券模板已删除')
+    } finally {
+      await load()
+    }
+  } catch (e) {
+    ElMessage.error(failureText(e))
+  } finally {
+    stopping.value = ''
+  }
 }
 async function stop(c: CouponCampaign) {
   if (loading.value || stopping.value || !canStop(c)) return
@@ -138,7 +210,8 @@ async function stop(c: CouponCampaign) {
     } catch {
       return
     }
-    await props.api.stopCoupon(c.id)
+    if (!source.stop) return
+    await source.stop(c.id)
     ElMessage.success('已停止发放')
     await load()
   } catch (e) {
@@ -159,6 +232,7 @@ async function stop(c: CouponCampaign) {
       </div>
       <div>
         <el-button v-if="demo" @click="entering = true">录入优惠券</el-button>
+        <el-button v-else :disabled="!!stopping" @click="claimsFor = ''">全部领券记录</el-button>
         <el-button :icon="RefreshCw" :loading="loading" :disabled="!!stopping" @click="load"
           >刷新</el-button
         >
@@ -166,7 +240,7 @@ async function stop(c: CouponCampaign) {
           :icon="Plus"
           type="primary"
           :disabled="loading || !!error || !!stopping"
-          @click="editing = true"
+          @click="start"
           >新建优惠券</el-button
         >
       </div>
@@ -177,7 +251,7 @@ async function stop(c: CouponCampaign) {
         <div v-for="m in metrics" :key="m.label" class="metric">
           <span class="icon"><component :is="m.icon" :size="21" /></span>
           <div>
-            {{ m.label }}<strong>{{ m.value.toLocaleString('zh-CN') }}</strong>
+            {{ m.label }}<strong>{{ showNumber(m.value) }}</strong>
           </div>
         </div>
       </div>
@@ -214,7 +288,8 @@ async function stop(c: CouponCampaign) {
           <el-table-column label="使用范围" min-width="136">
             <template #default="{ row }"
               >{{ channelLabel(row) }}
-              <small
+              <small v-if="!demo && !row.recipients">查看详情核对适用范围</small>
+              <small v-else
                 >{{ row.storeIds.length ? row.storeIds.length + ' 家门店' : '全部门店' }} ·
                 {{ row.productIds.length ? row.productIds.length + ' 款' : '全品类' }}</small
               >
@@ -229,8 +304,9 @@ async function stop(c: CouponCampaign) {
           </el-table-column>
           <el-table-column label="领取 / 总量" min-width="125">
             <template #default="{ row }"
-              >{{ row.claimed }} / {{ row.limit }}
+              >{{ showNumber(row.claimed) }} / {{ row.limit || '不限' }}
               <el-progress
+                v-if="row.limit && Number.isFinite(row.claimed)"
                 :percentage="Math.min(100, (row.claimed * 100) / row.limit)"
                 :stroke-width="4"
                 :show-text="false"
@@ -239,7 +315,7 @@ async function stop(c: CouponCampaign) {
           </el-table-column>
           <el-table-column label="已核销" min-width="88">
             <template #default="{ row }"
-              >{{ row.used }} 张<small>锁定 {{ row.locked }} 张</small></template
+              >{{ showNumber(row.used) }} 张<small v-if="demo">锁定 {{ row.locked }} 张</small></template
             >
           </el-table-column>
           <el-table-column label="状态" min-width="88">
@@ -252,10 +328,19 @@ async function stop(c: CouponCampaign) {
               ></template
             >
           </el-table-column>
-          <el-table-column label="操作" width="116" fixed="right">
+          <el-table-column label="操作" :width="demo ? 116 : 146" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" :disabled="!!stopping" @click="showDetail(row)"
                 >详情</el-button
+              >
+              <el-button
+                v-if="source.remove"
+                link
+                type="danger"
+                :loading="row.id === stopping"
+                :disabled="!!stopping || loading"
+                @click="remove(row)"
+                >删除模板</el-button
               >
               <el-button
                 v-if="canStop(row)"
@@ -282,10 +367,17 @@ async function stop(c: CouponCampaign) {
         </div>
       </div>
     </div>
+    <CouponClaims
+      v-if="!demo && claimsFor !== undefined"
+      :source="source"
+      :campaigns="campaigns"
+      :coupon-id="claimsFor"
+      @close="claimsFor = undefined"
+    />
     <EnterCoupon v-if="entering" @close="entering = false" />
     <CouponEditor
       v-if="editing"
-      :api="api"
+      :source="source"
       :stores="stores"
       :products="products"
       @close="editing = false"
@@ -305,8 +397,10 @@ async function stop(c: CouponCampaign) {
           <div>
             <b>{{ detail.name }} · {{ statusLabel(detail) }}</b>
             <small
-              >{{ detail.id }}　已领 {{ detail.claimed }} / {{ detail.limit }} 张　锁定
-              {{ detail.locked }} 张　核销 {{ detail.used }} 张</small
+              >{{ detail.id }}　已领 {{ detail.claimed }} / {{ detail.limit || '不限' }} 张　<template
+                v-if="demo"
+                >锁定 {{ detail.locked }} 张　</template
+              >核销 {{ detail.used }} 张</small
             >
           </div>
           <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
@@ -329,7 +423,9 @@ async function stop(c: CouponCampaign) {
           <dd>
             {{ channelLabel(detail) }} · {{ detail.originalOnly ? '仅正价' : '不限正价' }} ·
             {{ detail.ownStoreOnly ? '仅限领券门店' : '适用门店通用' }} · 每人
-            {{ detail.perClaim || 1 }} 张 · 限领人数 {{ detail.maxRecipients || '不限' }}
+            {{ detail.perClaim || 1 }} 张<template v-if="demo">
+              · 限领人数 {{ detail.maxRecipients || '不限' }}</template
+            >
           </dd>
           <dt>适用门店</dt>
           <dd>{{ detail.storeIds.map(storeName).join('、') || '全部门店' }}</dd>
@@ -354,7 +450,10 @@ async function stop(c: CouponCampaign) {
         </dl>
         <section v-if="detail.recipients" style="margin-bottom: 24px">
           <div class="entry">
-            <h3>领券明细 · {{ detail.recipients.length }} 人</h3>
+            <h3>领券明细 · {{ detail.recipients.length }} {{ demo ? '人' : '笔' }}</h3>
+            <el-button v-if="!demo" link type="primary" @click="claimsFor = detail?.id"
+              >查询领券与核销记录</el-button
+            >
             <el-input
               v-model="personQuery"
               clearable
@@ -378,7 +477,7 @@ async function stop(c: CouponCampaign) {
               label="会员编号"
               min-width="140"
             />
-            <el-table-column label="领取门店" min-width="120"
+            <el-table-column :label="demo ? '领取门店' : '核销门店'" min-width="120"
               ><template #default="{ row }">{{ storeName(row.storeId) }}</template></el-table-column
             >
             <el-table-column label="领取时间" min-width="160"
@@ -395,7 +494,7 @@ async function stop(c: CouponCampaign) {
         <el-alert
           v-else
           type="info"
-          title="总店核销明细待接入，请登录相应分店查询本店用券记录。"
+          title="领券表记录使用状态，单笔核销金额与操作员请到对应分店查看。"
           :closable="false"
         />
       </template>

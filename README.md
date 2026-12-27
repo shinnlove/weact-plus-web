@@ -9,11 +9,25 @@
 | WeMall 顾客商城      | [联合预览 · 手机商城](http://127.0.0.1:4173/wemall/)   | 选店与导购、商品、收藏、购物车、领券、结算、模拟付款、签收、售后、会员卡、兑换、评价、地址簿、咨询与礼品                                      |
 | CateIndustry 餐饮 H5 | [联合预览 · 餐饮](http://127.0.0.1:4173/cateindustry/) | 门店分类、菜品详情、价格与供应、扫码确认、餐车、堂食点单、我的订单和模拟微信付款                                                              |
 
+## 同一套界面，三种数据来源
+
+| 运行方式 | 读取与保存 | 使用场景 |
+| --- | --- | --- |
+| `pnpm dev` | MSW 与浏览器本地数据 | 调试页面和交互 |
+| `pnpm build:demo` | 内嵌数据适配器与本地存储 | 直接打开 `dist-demo/WeAct.html` 离线试用 |
+| `pnpm build:api` | 同站 Java 接口、统一登录会话和服务端权限 | 部署在本机 HTTPS 联调环境 |
+
+总店和分店共用工作台、订单、售后、会员、导购、库存单据等页面。商品、分类、导入、ERP 与优惠券在原有 Vue 页面内操作。平台管理沿用独立账号和授权范围，在离线总览中使用单独的样例，重载平台页后还原。页面按账号权限和接口能力提供操作。切换来源需要重新构建，运行时请求失败只提示错误，不会切到演示数据。
+
+- 总店和分店工作台使用当前账号可查询的订单及库存。Java 的近七日统计最多读取最近 100 笔订单，按上海时区的下单日汇总，未扣售后。库存概览最多读取前 20 个规格。超出范围时页面会标出统计口径。
+- 平台签约、公众号授权和第三方付款以服务端及渠道结果为准。演示中的模拟支付、公众号菜单草稿、微站和营销玩法只随演示数据源提供。没有对应 Java 接口的操作不在联调版中模拟成功。已领券保留的停发与删除模板有不同含义，删除前须核对影响并输入活动编号。
+- 创建和编辑商品时从同源服务端表单读取预分配的商品编号、图集和权益字段，页面不执行返回的 HTML。改动原表单字段时需要回归新建、上传、编辑和刷新后的数据。
+
 ## 联调版
 
 在两个工程都已准备好后运行 `pnpm build:api`，按后端部署说明将四个 `dist-api/` 挂到对应的 HTTPS 站点。联调版复用当前站点的登录会话，建议保持 `VITE_API_BASE_URL` 为空。总店与分店商城共用一份构建，可通过 `VITE_HOME_ORIGIN` 与 `VITE_WEMALL_ORIGIN` 指定切店地址。
 
-- 总店和分店分别从 `/admin/`、`/subbranch/` 进入，菜单取决于账号和已开通服务。商品和券管理会打开原有表单，浏览器后退可返回工作台。
+- 总店和分店分别从 `/admin/`、`/subbranch/` 进入，菜单取决于账号和已开通服务。商品和券管理从工作台或侧栏直接进入，同一站点内保留原有深链接。
 - 顾客从 `/shop/?eid=企业编号` 或 `/shop/?eid=企业编号&sid=分店编号` 进入。收银台读取服务端结果，渠道需另行开通。餐饮菜单沿用企业、门店和桌号参数，入口为 `/dining/`。
 - 下方联合预览和离线验收使用独立演示数据。修改演示内容不会生成联调环境订单。请仅在一次性的本地测试库运行 `check-*-live.mjs`。测试账号的密码通过环境变量提供。
 
@@ -30,6 +44,7 @@
 | 总店与分店履约、售后、领券核销 | `node scripts/check-office-live.mjs && node scripts/check-refunds-live.mjs && node scripts/check-coupon-live.mjs` |
 | 会员、门店、导购、地址、兑换 | `node scripts/check-directory-live.mjs && node scripts/check-member-live.mjs && node scripts/check-score-live.mjs` |
 | 商品和库存 | `node scripts/check-catalog-live.mjs && node scripts/check-inventory-live.mjs` |
+| 统一商品、分类、优惠券和 ERP 表单（库存样本准备后，先跑库存验收，再运行本组） | `node scripts/check-category-live.mjs && node scripts/check-campaign-live.mjs && node scripts/check-import-live.mjs && node scripts/check-product-editor-live.mjs` |
 | 跨页履约与补录 | `node scripts/check-fulfilment-live.mjs` |
 | 菜品、加菜退菜、合结 | `node scripts/check-dishes-live.mjs && node scripts/check-dining-live.mjs` |
 | 门店分类、菜品定价、沽清、恢复 | `node scripts/check-menu-live.mjs` |
@@ -222,10 +237,10 @@ pnpm test:p0
 
 ### 接口边界
 
-- [结算与邮费](contracts/checkout.yaml)、[门店核销](contracts/branch-coupons.yaml)、[商品订单](contracts/merchant-orders.yaml)、[餐单](contracts/branch-meals.yaml)和[积分换购](docs/p0-score.md)分别按操作核对 Java 会话与报文。[历史演示接口](contracts/openapi.yaml)中的 `/api/admin`、`/api/subbranch` 与 `/api/wemall` 仅对应原型。API 构建用于接口开发，完整登录及全站联调尚未完成。
-- `packages/api` 提供 Axios 客户端与 TypeScript 类型。菜单树来自登录和 `/me` 的响应，前端仅启用本应用已注册且获准的路由。
+- [结算与邮费](contracts/checkout.yaml)、[门店核销](contracts/branch-coupons.yaml)、[商品订单](contracts/merchant-orders.yaml)、[餐单](contracts/branch-meals.yaml)和[积分换购](docs/p0-score.md)分别按操作核对 Java 会话与报文。[历史演示接口](contracts/openapi.yaml)中的 `/api/admin`、`/api/subbranch` 与 `/api/wemall` 仅对应原型。联调版使用统一登录及同源 Java 接口。路由检查只覆盖方法与路径，写入和回读由各业务脚本另行验证。
+- `packages/api` 提供 Axios 客户端与 TypeScript 类型。演示菜单来自登录和 `/me` 的响应，Java 菜单来自当前身份和 `Console/actions`，前端仅启用本应用已注册且获准的路由。
 - `packages/mocks` 用 MSW 拦截同源 HTTP 请求，离线文件改用 Axios 适配器，两者走同一套业务校验。Prism 用于查看静态响应，可发送 `Prefer: example=subbranch` 选择支持分店示例的接口。交易接口可单独运行 `pnpm dlx @stoplight/prism-cli@5.16.0 mock contracts/checkout.yaml`。
-- `apps/admin` 与 `apps/subbranch` 分别构建自己的商品、单据及订单页面。两端各自创建 Pinia 和 Vue Router，复用 `packages/ui` 的登录控件、布局、图表、样式变量和通用导航。Element Plus 按需加载。独立的 `apps/wemall` 使用 Vant、Pinia 和 Vue Router。海报和 18 款示例商品图为生成素材。
+- `apps/admin` 与 `apps/subbranch` 共享订单、售后和库存单据组件，各自构建独立入口。两端各自创建 Pinia 和 Vue Router，复用 `packages/ui` 的登录控件、布局、图表、样式变量和通用导航。Element Plus 按需加载。独立的 `apps/wemall` 使用 Vant、Pinia 和 Vue Router。海报和 18 款示例商品图为生成素材。
 - 后台登录和页面跳转依赖当前站点，联调时用同源 HTTPS 代理。真实后端须独立校验身份、授权、库存和并发写入。禁止将演示凭据或浏览器校验用作生产鉴权。
 
 ### 商品、商城与验收边界

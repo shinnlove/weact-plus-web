@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import type { MerchantApi, Order, OrderAction } from '@weact/api'
 import { carriers, expressCode } from '@weact/api'
+import type { OrderSource } from './officeOrders'
 import CarrierInput from './CarrierInput.vue'
 import { actionLabel, orderCurrency, failureText } from './OrderList'
 
 const props = defineProps<{
   api: MerchantApi
+  source: OrderSource
   merchant?: boolean
   order: Order
   action: OrderAction['type']
@@ -22,7 +25,7 @@ const form = reactive({
   address: props.order.address,
   senderAddress:
     props.order.logistics?.senderAddress ??
-    (__WEACT_BACKEND__ === 'api' ? '' : props.order.storeName + ' · 示例发货点'),
+    (props.source.paged ? '' : props.order.storeName + ' · 示例发货点'),
   shippingNote: props.order.logistics?.shippingNote ?? '',
   shipTime: new Date(props.order.logistics?.shippedAt ?? Date.now()).toLocaleString('sv-SE', {
     timeZone: 'Asia/Shanghai',
@@ -74,6 +77,10 @@ function request(): OrderAction {
       return { type, version, reason }
     case 'ship':
     case 'logistics':
+      if (props.source.paged) {
+        if (!/^\S{1,64}$/.test(trackingNo)) throw new Error('请输入不超过 64 位的运单号')
+        return { type, version, carrier, trackingNo }
+      }
       if (!carrier) throw new Error('请填写快递公司')
       if (!/^[A-Za-z0-9-]{6,40}$/.test(trackingNo) || !/[A-Za-z0-9]/.test(trackingNo))
         throw new Error('快递单号须为 6 至 40 位字母、数字或连字符，不能全部为连字符')
@@ -104,7 +111,11 @@ async function save() {
   }
   busy.value = true
   try {
-    if (props.merchant && (body.type === 'ship' || body.type === 'logistics')) {
+    if (props.source.paged) {
+      await props.source.fulfil(props.order, body)
+      ElMessage.success(title.value + '成功')
+      emit('refresh')
+    } else if (props.merchant && (body.type === 'ship' || body.type === 'logistics')) {
       const o = props.order
       if ((await props.api.order(o.id)).version !== o.version)
         throw new Error('订单已变更，请刷新后重试')
@@ -135,7 +146,7 @@ async function save() {
     } else emit('saved', await props.api.actOnOrder(props.order.id, body))
   } catch (e) {
     error.value = failureText(e)
-    stale.value = /刷新|版本|已变更|已更新/.test(error.value)
+    stale.value = props.source.paged || /刷新|版本|已变更|已更新/.test(error.value)
   } finally {
     busy.value = false
   }
@@ -158,12 +169,15 @@ async function save() {
     </div>
     <el-form label-position="top" :disabled="busy || stale" @submit.prevent="save">
       <p v-if="action === 'pickup'" class="warning">
-        确认顾客已到店取货？请先核实 {{ order.receiver }} 的身份及商品数量，确认后订单将标记为已交付。
+        确认顾客已到店取货？请先核实{{
+          order.receiver || '取货人'
+        }}的身份及商品数量，确认后订单将标记为已交付。
       </p>
       <p v-if="action === 'accept'">
-        确认接收 {{ order.customer }} 的订单并进入备货流程？共
-        {{ order.items.reduce((sum, item) => sum + item.quantity, 0) }} 件商品，实付
-        {{ orderCurrency(order.paidAmount) }}。
+        确认接收{{ order.customer ? order.customer + '的' : '本笔' }}订单并进入备货流程？<template
+          v-if="order.items.length"
+          >共 {{ order.items.reduce((sum, item) => sum + item.quantity, 0) }} 件商品，</template
+        >实付 {{ orderCurrency(order.paidAmount) }}。
       </p>
       <el-form-item v-if="action === 'remark'" label="商家备注">
         <el-input
@@ -189,46 +203,52 @@ async function save() {
         </el-form-item>
       </template>
       <template v-if="action === 'ship' || action === 'logistics'">
-        <p class="recipient">{{ order.receiver }}　{{ order.phone }}<br />{{ order.address }}</p>
-        <el-form-item label="快递代码">
-          <el-select
-            v-model="code"
-            aria-label="快递代码"
-            placeholder="按代码选择或在下方填写公司"
-            filterable
-          >
-            <el-option
-              v-for="(label, key) in carriers"
-              :key="key"
-              :label="key + ' · ' + label"
-              :value="key"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="快递公司" required>
-          <CarrierInput v-model="form.carrier" :api="api" :disabled="busy || stale" />
-        </el-form-item>
-        <el-form-item label="发货地址" required>
-          <el-input v-model="form.senderAddress" placeholder="请输入发货地址" maxlength="280" />
-        </el-form-item>
-        <div class="pair">
-          <el-form-item label="发货时间（北京时间）" required>
-            <el-date-picker
-              type="datetime"
-              v-model="form.shipTime"
-              value-format="YYYY-MM-DD HH:mm:ss"
-              style="width: 100%"
-            />
+        <template v-if="!source.paged">
+          <p class="recipient">{{ order.receiver }}　{{ order.phone }}<br />{{ order.address }}</p>
+          <el-form-item label="快递代码">
+            <el-select
+              v-model="code"
+              aria-label="快递代码"
+              placeholder="按代码选择或在下方填写公司"
+              filterable
+            >
+              <el-option
+                v-for="(label, key) in carriers"
+                :key="key"
+                :label="key + ' · ' + label"
+                :value="key"
+              />
+            </el-select>
           </el-form-item>
-          <el-form-item label="订单运费"
-            ><el-input :model-value="orderCurrency(order.freight)" readonly
-          /></el-form-item>
-        </div>
-        <el-form-item label="快递备注">
-          <el-input v-model="form.shippingNote" maxlength="200" placeholder="可选，填写快递备注" />
-        </el-form-item>
+          <el-form-item label="快递公司" required>
+            <CarrierInput v-model="form.carrier" :api="api" :disabled="busy || stale" />
+          </el-form-item>
+          <el-form-item label="发货地址" required>
+            <el-input v-model="form.senderAddress" placeholder="请输入发货地址" maxlength="280" />
+          </el-form-item>
+          <div class="pair">
+            <el-form-item label="发货时间（北京时间）" required>
+              <el-date-picker
+                type="datetime"
+                v-model="form.shipTime"
+                value-format="YYYY-MM-DD HH:mm:ss"
+                style="width: 100%"
+              />
+            </el-form-item>
+            <el-form-item label="订单运费"
+              ><el-input :model-value="orderCurrency(order.freight)" readonly
+            /></el-form-item>
+          </div>
+          <el-form-item label="快递备注">
+            <el-input v-model="form.shippingNote" maxlength="200" placeholder="可选，填写快递备注" />
+          </el-form-item>
+        </template>
         <el-form-item label="快递单号" required>
-          <el-input v-model="form.trackingNo" placeholder="请输入快递单号" maxlength="40" />
+          <el-input
+            v-model="form.trackingNo"
+            placeholder="请输入快递单号"
+            :maxlength="source.paged ? 64 : 40"
+          />
         </el-form-item>
       </template>
       <template v-if="action === 'price'">

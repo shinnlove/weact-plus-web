@@ -42,6 +42,20 @@ const records = ref<MealHistoryRow[]>([])
 const detail = ref<MealOrderDetail>()
 const order = computed(() => detail.value?.order)
 const summary = computed(() => records.value.find((row) => row.order_id === props.oid))
+// 原收银页以每页 20 单显示本人餐单，new 只高亮所选订单，不触发支付。
+const cashierLink = computed(() => {
+  if (__WEACT_BACKEND__ !== 'api') return ''
+  const sid = summary.value?.consume_subbranch_id || props.branchId
+  if (!sid || !props.oid) return ''
+  const index = records.value.findIndex((row) => row.order_id === props.oid)
+  const page = index >= 0 && index < historyLimit ? Math.floor(index / size) + 1 : props.page
+  const query = new URLSearchParams({ e_id: props.eid, sid, new: props.oid, page: String(page) })
+  return (
+    (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '') +
+    '/CateIndustry/CateOrder/index?' +
+    query
+  )
+})
 // 只在历史接口返回的同店同次用餐内关联。桌号会变，不能用来配对餐单。
 function sameMeal(row: MealHistoryRow, other: MealHistoryRow) {
   return (
@@ -747,6 +761,8 @@ onBeforeUnmount(() => {
         <MealPayment
           :api="api"
           :order="order"
+          :cashier-link="cashierLink"
+          :number="summary?.visual_number || order.order_id"
           :disabled="busy"
           :example="example"
           @busy="paying = $event"

@@ -2,39 +2,32 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { Product } from '@weact/api'
-import { qrData } from '@weact/ui/qr'
-import { productArchive } from './productArchive'
+import { productLinks } from './linkSource'
 const { product } = defineProps<{ product: Product }>()
 const emit = defineEmits<{ close: [] }>()
-const domain = 'https://demo.weact.invalid'
-const links = [
-  {
-    name: '总店链接',
-    url: product.categoryId
-      ? domain +
-        '/Home/ProductView/productShow?' +
-        new URLSearchParams({ e_id: 'demo', nav_id: product.categoryId, product_id: product.id })
-      : '',
-  },
-  {
-    name: '线下商品快照',
-    url: domain + '/WeMall/QRCode/product?' + new URLSearchParams({ pid: product.id }),
-  },
-]
+const links = ref<{ name: string; url: string }[]>([])
+const hint = ref('')
 const qr = ref('')
 const archive = ref('')
-onUnmounted(() => {
-  if (archive.value) URL.revokeObjectURL(archive.value)
-})
 const error = ref('')
+let closed = false
+function revoke(url: string) {
+  if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+}
+onUnmounted(() => {
+  closed = true
+  revoke(archive.value)
+})
 onMounted(async () => {
   try {
-    qr.value = await qrData(
-      domain + '/Home/ProductView/productShow?' + new URLSearchParams({ e_id: 'demo', pid: product.id }),
-    )
-    archive.value = URL.createObjectURL(productArchive(product.id, qr.value))
-  } catch {
-    error.value = '二维码生成失败，请重新打开'
+    const data = await productLinks(product)
+    if (closed) return revoke(data.archive)
+    links.value = data.links
+    hint.value = data.hint
+    qr.value = data.qr
+    archive.value = data.archive
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '二维码生成失败，请重新打开'
   }
 })
 async function copy(input: HTMLInputElement) {
@@ -79,7 +72,7 @@ async function copy(input: HTMLInputElement) {
       </div>
       <p v-else>请先在商品编辑页选择分类。</p>
     </div>
-    <p>二维码指向总店商品页。演示使用虚构域名，仅供核对链接和下载，不会访问真实商城。</p>
+    <p>{{ hint }}</p>
   </el-dialog>
 </template>
 <style scoped>

@@ -1,12 +1,41 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scoreHistory, type ScoreOrder } from '@weact/api'
+import { scoreAdmin, scoreHistory, type ScoreOrder } from '@weact/api'
 import { memberCenter, pointHistory } from '../apps/wemall/src/live/member'
 
 const reader =
   (respond: (url: string) => unknown) =>
   async <T>(url: string) =>
     respond(url) as T
+
+test('仅授权积分商品时能读规则和库存，无普通商品请求及写入', async () => {
+  const client = scoreAdmin({
+    token: () => '',
+    adapter: async (config) => {
+      assert.equal(config.method, 'get')
+      const url = new URL(config.url!, 'https://example.test')
+      let data
+      if (url.pathname === '/Admin/ScoreProductManageRequest/getScoreProductStorage') {
+        assert.equal(url.searchParams.get('pid'), 'p1')
+        data = {
+          data: { skulist: [], scorearealist: [{ member_level: 1, score_amount: 90, is_use: 1 }] },
+        }
+      } else {
+        assert.ok(
+          [
+            '/Admin/ScoreProductManageRequest/getAllProduct',
+            '/Admin/ScoreExchangeRequest/getScoreExchangeProduct',
+          ].includes(url.pathname),
+        )
+        data = { total: 1, rows: [{ product_id: 'p1', product_name: '茶杯', score_onshelf: 1 }] }
+      }
+      return { data, status: 200, statusText: 'OK', headers: {}, config }
+    },
+  })
+  const result = await client.catalog(false)
+  assert.equal(result.length, 1)
+  assert.equal(result[0].exchangeRules?.[0].points, 90)
+})
 const changes = Array.from({ length: 21 }, (_, i) => ({
   score_id: 's' + i,
   change_time: i ? 1730000030 - i : -1,

@@ -1,23 +1,41 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { RefreshCw, Search } from '@lucide/vue'
 import { ElMessage } from 'element-plus'
 import type { MerchantApi, Order, Profile, Refund, RefundReview } from '@weact/api'
 import { dateShortcuts, failureText, orderCurrency as money, orderTime } from './OrderList'
+import { officeAftercare, outcomeOf, type Sale as Row, type Outcome } from './officeAftercare'
 import OrderDetail from './OrderDetail.vue'
 import RefundReviewDialog from './RefundReviewDialog.vue'
 
-type Row = Order & { refund: Refund }
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
 const admin = computed(() => profile.scope === 'admin')
-const readable = computed(() =>
-  ['order:read', 'refund:read'].every((p) => profile.permissions.includes(p)),
+const source = officeAftercare(profile, api)
+const { readable, writable } = source
+const demo = !source.remote
+const labels = {
+  all: '全部',
+  pending: '待审核',
+  refunded: '已退款',
+  rejected: '已驳回',
+  difference: '已退差价',
+}
+const tones = {
+  pending: 'warning',
+  refunded: 'success',
+  rejected: 'info',
+  difference: 'success',
+} as const
+const remoteTabs = source.remote && admin.value
+const defaultTab = remoteTabs ? 'pending' : 'all'
+const tabs = (Object.keys(labels) as Outcome[]).filter(
+  (k) => !(k === 'all' && remoteTabs) && !(k === 'difference' && demo),
 )
-const writable = computed(() => admin.value && profile.permissions.includes('refund:review'))
-const demo = __WEACT_BACKEND__ !== 'api'
-const labels = { all: '全部', pending: '待审核', refunded: '已退款', rejected: '已驳回' }
-const tones = { pending: 'warning', refunded: 'success', rejected: 'info' } as const
+const router = useRouter()
+const notice = ref('')
+const more = ref(false)
+const serverPage = ref(1)
 const rows = ref<Row[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -26,7 +44,7 @@ const status = ref<keyof typeof labels>('all')
 watch(
   () => route.query.status,
   (value) => {
-    status.value = value === 'pending' ? 'pending' : 'all'
+    status.value = value === 'pending' ? 'pending' : defaultTab
   },
   { immediate: true },
 )
@@ -77,19 +95,22 @@ const matches = computed(() =>
   }),
 )
 const counts = computed(() => {
-  const count = { all: matches.value.length, pending: 0, refunded: 0, rejected: 0 }
-  for (const row of matches.value) count[row.refund.status]++
+  const count = { all: matches.value.length, pending: 0, refunded: 0, rejected: 0, difference: 0 }
+  for (const row of matches.value) count[outcomeOf(row)]++
   return count
 })
 const filtered = computed(() =>
-  matches.value.filter((row) => status.value === 'all' || status.value === row.refund.status),
+  matches.value.filter((row) => status.value === 'all' || status.value === outcomeOf(row)),
 )
-const shown = computed(() => filtered.value.slice((page.value - 1) * 10, page.value * 10))
+const shown = computed(() =>
+  source.remote ? filtered.value : filtered.value.slice((page.value - 1) * 10, page.value * 10),
+)
 const total = computed(
   () =>
     filtered.value.reduce(
       (sum, { refund }) =>
-        sum + (refund.status === 'refunded' ? Math.round((refund.amount ?? 0) * 100) : 0),
+        sum +
+        (source.remote || refund.status === 'refunded' ? Math.round((refund.amount ?? 0) * 100) : 0),
       0,
     ) / 100,
 )
@@ -100,44 +121,65 @@ watch(filtered, (list) => {
   page.value = Math.max(1, Math.min(page.value, Math.ceil(list.length / 10)))
 })
 
-function visible(row: Order): row is Row {
-  return (
-    !!row.refund && (admin.value || (profile.scope === 'subbranch' && row.storeId === profile.storeId))
-  )
-}
+const selected = computed(() => (source.remote ? String(route.query.oid || '') : ''))
 function canReview(row: Row) {
-  return writable.value && row.refund.status === 'pending' && row.status === 'refund_pending'
+  return writable && row.refund.status === 'pending' && row.status === 'refund_pending'
 }
 function reset() {
   term.value = store.value = previous.value = ''
-  status.value = 'all'
   period.value = null
   dateKind.value = 'placed'
+  changeTab(defaultTab)
 }
-async function reload() {
-  if (!readable.value || loading.value) return
+function changeTab(next: Outcome) {
+  if (loading.value) return
+  status.value = next
+  if (selected.value) void router.replace({ query: { ...route.query, oid: undefined } })
+  else if (remoteTabs) void load(1)
+}
+function reload() {
+  return load(serverPage.value)
+}
+async function load(target: number) {
+  if (!readable || loading.value) return
   loading.value = true
+  const id = selected.value
   error.value = ''
   review.value = detail.value = undefined
   try {
-    rows.value = (await api.refunds()).filter(visible)
+    if (id) {
+      const row = await source.single(id)
+      status.value = outcomeOf(row)
+      rows.value = [row]
+      detail.value = await source.inspect(row)
+      more.value = false
+    } else {
+      const result = await source.list(status.value, target)
+      rows.value = result.rows
+      more.value = result.more
+    }
+    serverPage.value = target
   } catch (e) {
     rows.value = []
     error.value = failureText(e)
   } finally {
     loading.value = false
+    if (id !== selected.value) void load(1)
   }
 }
+watch(selected, () => {
+  void load(1)
+})
 onMounted(reload)
 async function open(row: Row, decision?: RefundReview['decision']) {
-  if (loading.value || !visible(row)) return
+  if (loading.value || !source.visible(row)) return
   loading.value = true
+  notice.value = ''
   try {
-    const latest = await api.order(row.id)
-    if (latest.id !== row.id || !visible(latest)) throw new Error('找不到对应的退款申请，请刷新')
+    const latest = await source.inspect(row)
     rows.value = rows.value.map((old) => (old.id === row.id ? latest : old))
     if (decision && canReview(latest) && latest.version === row.version) {
-      review.value = { row: latest, decision }
+      review.value = { row: latest, decision: latest.balance?.differenceAllowed ? 'approve' : decision }
     } else {
       if (decision) ElMessage.warning('订单已变更，请核对详情后再操作')
       detail.value = latest
@@ -148,9 +190,13 @@ async function open(row: Row, decision?: RefundReview['decision']) {
     loading.value = false
   }
 }
+function submitted(message: string) {
+  notice.value = message
+  void reload()
+}
 function saved(updated: Order) {
   review.value = undefined
-  if (!visible(updated)) return void reload()
+  if (!source.visible(updated)) return void reload()
   rows.value = rows.value.map((row) => (row.id === updated.id ? updated : row))
   if (detail.value) detail.value = updated
   ElMessage.success(
@@ -172,17 +218,24 @@ function saved(updated: Order) {
           }}{{ demo ? ' · 模拟退款' : '' }}
         </p>
       </div>
+      <el-button v-if="selected" :disabled="loading" @click="changeTab(defaultTab)"
+        >返回售后列表</el-button
+      >
       <el-button :icon="RefreshCw" :loading="loading" @click="reload">刷新</el-button>
     </div>
-    <section class="panel refunds" v-loading="loading">
+    <section class="panel refunds" :aria-busy="loading" v-loading="loading">
+      <el-alert v-if="notice" :title="notice" type="success" role="status" @close="notice = ''" />
       <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon>
         <el-button size="small" @click="reload">重新加载</el-button>
       </el-alert>
       <template v-else>
-        <el-tabs v-model="status">
-          <el-tab-pane v-for="(label, key) in labels" :key="key" :name="key">
+        <el-tabs :model-value="status" @update:model-value="changeTab($event as Outcome)">
+          <el-tab-pane v-for="key in tabs" :key="key" :name="key" :disabled="loading">
             <template #label
-              >{{ label }}<span class="count">{{ counts[key] }}</span></template
+              >{{ labels[key]
+              }}<span v-if="!remoteTabs || key === status" class="count">{{
+                counts[key]
+              }}</span></template
             >
           </el-tab-pane>
         </el-tabs>
@@ -192,7 +245,9 @@ function saved(updated: Order) {
             :prefix-icon="Search"
             aria-label="搜索退款"
             clearable
-            placeholder="订单号、客户、电话、商品或原因"
+            :placeholder="
+              source.remote ? '本页订单号、客户、申请或处理原因' : '订单号、客户、电话、商品或原因'
+            "
           />
           <el-select v-if="admin" v-model="store" clearable aria-label="所属门店" placeholder="全部门店">
             <el-option v-for="[id, name] of stores" :key="id" :value="id" :label="name" />
@@ -211,7 +266,7 @@ function saved(updated: Order) {
           </el-select>
           <el-select v-model="dateKind" aria-label="退款日期类型">
             <el-option label="下单时间" value="placed" />
-            <el-option label="申请时间" value="applied" />
+            <el-option v-if="demo" label="申请时间" value="applied" />
             <el-option label="处理时间" value="resolved" />
           </el-select>
           <el-date-picker
@@ -225,19 +280,35 @@ function saved(updated: Order) {
           />
           <el-button @click="reset">重置</el-button>
         </div>
+        <small v-if="source.remote">当前页内筛选与汇总，渠道退款以最终回执为准。</small>
         <el-table :data="shown" row-key="id" empty-text="没有符合条件的退款记录">
-          <el-table-column label="订单编号 / 申请时间" min-width="163">
+          <el-table-column
+            :label="source.remote ? '订单编号 / 下单时间' : '订单编号 / 申请时间'"
+            min-width="163"
+          >
             <template #default="{ row }">
               <el-button link type="primary" @click="open(row)">{{ row.number }}</el-button>
-              <small>{{ orderTime(row.refund.appliedAt) }}</small>
+              <small>{{ orderTime(row.refund.appliedAt || row.createdAt) }}</small>
             </template>
           </el-table-column>
-          <el-table-column label="商品 / 申请原因" min-width="182">
+          <el-table-column
+            :label="source.remote ? '履约节点 / 申请原因' : '商品 / 申请原因'"
+            min-width="182"
+          >
             <template #default="{ row }">
               <div class="product">
                 <img v-if="row.items[0]" :src="row.items[0].image" alt="" />
                 <div>
-                  <b>{{ row.items[0]?.name }}{{ row.items.length > 1 ? ' 等' : '' }}</b>
+                  <b v-if="source.remote">{{
+                    row.refund.previousStatus === 'paid'
+                      ? '待交付'
+                      : row.refund.previousStatus === 'shipped'
+                        ? '已交付'
+                        : row.reviewed
+                          ? '已评价'
+                          : '已收货'
+                  }}</b>
+                  <b v-else>{{ row.items[0]?.name }}{{ row.items.length > 1 ? ' 等' : '' }}</b>
                   <small :title="row.refund.reason">{{ row.refund.reason }}</small>
                 </div>
               </div>
@@ -245,7 +316,7 @@ function saved(updated: Order) {
           </el-table-column>
           <el-table-column :label="admin ? '门店 / 顾客' : '顾客 / 联系电话'" min-width="114">
             <template #default="{ row }">
-              {{ admin ? row.storeName : row.customer
+              {{ admin ? row.storeName : row.customer || row.storeName
               }}<small>{{ admin ? row.customer : row.phone }}</small>
             </template>
           </el-table-column>
@@ -257,31 +328,42 @@ function saved(updated: Order) {
           </el-table-column>
           <el-table-column label="处理状态" min-width="150">
             <template #default="{ row }">
-              <el-tag size="small" :type="tones[row.refund.status as Refund['status']]">
-                {{ labels[row.refund.status as Refund['status']] }}
+              <el-tag size="small" :type="tones[outcomeOf(row)]">
+                {{ labels[outcomeOf(row)] }}
               </el-tag>
               <small v-if="row.refund.resolvedAt">{{ orderTime(row.refund.resolvedAt) }}</small>
               <small v-else-if="row.refund.claimableAt"
                 >{{ orderTime(row.refund.claimableAt).slice(5) }} 可申领</small
               >
-              <small v-else>商家发起</small>
+              <small v-else-if="demo">商家发起</small>
             </template>
           </el-table-column>
           <el-table-column label="操作" fixed="right" :width="writable ? 190 : 82">
             <template #default="{ row }">
               <el-button link type="primary" @click="open(row)">详情</el-button>
               <template v-if="canReview(row)">
-                <el-button link type="primary" @click="open(row, 'approve')">同意退款</el-button>
-                <el-button link type="danger" @click="open(row, 'reject')">驳回</el-button>
+                <el-button link type="primary" @click="open(row, 'approve')">{{
+                  source.remote ? '审核' : '同意退款'
+                }}</el-button>
+                <el-button v-if="demo" link type="danger" @click="open(row, 'reject')">驳回</el-button>
               </template>
             </template>
           </el-table-column>
         </el-table>
         <footer>
           <span
-            >共 {{ filtered.length }} 笔 · 已退合计 <b>{{ money(total) }}</b></span
+            >{{ source.remote ? '本页' : '共' }} {{ filtered.length }} 笔 · 已退合计
+            <b>{{ money(total) }}</b></span
           >
+          <div v-if="source.remote && !selected">
+            <el-button :disabled="loading || serverPage <= 1" @click="load(serverPage - 1)"
+              >上一页</el-button
+            >
+            第 {{ serverPage }} 页
+            <el-button :disabled="loading || !more" @click="load(serverPage + 1)">下一页</el-button>
+          </div>
           <el-pagination
+            v-else-if="demo"
             v-model:current-page="page"
             :page-size="10"
             :total="filtered.length"
@@ -300,18 +382,24 @@ function saved(updated: Order) {
     >
       <template #review>
         <template v-if="canReview(detail)">
-          <el-button type="danger" plain @click="review = { row: detail, decision: 'reject' }"
+          <el-button
+            v-if="demo"
+            type="danger"
+            plain
+            @click="review = { row: detail, decision: 'reject' }"
             >驳回</el-button
           >
-          <el-button type="primary" @click="review = { row: detail, decision: 'approve' }"
-            >同意退款</el-button
-          >
+          <el-button type="primary" @click="review = { row: detail, decision: 'approve' }">{{
+            source.remote ? '审核' : '同意退款'
+          }}</el-button>
         </template>
       </template>
     </OrderDetail>
     <RefundReviewDialog
       v-if="review"
       :api="api"
+      :source="source"
+      @submitted="submitted"
       :order="review.row"
       :decision="review.decision"
       @close="review = undefined"

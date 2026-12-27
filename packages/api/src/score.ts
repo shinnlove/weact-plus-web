@@ -79,7 +79,7 @@ export function scoreAdmin(options: WireOptions) {
     (await send<Ajax<ScoreStorage>>(admin + 'getScoreProductStorage?' + form({ pid }))).data
   return {
     storage,
-    async catalog(): Promise<Product[]> {
+    async catalog(includeOrdinaryProducts = true): Promise<Product[]> {
       type Listing = Pick<
         ScoreOffer,
         'product_id' | 'product_name' | 'product_number' | 'macro_path'
@@ -87,7 +87,7 @@ export function scoreAdmin(options: WireOptions) {
       const products: Product[] = []
       const listings = new Map<string, Listing>()
       // 积分列表只含已启用的规则，关闭最后一档后仍须能在普通商品目录找到并重新设置。
-      for (let nextstart = 0; ; nextstart += 100) {
+      for (let nextstart = 0; includeOrdinaryProducts; nextstart += 100) {
         try {
           const { data } = await send<Ajax<Omit<Listing, 'score_onshelf' | 'score_onshelf_time'>[]>>(
             '/Admin/ProductManageRequest/getAllProduct?' + form({ nextstart }),

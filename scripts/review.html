@@ -935,6 +935,8 @@
           margin-top: 12px;
         }
       }
+    @media (max-width: 950px){ header .brand small{display:none} header nav{max-width:100%;overflow-x:auto} header nav button{white-space:nowrap} }
+      @media (max-width: 525px){ header nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%} header nav button{padding:6px 3px} }
     </style>
   </head>
   <body>
@@ -953,6 +955,7 @@
       </div>
       <nav aria-label="切换演示应用">
         <button id="home" aria-pressed="true">功能总览</button>
+        <button data-app="platform">平台管理</button>
         <button data-app="admin">云总店</button>
         <button data-app="subbranch">分店</button>
         <button data-app="wemall">WeMall 商城</button>
@@ -977,7 +980,7 @@
         <section class="hero">
           <div class="eyebrow" id="badge"></div>
           <h1>微动 · 功能总览</h1>
-          <p>从云总店分拨到门店收货，从顾客下单到店员收款。用独立账号体验两套后台，数据仅保存在本机。</p>
+          <p>从云总店分拨到门店收货，从顾客下单到店员收款。使用演示账号体验各端操作。数据仅保存在本机，平台授权使用独立样例。</p>
           <div class="launch">
             <button id="practice" class="action">
               按场景体验

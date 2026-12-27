@@ -5,6 +5,8 @@ import type { cateringClient, MealOrderHeader } from '@weact/api'
 const props = defineProps<{
   api: ReturnType<typeof cateringClient>
   order: MealOrderHeader
+  cashierLink: string
+  number: string
   disabled: boolean
   example: boolean
 }>()
@@ -48,7 +50,7 @@ onBeforeUnmount(() => {
 function result(trade: Trade) {
   switch (trade.trade_state) {
     case 'SUCCESS':
-      return '模拟微信已确认收款，入账状态以餐单为准。'
+      return (demo ? '模拟微信' : '微信') + '已确认收款，入账状态以餐单为准。'
     case 'NOTPAY':
       return '微信付款尚未完成。改用现金或刷卡前，请先关闭未付微信单。'
     case 'CLOSED':
@@ -66,6 +68,21 @@ async function inspect() {
   const trade = await payment.query(orderId, expected.value || undefined)
   expected.value = trade.pay_id
   return trade
+}
+// 这里只查本人原单。实际付款、关单及微信桥接由原餐饮收银页处理。
+async function checkPayment() {
+  if (demo || !active.value || loading.value || props.order.pay_method !== 2) return
+  loading.value = true
+  try {
+    const session = await props.api.session()
+    if (!session.authenticated || session.role !== 'CUSTOMER' || !session.userId)
+      throw Error('请先登录顾客账号。')
+    if (active.value) done(result(await inspect()))
+  } catch {
+    done('未确认微信付款结果，请先核对餐单与微信账单，切勿重复付款。')
+  } finally {
+    loading.value = false
+  }
 }
 // 支付弹窗打开时暂停后台刷新，门店仍可能先一步退菜。取票前避免以旧金额发起，
 // 取票后再核验一次，覆盖退菜与取票交错的情况。模拟票据有效期间门店不能再退菜。
@@ -163,7 +180,14 @@ function dismiss() {
       </header>
       <div class="pane">
         <span class="amount">{{ amount }}</span>
-        <p v-if="!demo">此预览未启用真实微信支付，请返回餐单。</p>
+        <div v-if="!demo" class="stack">
+          <p class="number">餐单 {{ number }}</p>
+          <p>请在微信内打开点餐记录，核对餐单号和金额后再付款。已付款请先查询，避免重复支付。</p>
+          <button v-if="order.pay_method === 2" type="button" :disabled="loading" @click="checkPayment">
+            {{ loading ? '正在查询…' : '查询微信付款' }}
+          </button>
+          <a v-if="cashierLink && !loading" class="cashier" :href="cashierLink">打开点餐记录</a>
+        </div>
         <template v-else>
           <p class="demo"><ShieldCheck :size="16" />仅模拟本笔餐单，不会真实扣款</p>
           <p v-if="stage === 'close'">关闭后可改选付款方式，餐单仍会保留。确认关闭这笔微信商户单？</p>
@@ -290,7 +314,14 @@ function dismiss() {
   display: grid;
   gap: 8px;
 }
-.pane button.primary {
+.cashier {
+  border-radius: 50px;
+  text-decoration: none;
+  line-height: 44px;
+  font-size: 14px;
+}
+.pane button.primary,
+.cashier {
   background: var(--pine);
   color: #fff8e5;
   font-weight: 600;

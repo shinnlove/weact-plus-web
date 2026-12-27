@@ -10,17 +10,30 @@ import {
   BadgeCheck,
 } from '@lucide/vue'
 import { ElMessage } from 'element-plus'
-import type { BranchMember, Member, MerchantApi, Profile } from '@weact/api'
+import type { MerchantApi, Profile } from '@weact/api'
 import { orderTime, failureText } from './OrderList'
 
-type Row = Member | BranchMember
+import {
+  memberDirectory,
+  memberSearchFields,
+  type MemberRow as Row,
+  type MemberSearch,
+} from './memberDirectory'
+import { pageSize } from './directoryOffice'
 const {
   api,
   profile,
   busy = false,
 } = defineProps<{ api: MerchantApi; profile: Profile; busy?: boolean }>()
 const admin = computed(() => profile.scope === 'admin')
-const allowed = computed(() => profile.permissions.includes('member:read'))
+const directory = memberDirectory(api, profile)
+const { accounts } = directory
+const allowed = computed(() => directory.read)
+const total = ref(0)
+const choices = ref<[string, string][]>([])
+const ranks = ref<[number, string][]>([])
+const field = ref('customer_name')
+let applied: MemberSearch | undefined
 const loading = ref(false)
 const error = ref('')
 const members = ref<Row[]>([])
@@ -35,19 +48,34 @@ const joined = ref<string[] | null>(null)
 const birthday = ref<string[] | null>(null)
 const advanced = ref(false)
 const page = ref(1)
-const pageSize = 10
+
 type SortKey = 'name' | 'cardNumber' | 'points' | 'createdAt'
 const sort = ref<{ prop: SortKey; order: 'ascending' | 'descending' | null }>()
 function sortRows(change: { prop: SortKey; order: 'ascending' | 'descending' | null }) {
   sort.value = change
   page.value = 1
 }
-const stores = computed(() => Array.from(new Map(members.value.map((m) => [m.storeId, m.storeName]))))
+const stores = computed(() =>
+  accounts ? choices.value : Array.from(new Map(members.value.map((m) => [m.storeId, m.storeName]))),
+)
 const levels = computed(() =>
-  Array.from(new Map(members.value.map((m) => [m.level, m.levelName]))).sort(([a], [b]) => a - b),
+  accounts
+    ? ranks.value
+    : Array.from(new Map(members.value.map((m) => [m.level, m.levelName]))).sort(([a], [b]) => a - b),
 )
 const metrics = computed(() => {
   const rows = members.value
+  if (accounts)
+    return [
+      { title: '符合条件的会员', count: total.value, icon: UsersRound },
+      { title: '本页可登录', count: rows.filter((m) => m.enabled).length, icon: BadgeCheck },
+      {
+        title: '本页登记实体卡',
+        count: rows.filter((m) => m.cardNumber && m.cardNumber !== '-1').length,
+        icon: Smartphone,
+      },
+      { title: '本页归属门店', count: new Set(rows.map((m) => m.storeId)).size, icon: Store },
+    ]
   const online = rows.filter((m) => m.source === 'online').length
   return [
     { title: '登记会员', count: rows.length, icon: UsersRound },
@@ -56,9 +84,16 @@ const metrics = computed(() => {
     { title: '已启用', count: rows.filter((m) => m.enabled).length, icon: BadgeCheck },
   ]
 })
+function sourceText(row: Row) {
+  if (!accounts) return row.source === 'online' ? '商城入会' : '线下登记'
+  return row.source === 'online' ? '微信会员' : row.source === 'offline' ? '实体卡会员' : '—'
+}
+const statusText = (row: Row) =>
+  accounts ? (row.enabled ? '正常' : '已暂停') : row.enabled ? '已启用' : '已停用'
 const inRange = (date: string, range: string[] | null) =>
   !range?.length || (date >= range[0] && date <= range[1])
 const filtered = computed(() => {
+  if (accounts) return members.value
   const query = term.value.trim().toLowerCase()
   return members.value.filter((m) => {
     if (store.value && store.value !== m.storeId) return false
@@ -83,32 +118,73 @@ const sorted = computed(() => {
     .slice()
     .sort(
       (a, b) =>
-        direction * (prop === 'points' ? a.points - b.points : a[prop].localeCompare(b[prop], 'zh-CN')),
+        direction *
+        (prop === 'points'
+          ? (a.points ?? 0) - (b.points ?? 0)
+          : a[prop].localeCompare(b[prop], 'zh-CN')),
     )
 })
-const shown = computed(() => sorted.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const shown = computed(() =>
+  accounts ? members.value : sorted.value.slice((page.value - 1) * pageSize, page.value * pageSize),
+)
 watch([term, store, source, level, status, joined, birthday, gender], () => {
-  page.value = 1
+  if (!accounts) page.value = 1
 })
 watch(filtered, (rows) => {
-  page.value = Math.min(page.value, Math.max(1, Math.ceil(rows.length / pageSize)))
+  if (!accounts) page.value = Math.min(page.value, Math.max(1, Math.ceil(rows.length / pageSize)))
 })
 function clear() {
   term.value = store.value = source.value = gender.value = status.value = ''
   joined.value = birthday.value = null
   level.value = undefined
+  field.value = 'customer_name'
   page.value = 1
 }
-async function reload(reset = false) {
+function resetSearch() {
+  clear()
+  if (accounts) void reload(true)
+}
+function criteria(): MemberSearch {
+  return {
+    field: field.value,
+    term: term.value,
+    store: store.value,
+    source: source.value,
+    level: level.value,
+    gender: gender.value,
+    joined: joined.value,
+    birthday: birthday.value,
+  }
+}
+async function reload(reset = false, next = reset ? 1 : page.value, search = false) {
   if (!allowed.value || loading.value) return
   if (reset) clear()
   error.value = ''
   loading.value = true
   detail.value = undefined
   try {
-    members.value = (await api.members()).filter(
-      (m) => admin.value || (profile.scope === 'subbranch' && m.storeId === profile.storeId),
-    )
+    const q = search || !applied || reset ? criteria() : applied
+    let data = await directory.list(next, q)
+    if (accounts && next > 1 && !data.rows.length) {
+      next = Math.max(1, Math.ceil(data.total / pageSize))
+      data = await directory.list(next, q)
+    }
+    applied = q
+    members.value = data.rows
+    page.value = next
+    total.value = data.total
+    if (accounts && (!choices.value.length || search || reset || next === 1)) {
+      const [shops, program] = await Promise.allSettled([directory.stores(), directory.program()])
+      if (shops.status === 'fulfilled')
+        choices.value = [
+          ['cloud', '直属总店'],
+          ...shops.value.map<[string, string]>((b) => [b.id, b.name]),
+        ]
+      if (program.status === 'fulfilled')
+        ranks.value = program.value.tiers.map<[number, string]>((t) => [t.level, t.name])
+      if (shops.status === 'rejected' || program.status === 'rejected')
+        ElMessage.warning('部分筛选选项未读取，请刷新后重试')
+    }
   } catch (e) {
     members.value = []
     error.value = failureText(e)
@@ -124,7 +200,7 @@ async function open(row: Row) {
   }
   loading.value = true
   try {
-    const found = await api.member(row.id)
+    const found = await directory.get(row.id)
     if (found.id !== row.id) throw new Error('会员信息已变更，请刷新后重试')
     detail.value = found
     members.value = members.value.map((m) => (m.id === row.id ? found : m))
@@ -173,12 +249,27 @@ defineExpose({ reload })
       </div>
       <section class="panel members" v-loading="loading || busy">
         <div class="filters">
+          <el-select v-if="accounts" v-model="field" aria-label="搜索字段">
+            <el-option
+              v-for="(label, key) in memberSearchFields"
+              :key="key"
+              :label="label"
+              :value="key"
+            />
+          </el-select>
           <el-input
             v-model="term"
             clearable
             :prefix-icon="Search"
             aria-label="搜索会员"
-            :placeholder="admin ? '姓名、昵称、手机、卡号或编号' : '姓名、号码尾号或会员编号'"
+            @keyup.enter="accounts && reload(false, 1, true)"
+            :placeholder="
+              accounts
+                ? '请输入' + memberSearchFields[field]
+                : admin
+                  ? '姓名、昵称、手机、卡号或编号'
+                  : '姓名、号码尾号或会员编号'
+            "
           />
           <el-select
             v-if="admin"
@@ -193,8 +284,8 @@ defineExpose({ reload })
             <el-option v-for="[id, name] of levels" :key="id" :label="name" :value="id" />
           </el-select>
           <el-select v-model="source" clearable aria-label="筛选会员来源" placeholder="全部来源">
-            <el-option label="商城入会" value="online" />
-            <el-option label="线下登记" value="offline" />
+            <el-option :label="accounts ? '微信会员' : '商城入会'" value="online" />
+            <el-option :label="accounts ? '实体卡会员' : '线下登记'" value="offline" />
           </el-select>
           <el-button :icon="SlidersHorizontal" :aria-expanded="advanced" @click="advanced = !advanced">
             {{ advanced ? '收起筛选' : '更多筛选'
@@ -202,10 +293,19 @@ defineExpose({ reload })
               !advanced && (status || joined?.length || birthday?.length || gender) ? ' · 已选' : ''
             }}
           </el-button>
-          <el-button @click="clear">重置</el-button>
+          <el-button v-if="accounts" type="primary" :disabled="loading" @click="reload(false, 1, true)"
+            >查询</el-button
+          >
+          <el-button @click="resetSearch">重置</el-button>
         </div>
         <div class="filters more" v-if="advanced">
-          <el-select v-model="status" clearable aria-label="筛选会员状态" placeholder="全部状态">
+          <el-select
+            v-if="!accounts"
+            v-model="status"
+            clearable
+            aria-label="筛选会员状态"
+            placeholder="全部状态"
+          >
             <el-option label="已启用" value="active" /><el-option label="已停用" value="disabled" />
           </el-select>
           <el-select
@@ -215,7 +315,12 @@ defineExpose({ reload })
             aria-label="筛选性别"
             placeholder="全部性别"
           >
-            <el-option v-for="g in ['女', '男', '保密']" :key="g" :label="g" :value="g" />
+            <el-option
+              v-for="g in accounts ? ['女', '男'] : ['女', '男', '保密']"
+              :key="g"
+              :label="g"
+              :value="g"
+            />
           </el-select>
           <el-date-picker
             v-model="joined"
@@ -236,42 +341,66 @@ defineExpose({ reload })
           />
         </div>
         <el-table :data="shown" @sort-change="sortRows" row-key="id" empty-text="没有符合条件的会员">
-          <el-table-column label="会员 / 手机号" sortable="custom" prop="name" min-width="156">
+          <el-table-column
+            label="会员 / 手机号"
+            :sortable="accounts ? false : 'custom'"
+            prop="name"
+            min-width="156"
+          >
             <template #default="{ row }">
               <div class="member-identity">
                 <b>{{ Array.from(row.name)[0] }}</b>
                 <div>
                   <el-button type="primary" link @click="open(row)">{{ row.name }}</el-button><small>{{
                     row.phone
-                  }}</small>
+                  }}</small
+                  ><small v-if="accounts">{{ row.account === '-1' ? '渠道账号' : row.account }}</small>
                 </div>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="卡号 / 入会来源" sortable="custom" prop="cardNumber" min-width="148">
+          <el-table-column
+            label="卡号 / 入会来源"
+            :sortable="accounts ? false : 'custom'"
+            prop="cardNumber"
+            min-width="148"
+          >
             <template #default="{ row }"
-              >{{ row.cardNumber
-              }}<small>{{ row.source === 'online' ? '商城入会' : '线下登记' }}</small></template
+              >{{ row.cardNumber }}<small>{{ sourceText(row) }}</small></template
             >
           </el-table-column>
           <el-table-column v-if="admin" label="归属门店" prop="storeName" min-width="114" />
-          <el-table-column label="等级 / 积分" prop="points" sortable="custom" min-width="116">
+          <el-table-column
+            :label="accounts ? '等级' : '等级 / 积分'"
+            prop="points"
+            :sortable="accounts ? false : 'custom'"
+            min-width="116"
+          >
             <template #default="{ row }"
               ><strong class="level" :data-level="row.level">{{ row.levelName }}</strong
-              ><small>{{ row.points }} 分</small></template
+              ><small v-if="row.points != null">{{ row.points }} 分</small></template
             >
           </el-table-column>
-          <el-table-column label="入会时间" prop="createdAt" sortable="custom" min-width="146">
-            <template #default="{ row }">{{ orderTime(row.createdAt) }}</template>
+          <el-table-column
+            label="入会时间"
+            prop="createdAt"
+            :sortable="accounts ? false : 'custom'"
+            min-width="146"
+          >
+            <template #default="{ row }">{{ row.createdAt ? orderTime(row.createdAt) : '—' }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="86">
+          <el-table-column :label="accounts ? '会员登录' : '状态'" width="96">
             <template #default="{ row }"
               ><el-tag size="small" :type="row.enabled ? 'success' : 'info'">{{
-                row.enabled ? '已启用' : '已停用'
+                statusText(row)
               }}</el-tag></template
             >
           </el-table-column>
-          <el-table-column label="操作" fixed="right" :width="$slots.actions ? 200 : 76">
+          <el-table-column
+            label="操作"
+            fixed="right"
+            :width="accounts ? 296 : $slots.actions ? 200 : 76"
+          >
             <template #default="{ row }">
               <el-button link type="primary" @click="open(row)">详情</el-button>
               <slot v-if="admin" name="actions" :row="row" />
@@ -279,10 +408,12 @@ defineExpose({ reload })
           </el-table-column>
         </el-table>
         <footer>
-          <span>共 {{ filtered.length }} 位会员</span>
+          <span>共 {{ accounts ? total : filtered.length }} 位会员</span>
           <el-pagination
-            v-model:current-page="page"
-            :total="filtered.length"
+            :current-page="page"
+            :disabled="loading || busy"
+            @current-change="(n: number) => (accounts ? reload(false, n) : (page = n))"
+            :total="accounts ? total : filtered.length"
             :page-size="pageSize"
             :pager-count="5"
             layout="prev, pager, next"
@@ -302,24 +433,30 @@ defineExpose({ reload })
           <h2>{{ detail.name }}</h2>
           <small>{{ detail.cardNumber }} · {{ detail.levelName }}</small>
         </div>
-        <b>{{ detail.points }} 分</b>
+        <b v-if="detail.points != null">{{ detail.points }} 分</b>
       </div>
       <dl>
         <dt>会员编号</dt>
         <dd>{{ detail.id }}</dd>
         <dt>入会来源</dt>
-        <dd>{{ detail.source === 'online' ? '商城入会' : '线下登记' }}</dd>
+        <dd>{{ sourceText(detail) }}</dd>
         <dt>入会时间</dt>
-        <dd>{{ orderTime(detail.createdAt) }}</dd>
+        <dd>{{ detail.createdAt ? orderTime(detail.createdAt) : '—' }}</dd>
         <dt>归属门店</dt>
         <dd>{{ detail.storeName }}</dd>
         <dt>会员状态</dt>
-        <dd>{{ detail.enabled ? '已启用' : '已停用' }}</dd>
+        <dd>{{ statusText(detail) }}</dd>
         <dt>手机号码</dt>
         <dd>{{ detail.phone }}</dd>
         <template v-if="admin && 'nickname' in detail">
-          <dt>定级方式</dt>
-          <dd>{{ detail.manualLevel ? '手动指定' : '按积分自动定级' }}</dd>
+          <template v-if="accounts"
+            ><dt>登录账号</dt>
+            <dd>{{ detail.account === '-1' ? '渠道账号' : detail.account }}</dd></template
+          >
+          <template v-else
+            ><dt>定级方式</dt>
+            <dd>{{ detail.manualLevel ? '手动指定' : '按积分自动定级' }}</dd></template
+          >
           <dt>昵称</dt>
           <dd>{{ detail.nickname || '未填写' }}</dd>
           <dt>性别</dt>

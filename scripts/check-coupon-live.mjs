@@ -78,6 +78,8 @@ async function home() {
   await expect(button(page, '提交订单')).toBeEnabled()
   await expect(page.locator('footer')).toContainText('¥49')
   await button(page, '选择优惠券').click()
+  // 券列表并发试算每张可用券，等选项加载完毕再捕获顾客选券后的报价。
+  await expect(button(card, '使用')).toBeEnabled()
   const quote = await observe(page, '/Home/OrderRequest/quote', () => button(card, '使用').click())
   assert.equal(quote.total_price, 49)
   assert.equal(quote.discount_amount, 5)

@@ -17,7 +17,7 @@ import 'vant/es/image/index.css'
 import 'vant/es/image-preview/index.css'
 import './theme.css'
 import { connect, demo } from './shop'
-import { currentShop, javaPage, memberPage, shopLink } from './live/context'
+import { currentShop, memberPage, shopLink } from './live/context'
 import App from './App.vue'
 import Storefront from './Storefront.vue'
 import Category from './Category.vue'
@@ -84,10 +84,6 @@ async function start() {
           const target = new URL(shopLink('online'))
           target.hash = to.fullPath
           location.assign(target.href)
-          return false
-        }
-        if (to.path === '/profile') {
-          location.replace(javaPage('MemberHandle/customerInfo'))
           return false
         }
         if (/^\/(support|gifts)(?:\/|$)/.test(to.path)) {

@@ -3,18 +3,22 @@ import { defineStore } from 'pinia'
 import { showToast } from 'vant'
 import {
   createMallClient,
-  type MallApi,
   type MallProduct,
   type MallSelection,
   type MallGuide,
   type Store,
 } from '@weact/api'
-import { customerSession, shopLink } from './live/context'
+import { customerSession, shopLink, currentShop } from './live/context'
+import type { ShopApi } from './live'
 import { errorText } from './format'
 
 export const demo = __WEACT_BACKEND__ !== 'api'
-export let api: MallApi
+export let api: ShopApi
 let prefix = 'weact:wemall:demo:'
+export async function profileCenter() {
+  if (__WEACT_BACKEND__ === 'api') return (await import('./live/member')).readProfile(currentShop())
+  return api.memberCenter()
+}
 export async function connect() {
   if (__WEACT_BACKEND__ === 'api') {
     const session = await customerSession()

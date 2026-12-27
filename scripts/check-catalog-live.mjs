@@ -58,7 +58,11 @@ async function createCategory(name, parent) {
   return id
 }
 async function categories() {
-  await page.locator('.entries a[href="/Admin/ProductManage/productView"]').click()
+  await page.locator('.entries a[href="#/products"]').click()
+  await button('商品分类').click()
+  await expect(page.getByRole('heading', { name: '商品分类' })).toBeVisible()
+  // 对原生表单单独进行兼容性验收。统一 Vue 表单另见 check-product-editor、check-import。
+  await page.goto(new URL('/Admin/ProductManage/productView', page.url()).href)
   await readyLedger()
   await link('商品分类').click()
   const root = await createCategory(title)
@@ -216,7 +220,9 @@ async function imports(id) {
 }
 async function postage() {
   await page.goto(new URL('/admin/#/dashboard', page.url()).href)
-  await page.locator('.entries a[href="/Admin/PostageManage/postageModeView"]').click()
+  await page.locator('.entries a[href="#/postage"]').click()
+  await expect(page.locator('.postage h2')).toContainText(/邮费|运费/)
+  await page.goto(new URL('/Admin/PostageManage/postageModeView', page.url()).href)
   await link('新增模板').click()
   await fill({ mna: title, cuc: '快递' + code, vallist: '江苏,浙江', deflist: 8, inclist: 3 })
   await button('添加分区').click()
