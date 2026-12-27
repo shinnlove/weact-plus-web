@@ -155,6 +155,7 @@ export function createClient(scope: Scope, options: ClientOptions): MerchantApi 
     movements: () => get('/movements'),
     move: (data) => post('/movements', data),
     receive: (id) => post(move(id) + '/receive'),
+    reject: (id) => post(move(id) + '/reject'),
     cancel: (id) => post(move(id) + '/cancel'),
     reset: () => post('/reset'),
   }

@@ -251,7 +251,9 @@ export function presentMovement(doc: DocumentRow, actor: Profile): Movement {
     canReceive:
       doc.status === 'pending' &&
       doc.targetId === actor.storeId &&
-      actor.permissions.includes('movement:receive'),
+      actor.permissions.includes(
+        actor.scope === 'admin' ? 'movement:receive-return' : 'movement:receive',
+      ),
     canCancel:
       doc.status === 'pending' &&
       sourceId === actor.storeId &&
@@ -274,15 +276,17 @@ export function submit(db: Ledger, actor: Profile, data: MoveInput) {
   const sourceId = actor.storeId
   const { productId, targetId } = data
   if (targetId === sourceId) fail(400, '不能调拨到本店')
-  if (!branches.some((b) => b.id === targetId)) fail(400, '请选择收货分店')
-  if (!destinations(actor).some((store) => store.id === targetId)) fail(403, '只能调拨给同区域门店')
+  const returning = actor.scope === 'subbranch' && targetId === cloud
+  if (!returning && !branches.some((b) => b.id === targetId)) fail(400, '请选择收货分店')
+  if (!returning && !destinations(actor).some((store) => store.id === targetId))
+    fail(403, '只能调拨给同区域门店')
   const product = lookup(db, productId)
   const from = product.byStore[sourceId]
   const to = product.byStore[targetId]
   if (
     !from ||
     !to ||
-    !Object.hasOwn(product.branchActive, targetId) ||
+    (!returning && !Object.hasOwn(product.branchActive, targetId)) ||
     (sourceId !== cloud && !Object.hasOwn(product.branchActive, sourceId))
   )
     fail(403, '调出方和收货方均须先开通该商品的销售权限')
@@ -323,11 +327,17 @@ export function submit(db: Ledger, actor: Profile, data: MoveInput) {
   return presentMovement(doc, actor)
 }
 
-export function finalize(db: Ledger, actor: Profile, id: string, outcome: 'received' | 'cancelled') {
+export function finalize(
+  db: Ledger,
+  actor: Profile,
+  id: string,
+  outcome: Exclude<Movement['status'], 'pending'>,
+) {
   const row = db.documents.find((doc) => doc.id === id) ?? fail(404, '单据不存在')
   const receiving = outcome === 'received'
-  if (actor.storeId !== (receiving ? row.targetId : row.sourceId)) {
-    fail(403, receiving ? '仅收货门店可确认收货' : '仅调出方可撤销单据')
+  const inbound = outcome !== 'cancelled'
+  if (actor.storeId !== (inbound ? row.targetId : row.sourceId)) {
+    fail(403, inbound ? '仅收货方可签收或拒收' : '仅调出方可撤销单据')
   }
   if (row.status !== 'pending') fail(409, '该单据已处理，请勿重复操作')
   const { byStore } = lookup(db, row.productId)
@@ -339,5 +349,6 @@ export function finalize(db: Ledger, actor: Profile, id: string, outcome: 'recei
     destination.stock += line.quantity
   }
   row.status = outcome
+  row.resolvedAt = new Date().toISOString()
   return presentMovement(row, actor)
 }

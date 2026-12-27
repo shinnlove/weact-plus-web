@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { Download, RefreshCw } from '@lucide/vue'
 import type { MerchantApi, Order, Profile } from '@weact/api'
+import type { DeskOrder } from '@weact/ui/officeOrders'
 import OrderTable from '@weact/ui/OrderTable.vue'
 import { allowedActions, downloadOrders, useOrderList } from '@weact/ui/OrderList'
 
@@ -10,6 +11,11 @@ const fulfillment = ref('')
 const visible = (order: Order) =>
   props.profile.scope === 'subbranch' && order.storeId === props.profile.storeId
 const {
+  source,
+  more,
+  serverPage,
+  readPage,
+  search,
   busy,
   archived,
   error,
@@ -26,10 +32,11 @@ const {
   counts,
   filtered,
   changeStatus,
-} = useOrderList(props, visible, (order) => {
+} = useOrderList(props, visible, (order: DeskOrder) => {
   if (!fulfillment.value) return true
   if (fulfillment.value === 'pickup') return order.deliveryMethod === 'pickup'
   return (
+    !order.unverifiedStage &&
     order.status === 'paid' &&
     (fulfillment.value === 'waiting'
       ? order.accepted === false
@@ -57,7 +64,11 @@ function clear() {
     <div class="page-head">
       <div>
         <h1>本店订单</h1>
-        <p>{{ profile.storeName }} · 接单备货与快递发货，到店自提由云总店确认</p>
+        <p>
+          {{ profile.storeName }} · 接单备货与快递发货{{
+            profile.permissions.includes('pickup') ? '、自提确认' : '，到店自提由云总店确认'
+          }}
+        </p>
       </div>
       <div>
         <el-button :icon="RefreshCw" :loading="busy" @click="reload">刷新</el-button>
@@ -66,7 +77,7 @@ function clear() {
           :icon="Download"
           :disabled="busy || !!error || !filtered.length"
           @click="downloadOrders(profile.storeName + '订单', filtered)"
-          >导出订单</el-button
+          >{{ source.paged ? '导出本页' : '导出订单' }}</el-button
         >
       </div>
     </div>
@@ -77,6 +88,11 @@ function clear() {
       v-model:filters="filters"
       v-model:period="period"
       :api="api"
+      :source="source"
+      :more="more"
+      :server-page="serverPage"
+      @page="readPage"
+      @search="search"
       :rows="filtered"
       :actions="actions"
       :visible="visible"
@@ -87,7 +103,7 @@ function clear() {
       :querying="querying"
       :query-error="queryError"
       :error="error"
-      :batch="profile.permissions.includes('order:write')"
+      :batch="!source.paged && profile.permissions.includes('order:write')"
       :filter-key="fulfillment"
       @reset="clear"
       @load="reload"

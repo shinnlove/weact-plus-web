@@ -1,57 +1,37 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Clock3, RefreshCw, Search, Undo2 } from '@lucide/vue'
 import type { MerchantApi, Movement, Profile } from '@weact/api'
+import { hasProducts } from '@weact/ui/useStock'
+import { useMovementRows, labels, tags as tag, dateLabel } from '@weact/ui/useMovementRows'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const route = useRoute()
 const router = useRouter()
-const labels = { pending: '待收货', received: '已收货', cancelled: '已撤销' } as const
-const tag = { pending: 'warning', received: 'success', cancelled: 'info' } as const
+const {
+  rows: records,
+  loading,
+  failure: error,
+  pending: cancelling,
+  detailId,
+  more,
+  onlyPending,
+  load,
+  settle,
+  canCreate,
+} = useMovementRows(props)
 const states = {
-  pending: {
-    icon: Clock3,
-    step: '等待分店收货',
-    description: '云库已扣减可用库存，分店收货前计入在途。',
-  },
-  received: {
-    icon: Check,
-    step: '分店已收货',
-    description: '分店已确认收货，库存已从在途转为分店可用。',
-  },
-  cancelled: { icon: Undo2, step: '已退回云总库', description: '在途数量已扣回，云库可用库存已恢复。' },
+  pending: { icon: Clock3, step: '等待收货', description: '发货仓已扣减可用库存，确认收货前计入在途。' },
+  received: { icon: Check, step: '已收货', description: '收货仓已确认，库存已从在途转为可用。' },
+  cancelled: { icon: Undo2, step: '已撤销', description: '在途数量已扣回，发货仓可用库存已恢复。' },
+  rejected: { icon: Undo2, step: '已拒收', description: '收货仓已拒收，库存已退回发货仓。' },
 }
-const records = ref<Movement[]>([])
-const loading = ref(false)
-const error = ref('')
-const cancelling = ref('')
 const keyword = ref('')
 const status = ref('')
 const page = ref(1)
 const pageSize = 10
-const detailId = computed(() => (typeof route.query.id === 'string' ? route.query.id : ''))
 const detail = computed(() => records.value.find((row) => row.id === detailId.value))
-const canCreate = computed(() => props.profile.permissions.includes('movement:create'))
-function canCancel(row: Movement) {
-  return (
-    row.status === 'pending' && row.canCancel && props.profile.permissions.includes('movement:cancel')
-  )
-}
-const shanghaiTime = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-})
-function dateLabel(value: string) {
-  const date = new Date(value)
-  return Number.isFinite(date.getTime()) ? shanghaiTime.format(date) : value
-}
 function total(row: Movement) {
   return row.lines.reduce((sum, line) => sum + line.quantity, 0)
 }
@@ -61,7 +41,7 @@ const filtered = computed(() => {
   return records.value.filter(
     (row) =>
       (!status.value || row.status === status.value) &&
-      [row.id, row.productName, row.productCode, row.targetName].some((field) =>
+      [row.id, row.productName, row.productCode, row.sourceName, row.targetName].some((field) =>
         field.toLowerCase().includes(search),
       ),
   )
@@ -73,6 +53,7 @@ watch(
   () => route.query.status,
   (value) => {
     status.value = typeof value === 'string' && Object.hasOwn(labels, value) ? value : ''
+    onlyPending.value = status.value === 'pending'
   },
   { immediate: true },
 )
@@ -91,42 +72,6 @@ function changeStatus(value: string | number | boolean | undefined) {
 function show(id?: string) {
   void router.push({ query: { ...route.query, id } })
 }
-
-async function load() {
-  if (loading.value) return
-  loading.value = true
-  error.value = ''
-  try {
-    // 云总店接口按当前身份返回云库来源单据，门店间调拨属于分店后台。
-    records.value = await props.api.movements()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '分拨单加载失败'
-  } finally {
-    loading.value = false
-  }
-}
-onMounted(load)
-
-async function cancel(row: Movement) {
-  if (!canCancel(row) || cancelling.value || loading.value) return
-  cancelling.value = row.id
-  try {
-    await ElMessageBox.confirm(
-      '撤销 ' + row.id + ' 后，' + row.targetName + ' 的 ' + total(row) + ' 件在途商品将退回云总库。',
-      '撤销分拨单',
-      { type: 'warning', confirmButtonText: '确认撤销', cancelButtonText: '暂不撤销' },
-    )
-    const updated = await props.api.cancel(row.id)
-    records.value = records.value.map((item) => (item.id === updated.id ? updated : item))
-    ElMessage.success('分拨单已撤销，库存已退回云总库')
-  } catch (reason) {
-    if (reason === 'cancel' || reason === 'close') return
-    ElMessage.error(reason instanceof Error ? reason.message : '撤销失败，请核对单据状态')
-    await load()
-  } finally {
-    cancelling.value = ''
-  }
-}
 </script>
 
 <template>
@@ -134,10 +79,10 @@ async function cancel(row: Movement) {
     <header class="page-head">
       <div>
         <h1>{{ detailId ? '云库分拨单详情' : '云库分拨单' }}</h1>
-        <p>{{ detailId ? '单号 ' + detailId : '云总库发往各分店的实物分拨记录' }}</p>
+        <p>{{ detailId ? '单号 ' + detailId : '查看分拨、退回及在途单据' }}</p>
       </div>
       <div class="actions">
-        <el-button :loading="loading" :disabled="!!cancelling" @click="load">
+        <el-button :loading="loading" :disabled="!!cancelling" @click="load()">
           <RefreshCw v-if="!loading" :size="15" />刷新
         </el-button>
         <el-button v-if="detailId" @click="show()">返回列表</el-button>
@@ -164,17 +109,31 @@ async function cancel(row: Movement) {
             </p>
           </div>
           <el-button
-            v-if="canCancel(detail)"
+            v-if="detail.canCancel"
             :loading="!!cancelling"
             :disabled="loading"
-            @click="cancel(detail)"
+            @click="settle(detail, 'cancelled')"
           >
             撤销分拨
           </el-button>
+          <template v-if="detail.canReceive">
+            <el-button
+              type="primary"
+              :disabled="!!cancelling || loading"
+              @click="settle(detail, 'received')"
+              >确认收货</el-button
+            >
+            <el-button
+              type="danger"
+              :disabled="!!cancelling || loading"
+              @click="settle(detail, 'rejected')"
+              >拒收</el-button
+            >
+          </template>
         </div>
         <el-steps align-center :active="detail.status === 'pending' ? 2 : 3" finish-status="success">
           <el-step title="提交分拨单" />
-          <el-step title="云总库已出库" />
+          <el-step :title="detail.sourceName + '已出库'" />
           <el-step :title="states[detail.status].step" />
         </el-steps>
       </section>
@@ -195,9 +154,14 @@ async function cancel(row: Movement) {
           </el-table-column>
         </el-table>
         <div class="note"><span>分拨备注</span>{{ detail.note || '无' }}</div>
+        <div class="note" v-if="detail.resolvedAt">
+          <span>结案时间</span>{{ dateLabel(detail.resolvedAt) }}
+        </div>
       </section>
       <el-alert :title="states[detail.status].description" type="info" show-icon :closable="false" />
-      <footer><el-button @click="router.push('/products')">返回商品列表</el-button></footer>
+      <footer v-if="hasProducts(profile)">
+        <el-button @click="router.push('/products')">返回商品列表</el-button>
+      </footer>
     </template>
     <el-empty v-else-if="detailId" class="panel" description="未找到该分拨单，请返回列表核对单号。" />
 
@@ -211,7 +175,7 @@ async function cancel(row: Movement) {
         </el-radio-group>
         <el-input
           v-model="keyword"
-          placeholder="搜索单号、商品、货号或接收分店"
+          placeholder="搜索单号、商品、货号或收发仓"
           clearable
           :prefix-icon="Search"
         />
@@ -232,7 +196,11 @@ async function cancel(row: Movement) {
             >{{ row.productName }}<small>{{ row.productCode }}</small></template
           >
         </el-table-column>
-        <el-table-column prop="targetName" label="接收分店" min-width="125" />
+        <el-table-column label="收发仓" min-width="162"
+          ><template #default="{ row }"
+            >{{ row.sourceName }} → {{ row.targetName }}</template
+          ></el-table-column
+        >
         <el-table-column label="数量" width="78">
           <template #default="{ row }">{{ total(row) }} 件</template>
         </el-table-column>
@@ -241,22 +209,41 @@ async function cancel(row: Movement) {
             <el-tag :type="tag[row.status]" effect="light">{{ labels[row.status] }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="118" fixed="right">
+        <el-table-column label="操作" width="184" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link @click="show(row.id)">详情</el-button>
+            <template v-if="row.canReceive">
+              <el-button
+                link
+                type="primary"
+                :disabled="loading || !!cancelling"
+                @click="settle(row, 'received')"
+                >确认收货</el-button
+              >
+              <el-button
+                link
+                type="danger"
+                :disabled="loading || !!cancelling"
+                @click="settle(row, 'rejected')"
+                >拒收</el-button
+              >
+            </template>
             <el-button
-              v-if="canCancel(row)"
+              v-if="row.canCancel"
               type="danger"
               link
               :disabled="loading || !!cancelling"
               :loading="cancelling === row.id"
-              @click="cancel(row)"
+              @click="settle(row, 'cancelled')"
               >撤销</el-button
             >
           </template>
         </el-table-column>
       </el-table>
       <footer>
+        <el-button v-if="more" :disabled="loading || !!cancelling" @click="load(true)"
+          >加载更多单据（仅筛选已加载记录）</el-button
+        >
         <el-pagination
           v-model:current-page="page"
           :total="filtered.length"

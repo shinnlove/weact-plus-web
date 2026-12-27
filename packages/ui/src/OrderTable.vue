@@ -15,11 +15,15 @@ import {
   statusTone,
 } from './OrderList'
 import { acceptanceLabel, reviewLabel, type OrderFilters } from './orderFilters'
+import type { OrderSource } from './officeOrders'
 import OrderDetail from './OrderDetail.vue'
 import OrderEditor from './OrderEditor.vue'
 
 const props = defineProps<{
   api: MerchantApi
+  source: OrderSource
+  serverPage: number
+  more: boolean
   merchant?: boolean
   allowHide?: boolean
   viewTrade?: boolean
@@ -36,8 +40,15 @@ const props = defineProps<{
   batch: boolean
   filterKey: string
 }>()
-const emit = defineEmits<{ reset: []; load: []; updated: [order: Order]; status: [key: string] }>()
-const demo = __WEACT_BACKEND__ !== 'api'
+const emit = defineEmits<{
+  search: []
+  page: [page: number]
+  reset: []
+  load: []
+  updated: [order: Order]
+  status: [key: string]
+}>()
+const demo = !props.source.paged
 const archived = defineModel<boolean>('archived', { default: false })
 const operation = ref<'accept' | 'mark' | 'hide'>('accept')
 const term = defineModel<string>('term', { required: true })
@@ -51,7 +62,9 @@ const selected = ref<Order[]>([])
 const editing = ref<{ order: Order; action: ActionType }>()
 const busy = computed(() => props.loading || pending.value)
 const shown = computed(() =>
-  props.rows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+  props.source.paged
+    ? props.rows
+    : props.rows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
 )
 const canAccept = (row: Order) => props.actions(row).includes('accept')
 function selectable(row: Order) {
@@ -133,10 +146,10 @@ async function open(row: Order) {
   if (busy.value || !props.visible(row)) return
   pending.value = true
   try {
-    const found = await props.api.order(row.id)
+    const found = await props.source.detail(row)
     if (found.id !== row.id || !props.visible(found)) throw new Error('未找到权限范围内的订单')
     detail.value = found
-    if (found.version !== row.version) emit('updated', found)
+    if (found.version !== row.version || props.source.paged) emit('updated', found)
   } catch (e) {
     ElMessage.error(failureText(e))
   } finally {
@@ -229,7 +242,7 @@ async function acceptSelected() {
           type="tel"
           clearable
           aria-label="下单人电话"
-          placeholder="电话"
+          :placeholder="source.paged ? '下单人电话' : '电话'"
         >
           <template #prefix><span class="phone-label">下单人</span></template>
         </el-input>
@@ -238,7 +251,7 @@ async function acceptSelected() {
           type="tel"
           clearable
           aria-label="收货人电话"
-          placeholder="电话"
+          :placeholder="source.paged ? '收件人电话' : '电话'"
         >
           <template #prefix><span class="phone-label">收货人</span></template>
         </el-input>
@@ -258,9 +271,13 @@ async function acceptSelected() {
           :prefix-icon="Search"
           clearable
           aria-label="搜索订单"
-          placeholder="订单号、姓名、电话、商品或快递单号"
+          :placeholder="source.paged ? '订单编号' : '订单号、姓名、电话、商品或快递单号'"
+          @keyup.enter="source.paged && emit('search')"
         />
         <slot name="filters" />
+        <el-button v-if="source.paged" type="primary" :disabled="busy" @click="emit('search')"
+          >查询</el-button
+        >
         <el-button @click="clearFilters">重置</el-button>
         <template v-if="batch && demo && allowHide">
           <el-checkbox v-model="archived">查看已隐藏</el-checkbox>
@@ -287,6 +304,9 @@ async function acceptSelected() {
           >批量接单{{ selected.length ? ' (' + selected.length + ')' : '' }}</el-button
         >
       </div>
+      <small v-if="source.paged" class="review-help"
+        >按编号、完整电话、接单与评价状态查询全部订单。日期、门店、任务及状态标签筛选本页。</small
+      >
       <small v-if="filters.review && status !== 'all' && status !== 'completed'" class="review-help">
         评价状态仅适用于已完成订单。
         <el-button link type="primary" @click="emit('status', 'completed')">查看已完成</el-button>
@@ -309,7 +329,7 @@ async function acceptSelected() {
             <small>{{ orderTime(row.createdAt) }}</small>
           </template>
         </el-table-column>
-        <el-table-column label="商品 / 规格" min-width="164">
+        <el-table-column v-if="!source.paged" label="商品 / 规格" min-width="164">
           <template #default="{ row }">
             <div v-if="row.items.length" class="item">
               <img :src="row.items[0].image" alt="" />
@@ -328,10 +348,16 @@ async function acceptSelected() {
           </template>
         </el-table-column>
         <slot name="ownership" />
-        <el-table-column label="收货人 / 电话" min-width="111">
+        <el-table-column v-if="!source.paged" label="收货人 / 电话" min-width="111">
           <template #default="{ row }"
             >{{ row.receiver }}<small>{{ row.phone }}</small></template
           >
+        </el-table-column>
+        <el-table-column v-if="source.paged" label="配送 / 运单号" min-width="134">
+          <template #default="{ row }">
+            {{ row.deliveryMethod === 'pickup' ? '到店自提' : '快递配送'
+            }}<small>{{ row.logistics?.trackingNo || '—' }}</small>
+          </template>
         </el-table-column>
         <el-table-column label="应付 / 实付" min-width="101">
           <template #default="{ row }"
@@ -353,6 +379,9 @@ async function acceptSelected() {
           <template #default="{ row }">
             <div class="controls">
               <el-button link type="primary" @click="open(row)">详情</el-button>
+              <router-link v-if="row.hasAftercare" :to="{ path: '/refunds', query: { oid: row.id } }"
+                >查看售后</router-link
+              >
               <el-button
                 v-if="viewTrade"
                 link
@@ -392,8 +421,16 @@ async function acceptSelected() {
         </el-table-column>
       </el-table>
       <footer>
-        <span>共 {{ rows.length }} 笔订单</span>
+        <span>{{ source.paged ? '本页' : '共' }} {{ rows.length }} 笔订单</span>
+        <div v-if="source.paged">
+          <el-button :disabled="busy || serverPage <= 1" @click="emit('page', serverPage - 1)"
+            >上一页</el-button
+          >
+          第 {{ serverPage }} 页
+          <el-button :disabled="busy || !more" @click="emit('page', serverPage + 1)">下一页</el-button>
+        </div>
         <el-pagination
+          v-else
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :total="rows.length"
@@ -414,6 +451,7 @@ async function acceptSelected() {
   />
   <OrderEditor
     :merchant="merchant"
+    :source="source"
     v-if="editing"
     :api="api"
     :order="editing.order"

@@ -10,6 +10,11 @@ const store = ref('')
 const visible = () => props.profile.scope === 'admin'
 const {
   rows,
+  source,
+  more,
+  serverPage,
+  readPage,
+  search,
   busy,
   archived,
   error,
@@ -60,7 +65,7 @@ function clear() {
           :icon="Download"
           :disabled="busy || !!error || !filtered.length"
           @click="downloadOrders('全部订单', filtered)"
-          >导出订单</el-button
+          >{{ source.paged ? '导出本页' : '导出订单' }}</el-button
         >
       </div>
     </div>
@@ -73,6 +78,11 @@ function clear() {
       v-model:filters="filters"
       v-model:period="period"
       :api="api"
+      :source="source"
+      :more="more"
+      :server-page="serverPage"
+      @page="readPage"
+      @search="search"
       :rows="filtered"
       :actions="actions"
       :visible="visible"
@@ -83,7 +93,7 @@ function clear() {
       :querying="querying"
       :query-error="queryError"
       :error="error"
-      :batch="profile.permissions.includes('order:write')"
+      :batch="!source.paged && profile.permissions.includes('order:write')"
       :filter-key="store"
       @reset="clear"
       @load="reload"

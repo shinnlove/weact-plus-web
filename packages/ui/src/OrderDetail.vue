@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { acceptanceLabel, reviewLabel } from './orderFilters'
-import type { Order } from '@weact/api'
+import type { DeskOrder } from './officeOrders'
 import {
   type ActionType,
   actionLabel,
@@ -10,11 +10,11 @@ import {
   orderState,
   statusTone,
 } from './OrderList'
-const props = defineProps<{ order: Order; actions: ActionType[]; editing: boolean }>()
+const props = defineProps<{ order: DeskOrder; actions: ActionType[]; editing: boolean }>()
 defineEmits<{ close: []; edit: [action: ActionType] }>()
 const physical = computed(() => !['online', 'cloud'].includes(props.order.storeId))
 const guided = computed(() => physical.value && !!props.order.guideId && props.order.guideId !== '-1')
-const demo = __WEACT_BACKEND__ !== 'api'
+const demo = !props.order.summary
 </script>
 <template>
   <el-drawer
@@ -37,7 +37,7 @@ const demo = __WEACT_BACKEND__ !== 'api'
       <dl class="mall">
         <dt>发起申请</dt>
         <dd>
-          {{ order.refund.source === 'customer' ? '顾客' : '商家' }}　{{
+          {{ order.summary ? '' : order.refund.source === 'customer' ? '顾客' : '商家' }}　{{
             orderTime(order.refund.appliedAt)
           }}
           <small>申请时订单{{ orderState({ ...order, status: order.refund.previousStatus }) }}</small>
@@ -46,13 +46,17 @@ const demo = __WEACT_BACKEND__ !== 'api'
         <dd>{{ order.refund.reason }}</dd>
         <dt>处理结果</dt>
         <dd v-if="order.refund.status === 'pending'">
-          等待审核
+          待审核
           <small v-if="order.refund.claimableAt">
             若商家未处理，顾客可于 {{ orderTime(order.refund.claimableAt) }} 起申领退款。
           </small>
         </dd>
         <dd v-else>
-          <template v-if="order.refund.status === 'rejected'"
+          <template v-if="order.difference"
+            >已退差价 · {{ order.refund.rejectionReason }}
+            {{ money(order.refund.amount ?? NaN) }}</template
+          >
+          <template v-else-if="order.refund.status === 'rejected'"
             >已驳回 · {{ order.refund.rejectionReason }}</template
           >
           <template v-else>
@@ -66,9 +70,9 @@ const demo = __WEACT_BACKEND__ !== 'api'
         </dd>
       </dl>
     </template>
-    <h3>商品明细</h3>
+    <h3 v-if="order.items.length">商品明细</h3>
     <div v-for="item in order.items" :key="item.skuId" class="line">
-      <img :src="item.image" alt="" />
+      <img v-if="item.image" :src="item.image" alt="" />
       <div class="name">
         <b>{{ item.name }}</b><small>{{ item.code }}　·　{{ item.color }} / {{ item.size }}</small>
         <small v-if="item.rewardPoints != null || (guided && item.commission != null)">
@@ -81,10 +85,10 @@ const demo = __WEACT_BACKEND__ !== 'api'
       <b>{{ money((Math.round(item.unitPrice * 100) * item.quantity) / 100) }}</b>
     </div>
     <div class="totals">
-      <span>商品额 {{ money(order.subtotal) }}</span>
-      <span>运费 {{ money(order.freight) }}</span>
+      <span v-if="Number.isFinite(order.subtotal)">商品额 {{ money(order.subtotal) }}</span>
+      <span v-if="Number.isFinite(order.freight)">运费 {{ money(order.freight) }}</span>
       <span v-if="order.coupon">优惠券 · {{ order.coupon.name }} −{{ money(order.coupon.amount) }}</span>
-      <span>调价 {{ money(order.adjustment) }}</span>
+      <span v-if="Number.isFinite(order.adjustment)">调价 {{ money(order.adjustment) }}</span>
       <b>应付 {{ money(order.payable) }}</b>
     </div>
     <div class="payment">
@@ -117,14 +121,14 @@ const demo = __WEACT_BACKEND__ !== 'api'
         <dd>{{ reviewLabel(order) }}</dd>
       </template>
       <dt>收货人</dt>
-      <dd>{{ order.receiver }}　{{ order.phone }}</dd>
+      <dd>{{ order.receiver || order.phone ? order.receiver : '—' }}　{{ order.phone }}</dd>
       <template v-if="order.deliveryMethod === 'pickup'">
         <dt>到店自提</dt>
         <dd>{{ order.storeName }}</dd>
       </template>
       <template v-else>
         <dt>收货地址</dt>
-        <dd>{{ order.address }}</dd>
+        <dd>{{ order.address || '—' }}</dd>
         <dt>物流信息</dt>
         <dd v-if="order.logistics">
           {{ order.logistics.carrier }}　{{ order.logistics.trackingNo }}
@@ -144,7 +148,7 @@ const demo = __WEACT_BACKEND__ !== 'api'
         <dd>{{ order.cancelReason }}</dd></template
       >
     </dl>
-    <h3>订单记录</h3>
+    <h3 v-if="order.history.length">订单记录</h3>
     <ol>
       <li v-for="(entry, index) in order.history" :key="index">
         {{ entry.message }}

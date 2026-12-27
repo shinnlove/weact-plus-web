@@ -2,16 +2,22 @@ import { ref, shallowRef, computed, type Component } from 'vue'
 import { defineStore } from 'pinia'
 import { appRouter } from './history'
 import { ElMessage } from 'element-plus'
-import { createClient, type Profile, type Scope, type Account } from '@weact/api'
+import { createClient, type Profile, type Scope, type Account, type MerchantApi } from '@weact/api'
 
-import { readOffice, officeRequest, legacyPages } from './liveOffice'
+import { readOffice, officeRequest } from './liveOffice'
+import { overview } from './overview'
 import { links, visibleMenu } from './navigation'
-export async function createSession(scope: Scope, pages: Record<string, Component>) {
+export async function createSession(
+  scope: Scope,
+  pages: Record<string, Component>,
+  extend?: (api: MerchantApi) => Partial<MerchantApi>,
+) {
   const live = __WEACT_BACKEND__ === 'api'
   const key = 'weact:' + scope + ':token'
   const router = appRouter(scope, {
     routes: [
       { path: '/login', component: { render: () => null } },
+      ...(scope === 'subbranch' ? [{ path: '/allocate', redirect: '/transfer' }] : []),
       ...Object.entries(pages).map(([path, component]) => ({ path, component })),
       { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
     ],
@@ -65,6 +71,13 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
       }
     },
   })
+  if (live) {
+    Object.assign(api, extend?.(api))
+    api.dashboard = async () => {
+      if (!store.profile) throw new Error('请先登录')
+      return overview(store.profile, officeRequest)
+    }
+  }
   // 离线功能总览允许深链。登录后仍要用当前账号实际获授的菜单重新核对入口。
   let requested = ''
   async function login(username: string, password: string) {
@@ -113,10 +126,6 @@ export async function createSession(scope: Scope, pages: Record<string, Componen
       return to.path === '/login' || '/login'
     }
     if (store.allowed.includes(to.path)) {
-      if (live && scope === 'admin' && Object.hasOwn(legacyPages, to.path.slice(1))) {
-        location.assign(legacyPages[to.path.slice(1)])
-        return false
-      }
       return true
     }
     if (!['/login', '/dashboard'].includes(to.path)) ElMessage.warning('当前账号没有此菜单权限')

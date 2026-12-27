@@ -4,7 +4,7 @@ import { Search } from '@lucide/vue'
 import type { CouponRecord, Store } from '@weact/api'
 import { orderCurrency, orderTime } from './OrderList'
 
-const props = defineProps<{ rows: CouponRecord[]; stores?: Store[] }>()
+const props = defineProps<{ rows: CouponRecord[]; stores?: Pick<Store, 'id' | 'name'>[] }>()
 const keyword = ref('')
 const channel = ref('')
 const period = ref<string[] | null>(null)

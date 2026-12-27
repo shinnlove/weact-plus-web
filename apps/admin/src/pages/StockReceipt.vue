@@ -18,6 +18,8 @@ const quantity = ref('')
 const reason = ref('')
 const valid = computed(() => /^[1-9]\d{0,5}$/.test(quantity.value))
 const busy = ref(false)
+const requiresRefresh = ref(false)
+const needsReason = props.product.receiptNotes !== false
 const failure = ref('')
 function resetQuantity() {
   quantity.value = ''
@@ -29,7 +31,8 @@ async function submit() {
   if (
     !sku ||
     !valid.value ||
-    !reason.value.trim() ||
+    (needsReason && !reason.value.trim()) ||
+    requiresRefresh.value ||
     busy.value ||
     (storeId !== 'online' && storeId !== 'cloud')
   )
@@ -50,6 +53,7 @@ async function submit() {
     )
     emit('saved')
   } catch (error) {
+    requiresRefresh.value = error instanceof Error && 'requiresRefresh' in error
     failure.value = error instanceof Error ? error.message : '入库未完成，请刷新后重试'
   } finally {
     busy.value = false
@@ -69,12 +73,12 @@ async function submit() {
     @close="emit('close')"
   >
     <div class="item">
-      <img :src="product.image" alt="" />
+      <img v-if="product.image" :src="product.image" alt="" />
       <div>
         <strong>{{ product.name }}</strong><small>{{ product.code }}</small>
       </div>
     </div>
-    <el-form label-position="top" @submit.prevent="submit" :disabled="busy">
+    <el-form label-position="top" @submit.prevent="submit" :disabled="busy || requiresRefresh">
       <el-form-item label="入库规格" for="receipt-sku">
         <el-select id="receipt-sku" v-model="skuId" @change="resetQuantity">
           <el-option
@@ -107,7 +111,7 @@ async function submit() {
           selected.lastReceipt.reason
         }}
       </p>
-      <el-form-item label="入库原因" for="receipt-reason">
+      <el-form-item v-if="needsReason" label="入库原因" for="receipt-reason">
         <el-input
           id="receipt-reason"
           v-model="reason"
@@ -122,7 +126,7 @@ async function submit() {
       <el-button :disabled="busy" @click="emit('close')">取消</el-button>
       <el-button
         type="primary"
-        :disabled="!valid || !selected || !reason.trim()"
+        :disabled="!valid || !selected || (needsReason && !reason.trim()) || requiresRefresh"
         :loading="busy"
         @click="submit"
         >确认入库</el-button

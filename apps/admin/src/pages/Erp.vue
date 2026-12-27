@@ -8,6 +8,7 @@ import ProductLinks from './catalog/ProductLinks.vue'
 import CatalogBatch, { type CatalogTask } from './CatalogBatch.vue'
 import StockReceipt from './StockReceipt.vue'
 import { downloadCsv } from './importCsv'
+import { loadCategories, workbooks, type Leaf } from './catalog/importSource'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const allowed = computed(
@@ -15,7 +16,12 @@ const allowed = computed(
 )
 const canImport = computed(() => props.profile.permissions.includes('product:import'))
 const canAuthorize = computed(() => props.profile.permissions.includes('product:authorize'))
-const canMove = computed(() => props.profile.permissions.includes('movement:create'))
+const canMove = computed(() =>
+  props.profile.permissions.some((p) => p === 'movement:create' || p === 'inventory:dispatch'),
+)
+const canReadTransit = computed(() =>
+  props.profile.permissions.some((p) => p === 'allocate' || p === 'movement:read'),
+)
 const stores = ref<Store[]>([])
 const locations = computed(() => [
   { id: 'cloud', name: '云总库' },
@@ -26,6 +32,60 @@ const storeId = ref('cloud')
 const storeName = computed(() => locations.value.find((item) => item.id === storeId.value)?.name ?? '')
 const isBranch = computed(() => !['cloud', 'online'].includes(storeId.value))
 const canReceive = computed(() => !isBranch.value && props.profile.permissions.includes('product:write'))
+const exportsXls = computed(() => workbooks(props.profile, storeId.value))
+const selected = ref<Product[]>([])
+const publishing = ref<Product[]>([])
+const category = ref('')
+const leaves = ref<Leaf[]>([])
+const assigning = ref(false)
+const assignError = ref('')
+const canAssign = computed(() => canReceive.value && storeId.value === 'cloud')
+
+async function startAssignment() {
+  if (!canAssign.value || assigning.value || !selected.value.length) return
+  const kind = selected.value[0].kind ?? 'apparel'
+  if (selected.value.some((p) => (p.kind ?? 'apparel') !== kind)) {
+    ElMessage.warning('请按服装和普通商品分别选择分类')
+    return
+  }
+  publishing.value = [...selected.value]
+  category.value = ''
+  leaves.value = []
+  assigning.value = true
+  assignError.value = ''
+  try {
+    leaves.value = (await loadCategories(props.api)).filter((c) => c.kind === kind)
+    if (!leaves.value.length) assignError.value = '暂无对应的末级分类，请先在商品分类里添加。'
+  } catch (e) {
+    assignError.value = message(e)
+  } finally {
+    assigning.value = false
+  }
+}
+async function assign() {
+  if (
+    !canAssign.value ||
+    assigning.value ||
+    assignError.value ||
+    !publishing.value.length ||
+    !leaves.value.some((c) => c.id === category.value)
+  )
+    return
+  const ids = publishing.value.map((p) => p.id)
+  assigning.value = true
+  try {
+    const saved = await props.api.batchProducts({ type: 'assign', ids, categoryId: category.value })
+    if (ids.some((id) => !saved.some((p) => p.id === id && p.active && p.categoryId === category.value)))
+      throw Error('未能确认全部商品的上架状态，请刷新台账核对。')
+    publishing.value = []
+    ElMessage.success('已归类并上架 ' + ids.length + ' 款商品')
+    await load()
+  } catch (e) {
+    assignError.value = message(e)
+  } finally {
+    assigning.value = false
+  }
+}
 const receipt = ref<{ product: Product; skuId?: string }>()
 function receiptSaved() {
   receipt.value = undefined
@@ -97,7 +157,7 @@ const metrics = computed(() => [
   { label: '商品款数', value: matching.value.length, icon: Boxes },
   { label: 'SKU 数量', value: totals.value.skus, icon: Warehouse },
   { label: '可用数量', value: totals.value.available, icon: PackageCheck },
-  { label: '在途数量', value: totals.value.transit, icon: Truck },
+  { label: '在途数量', value: canReadTransit.value ? totals.value.transit : undefined, icon: Truck },
 ])
 function reset() {
   keyword.value = ''
@@ -118,12 +178,13 @@ async function load() {
   const id = ++requestId
   loading.value = true
   error.value = ''
+  selected.value = []
   catalog.value = []
   try {
     const [central, web, branches, local] = await Promise.all([
       props.api.erpProducts('cloud'),
       props.api.erpProducts('online'),
-      props.api.stores(),
+      canAuthorize.value ? props.api.stores() : [],
       isBranch.value ? props.api.erpProducts(storeId.value) : undefined,
     ])
     const products = local ?? (storeId.value === 'cloud' ? central : web)
@@ -142,7 +203,7 @@ async function load() {
 onMounted(load)
 
 const authorizing = ref<Product>()
-const demoLinks = __WEACT_BACKEND__ !== 'api'
+const salesAvailable = computed(() => catalog.value.every((p) => p.skus.every((s) => s.sold != null)))
 const linkProduct = ref<Product>()
 const task = ref<CatalogTask>()
 function authorizationSaved() {
@@ -207,12 +268,12 @@ function exportDetails() {
         s.size,
         s.barcode ?? '',
         s.stock,
-        s.transit,
+        canReadTransit.value ? s.transit : '',
         p.warningThreshold,
         !p.warningThreshold ? '未开启' : warned(p, s) ? '预警' : '正常',
         names.join('、'),
         receiptRows(s).length ? receiptTotal(s) : '',
-        s.sold ?? 0,
+        s.sold ?? '',
         online.value.get(key(p, s))?.stock ?? '',
         online.value.get(key(p, s))?.sold ?? '',
         cloud.value.get(key(p, s))?.stock ?? '',
@@ -230,7 +291,14 @@ async function exportStores() {
       locations.value.map(async (item) => {
         const products = await props.api.erpProducts(item.id)
         const stats = summarize(products)
-        return [item.name, products.length, stats.skus, stats.available, stats.transit, stats.warnings]
+        return [
+          item.name,
+          products.length,
+          stats.skus,
+          stats.available,
+          canReadTransit.value ? stats.transit : '',
+          stats.warnings,
+        ]
       }),
     )
     downloadCsv('全部库存点-库存汇总.csv', [
@@ -253,6 +321,14 @@ async function exportStores() {
         <p>按库存范围核对商品、规格与在途数量</p>
       </div>
       <div v-if="allowed" class="actions">
+        <a
+          v-for="entry in exportsXls"
+          :key="entry.href"
+          class="el-button"
+          :href="entry.href"
+          :title="entry.description"
+          ><Download :size="15" />{{ entry.title }}</a
+        >
         <el-button
           :loading="exporting"
           :disabled="loading || !!error"
@@ -297,7 +373,7 @@ async function exportStores() {
             <span class="icon"><component :is="item.icon" :size="20" /></span>
             <div>
               <span>{{ item.label }}</span><strong>{{
-                loading || error ? '—' : format(item.value)
+                loading || error || item.value == null ? '—' : format(item.value)
               }}</strong>
             </div>
           </div>
@@ -323,12 +399,12 @@ async function exportStores() {
               <el-option value="warning" label="库存预警" />
               <el-option value="total" label="整款库存预警" />
               <el-option value="empty" label="零库存" />
-              <el-option value="transit" label="有在途库存" />
+              <el-option v-if="canReadTransit" value="transit" label="有在途库存" />
             </el-select>
             <el-button @click="reset">重置</el-button>
           </div>
           <div class="limits">
-            <label
+            <label v-if="salesAvailable"
               >销售量至少
               <el-input-number
                 aria-label="销售量至少"
@@ -353,13 +429,29 @@ async function exportStores() {
             <small>库存预警按单个规格判断，整款预警按本仓合计判断。</small>
           </div>
           <div class="caption">
+            <el-button
+              v-if="canAssign"
+              type="primary"
+              plain
+              :disabled="!selected.length || loading || assigning"
+              @click="startAssignment"
+              >归类并上架</el-button
+            >
             <span
-              >展开商品查看各 SKU 明细 · 当前范围已售
-              {{ matching.reduce((n, p) => n + sold(p), 0) }} 件</span
+              >展开商品查看各 SKU 明细
+              <template v-if="salesAvailable"
+                >· 当前范围已售 {{ matching.reduce((n, p) => n + sold(p), 0) }} 件</template
+              ></span
             >
             <span v-if="totals.warnings" class="warning">{{ totals.warnings }} 个 SKU 达到预警值</span>
           </div>
-          <el-table :data="visible" row-key="id" empty-text="当前范围没有符合条件的商品">
+          <el-table
+            :data="visible"
+            row-key="id"
+            empty-text="当前范围没有符合条件的商品"
+            @selection-change="selected = $event"
+          >
+            <el-table-column v-if="canAssign" type="selection" width="42" />
             <el-table-column type="expand" width="40">
               <template #default="{ row }">
                 <div class="detail">
@@ -390,7 +482,7 @@ async function exportStores() {
                         <td>{{ sku.size }}</td>
                         <td>{{ sku.barcode || '—' }}</td>
                         <td :class="{ warning: warned(row, sku) }">{{ sku.stock }} {{ row.unit }}</td>
-                        <td>{{ sku.sold ?? 0 }}</td>
+                        <td>{{ sku.sold ?? '—' }}</td>
                         <td>
                           {{ online.get(key(row, sku))?.stock ?? '—' }} /
                           {{ online.get(key(row, sku))?.sold ?? '—' }}
@@ -399,7 +491,7 @@ async function exportStores() {
                           {{ cloud.get(key(row, sku))?.stock ?? '—' }} /
                           {{ cloud.get(key(row, sku))?.sold ?? '—' }}
                         </td>
-                        <td>{{ sku.transit }}</td>
+                        <td>{{ canReadTransit ? sku.transit : '—' }}</td>
                         <td>
                           <details v-if="receiptRows(sku).length">
                             <summary>共 {{ receiptTotal(sku) }} 件</summary>
@@ -424,11 +516,11 @@ async function exportStores() {
                       </tr>
                     </tbody>
                   </table>
-                  <small
+                  <small v-if="row.receiptNotes !== false"
                     >手动入库只汇总当前库存点已留存的记录，不含期初库存与调拨。历史订单退款成功后扣减销量。</small
                   >
                   <div class="tools">
-                    <el-button v-if="demoLinks" link type="primary" @click="linkProduct = row"
+                    <el-button link type="primary" @click="linkProduct = row"
                       >商品链接与二维码</el-button
                     >
                     <el-button
@@ -456,10 +548,11 @@ async function exportStores() {
                   :to="{ path: '/products', query: { productId: row.id } }"
                   title="查看云总库商品详情"
                 >
-                  <img :src="row.image" alt="" />
+                  <img v-if="row.image" :src="row.image" alt="" /><Boxes v-else :size="32" />
                   <span
                     ><strong>{{ row.name }}</strong
-                    ><small>{{ row.code }}</small></span
+                    ><small>{{ row.code }}</small
+                    ><small>{{ row.category }}</small></span
                   >
                 </RouterLink>
               </template>
@@ -480,15 +573,17 @@ async function exportStores() {
             <el-table-column label="可用" align="right" width="106">
               <template #default="{ row }">
                 <strong>{{ format(stock(row)) }}</strong>
-                <small>已售 {{ sold(row) }}</small>
+                <small>已售 {{ salesAvailable ? sold(row) : '—' }}</small>
                 <small v-if="warningCount(row)" class="warning">{{ warningCount(row) }} 项预警</small>
               </template>
             </el-table-column>
             <el-table-column label="在途" align="right" width="85">
-              <template #default="{ row }">{{ format(transit(row)) }}</template>
+              <template #default="{ row }">{{ canReadTransit ? format(transit(row)) : '—' }}</template>
             </el-table-column>
             <el-table-column label="授权分店" width="100" align="center">
-              <template #default="{ row }">{{ row.authorizedStoreIds?.length ?? 0 }} 家</template>
+              <template #default="{ row }">{{
+                row.authorizedStoreIds ? row.authorizedStoreIds.length + ' 家' : '—'
+              }}</template>
             </el-table-column>
             <el-table-column
               v-if="canAuthorize || canMove || canReceive"
@@ -506,8 +601,8 @@ async function exportStores() {
                   v-if="canMove"
                   type="primary"
                   link
-                  :disabled="!row.authorizedStoreIds?.length"
-                  :title="row.authorizedStoreIds?.length ? '从云总库分拨' : '请先授权分店'"
+                  :disabled="row.authorizedStoreIds?.length === 0"
+                  :title="row.authorizedStoreIds?.length !== 0 ? '从云总库分拨' : '请先授权分店'"
                   @click="$router.push({ path: '/allocate', query: { productId: row.id } })"
                   >分拨</el-button
                 >
@@ -526,6 +621,44 @@ async function exportStores() {
           </div>
         </template>
       </article>
+      <el-dialog
+        v-if="publishing.length"
+        :model-value="true"
+        title="归类并上架"
+        width="min(500px,94vw)"
+        :close-on-click-modal="false"
+        :show-close="!assigning"
+        :close-on-press-escape="!assigning"
+        @close="publishing = []"
+      >
+        <p>
+          以下 {{ publishing.length }} 款商品将移入所选分类并立即在总店上架。分店销售资格和库存保持不变。
+        </p>
+        <ul>
+          <li v-for="p in publishing" :key="p.id">{{ p.code }} · {{ p.name }}（{{ p.category }}）</li>
+        </ul>
+        <el-select
+          v-model="category"
+          aria-label="末级分类"
+          placeholder="请选择末级分类"
+          filterable
+          :loading="assigning"
+          :disabled="assigning || !!assignError"
+        >
+          <el-option v-for="item in leaves" :key="item.id" :value="item.id" :label="item.name" />
+        </el-select>
+        <el-alert v-if="assignError" :closable="false" type="error" :title="assignError" />
+        <template #footer>
+          <el-button :disabled="assigning" @click="publishing = []">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="assigning"
+            :disabled="!category || !!assignError"
+            @click="assign"
+            >确认上架</el-button
+          >
+        </template>
+      </el-dialog>
       <StockReceipt
         v-if="receipt && canReceive"
         :api="api"
@@ -542,11 +675,7 @@ async function exportStores() {
         @close="authorizing = undefined"
         @saved="authorizationSaved"
       />
-      <ProductLinks
-        v-if="linkProduct && demoLinks"
-        :product="linkProduct"
-        @close="linkProduct = undefined"
-      />
+      <ProductLinks v-if="linkProduct" :product="linkProduct" @close="linkProduct = undefined" />
       <CatalogBatch v-if="task" :api="api" :task="task" @saved="batchSaved" @close="task = undefined" />
     </template>
   </section>

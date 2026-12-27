@@ -61,6 +61,18 @@ try {
   await customer.goto(menu + '&tid=A3')
   await button(customer, '确认使用 A3 桌').click()
   const first = await order()
+  // 仅核验收银入口的门店与餐单号，不访问微信渠道。
+  await button(customer, '微信支付').click()
+  const payment = customer.locator('dialog.meal-wechat')
+  const cashier = new URL(
+    await payment.getByRole('link', { name: '打开点餐记录' }).getAttribute('href'),
+    menu,
+  )
+  expect(cashier.pathname).toBe('/CateIndustry/CateOrder/index')
+  expect(cashier.searchParams.get('new')).toBe(first)
+  expect(cashier.searchParams.get('sid')).toBe('demo-branch')
+  await expect(button(payment, '确认模拟付款')).toHaveCount(0)
+  await button(payment, '返回订单').click()
   await button(customer, '继续加餐').click()
   const second = await order()
   const list = async () => (await call(customer, guest + 'historyOrder?page=1&rows=100')).rows

@@ -80,7 +80,7 @@ function layout() {
 }
 // 从目录选择功能时按入口重新加载，以读取另一端刚写入的状态。普通切换保留现场。
 function openApp(app, path, refresh = false) {
-  if (!Object.hasOwn(apps, app)) return
+  if (app !== 'platform' && !Object.hasOwn(apps, app)) return
   paired = false
   if (path) sessionStorage.setItem('weact:review:route:' + app, path)
   active = app
@@ -89,9 +89,10 @@ function openApp(app, path, refresh = false) {
   if (current && !refresh && !path) return
   current?.remove()
   const frame = document.createElement('iframe')
-  frame.title = apps[app]
+  frame.title = app === 'platform' ? '平台管理' : apps[app]
+  if (app === 'platform') frame.name = 'weact-platform'
   frame.id = app
-  frame.srcdoc = pages[app]
+  frame.srcdoc = pages[app === 'platform' ? 'admin' : app]
   main.appendChild(frame)
 }
 function home() {
@@ -312,3 +313,9 @@ $('#resize').onclick = () => {
 }
 render()
 home()
+
+window.addEventListener('message', (e) => {
+  if (e.source && e.source === $('#admin')?.contentWindow && e.data?.weactPreview === 'mall')
+    openApp('wemall', '/guides')
+  if (e.source && e.source === $('#platform')?.contentWindow && e.data?.weactPreview === 'home') home()
+})

@@ -440,7 +440,12 @@ export function createMockApi(
       return change('movement:create', (db, actor) => submit(db, actor, data))
     },
     async receive(id) {
-      return change('movement:receive', (db, actor) => finalize(db, actor, id, 'received'))
+      const permission = scope === 'admin' ? 'movement:receive-return' : 'movement:receive'
+      return change(permission, (db, actor) => finalize(db, actor, id, 'received'))
+    },
+    async reject(id) {
+      const permission = scope === 'admin' ? 'movement:receive-return' : 'movement:receive'
+      return change(permission, (db, actor) => finalize(db, actor, id, 'rejected'))
     },
     async cancel(id) {
       return change('movement:cancel', (db, actor) => finalize(db, actor, id, 'cancelled'))

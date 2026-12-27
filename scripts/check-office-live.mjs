@@ -13,20 +13,21 @@ async function run(site) {
   })
   try {
     const menu = page.locator('.entries')
-    await expect(menu).toContainText('商品订单')
+    await expect(menu).toContainText(admin ? '全部订单' : '本店订单')
     if (admin) {
-      for (const label of ['商品管理', '添加商品', 'ERP 商品台账', '优惠券']) {
+      for (const label of ['商品列表', '添加商品', 'ERP 商品台账', '优惠券管理']) {
         const url = await menu.getByText(label, { exact: true }).getAttribute('href')
+        expect(url).toMatch(/^#\//)
         const response = await page.evaluate(async (url) => {
           const r = await fetch(url, { redirect: 'error' })
           return { status: r.status, type: r.headers.get('content-type') }
-        }, url)
+        }, { '#/products': '/Admin/ProductManage/productView', '#/create': '/Admin/ProductManage/addProduct', '#/erp': '/Admin/ProductManage/ERPProductView', '#/coupons': '/Admin/Coupon/preMyCoupon' }[url])
         expect(response.status, label).toBe(200)
         expect(response.type).toContain('text/html')
       }
     }
-    await menu.getByText('商品订单').click()
-    const rows = page.locator('.live-orders .el-table__body')
+    await menu.locator('a[href="#/orders"]').click()
+    const rows = page.locator('.orders .el-table__body')
     const number = admin ? 'P0-HQ' : 'P0-POS'
     await expect(rows).toContainText(number)
     if (!admin) await expect(rows).not.toContainText('P0-HQ')
@@ -35,10 +36,10 @@ async function run(site) {
     await expect(rows).not.toContainText(admin ? 'P0-POS' : 'P0-HQ')
     const row = page.getByRole('row').filter({ hasText: number })
     await row.getByRole('button', { name: '接单' }).click()
-    const confirm = page.locator('.el-message-box')
+    const confirm = page.getByRole('dialog')
     await confirm.getByRole('button', { name: '确认接单' }).click()
     await row.getByRole('button', { name: admin ? '录入运单' : '确认自提' }).click()
-    if (admin) await confirm.locator('input').fill('EXP-P0-01')
+    if (admin) await confirm.getByPlaceholder('请输入快递单号').fill('EXP-P0-01')
     await confirm.locator('.el-button--primary').click()
     await expect(row).toContainText('待签收')
     await page.reload()

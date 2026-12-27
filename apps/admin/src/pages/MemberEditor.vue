@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { Member, MemberDraft, MerchantApi, MemberProgram, Store } from '@weact/api'
+import type { Store } from '@weact/api'
+import type { MemberDirectory, MemberForm, MemberRecord, Program } from '@weact/ui/memberDirectory'
 import { failureText } from '@weact/ui/OrderList'
 
-const { api, member, program, stores } = defineProps<{
-  api: MerchantApi
-  member?: Member
-  program: MemberProgram
+const { directory, member, program, stores } = defineProps<{
+  directory: MemberDirectory
+  member?: MemberRecord
+  program: Program
   stores: Store[]
 }>()
 const emit = defineEmits<{ close: []; saved: []; refresh: [] }>()
-const form = reactive<MemberDraft>({
+const login = reactive({ account: member?.account ?? '', password: '' })
+const form = reactive<MemberForm>({
   name: member?.name ?? '',
   nickname: member?.nickname ?? '',
   phone: member?.phone ?? '',
@@ -21,12 +23,12 @@ const form = reactive<MemberDraft>({
   address: member?.address ?? '',
   storeId: member?.storeId ?? 'cloud',
   cardNumber: member?.cardNumber ?? '',
-  manualLevel: member?.manualLevel ?? null,
+  manualLevel: member?.manualLevel ?? (directory.accounts ? 0 : null),
 })
 const error = ref('')
 const saving = ref(false)
 const stale = ref(false)
-const demo = __WEACT_BACKEND__ !== 'api'
+const { accounts } = directory
 async function save() {
   if (saving.value || stale.value) return
   const data = {
@@ -40,17 +42,17 @@ async function save() {
     birthday: form.birthday || '',
   }
   if (!data.name) error.value = '请填写会员姓名'
-  else if (!/^1[3-9]\d{9}$/.test(data.phone)) error.value = '请填写有效的 11 位手机号码'
-  else if (data.cardNumber && !/^[A-Za-z0-9-]{4,32}$/.test(data.cardNumber))
+  else if (!accounts && !/^1[3-9]\d{9}$/.test(data.phone)) error.value = '请填写有效的 11 位手机号码'
+  else if (!accounts && data.cardNumber && !/^[A-Za-z0-9-]{4,32}$/.test(data.cardNumber))
     error.value = '会员卡号须为 4 至 32 位字母、数字或连字符'
   else if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) error.value = '请填写有效的邮箱'
   else error.value = ''
   if (error.value) return
   saving.value = true
   try {
-    if (member) await api.updateMember(member.id, { ...data, version: member.version })
-    else await api.createMember(data)
-    ElMessage.success(member ? '已更新会员资料' : '已登记线下会员')
+    await directory.save(data, login, member)
+    login.password = ''
+    ElMessage.success(member ? '已更新会员资料' : '会员档案已保存')
     emit('saved')
   } catch (err) {
     error.value = failureText(err)
@@ -71,21 +73,39 @@ async function save() {
     @close="emit('close')"
   >
     <el-form label-position="top" :disabled="saving || stale" @submit.prevent="save">
-      <p v-if="demo" class="notice">演示数据仅存于当前浏览器，请使用虚构的会员信息。</p>
+      <p v-if="!accounts" class="notice">演示数据仅存于当前浏览器，请使用虚构的会员信息。</p>
       <h3>基本信息</h3>
       <div class="pair">
         <el-form-item label="会员姓名" required
-          ><el-input v-model="form.name" maxlength="30" placeholder="请输入会员姓名"
+          ><el-input v-model="form.name" :maxlength="accounts ? 50 : 30" placeholder="请输入会员姓名"
         /></el-form-item>
-        <el-form-item label="手机号" required
+        <el-form-item label="手机号" :required="!accounts"
           ><el-input
             v-model="form.phone"
-            maxlength="11"
+            :maxlength="accounts ? 20 : 11"
             inputmode="tel"
-            placeholder="请输入 11 位手机号"
+            :placeholder="accounts ? '可选' : '请输入 11 位手机号'"
         /></el-form-item>
+        <template v-if="accounts">
+          <el-form-item label="登录账号" required>
+            <el-input
+              v-model.trim="login.account"
+              :disabled="!!member"
+              maxlength="50"
+              autocomplete="off"
+            />
+          </el-form-item>
+          <el-form-item v-if="!member" label="初始口令" required>
+            <el-input
+              v-model="login.password"
+              type="password"
+              autocomplete="new-password"
+              placeholder="至少 8 个字符，最多 72 字节"
+            />
+          </el-form-item>
+        </template>
         <el-form-item label="昵称"
-          ><el-input v-model="form.nickname" maxlength="30" placeholder="可选"
+          ><el-input v-model="form.nickname" :maxlength="accounts ? 50 : 30" placeholder="可选"
         /></el-form-item>
         <el-form-item label="性别"
           ><el-radio-group v-model="form.gender"
@@ -119,13 +139,18 @@ async function save() {
           <el-select
             :model-value="form.manualLevel ?? 0"
             aria-label="选择会员等级"
-            @update:model-value="form.manualLevel = $event || null"
+            @update:model-value="form.manualLevel = accounts ? $event : $event || null"
           >
-            <el-option label="按积分自动定级" :value="0" />
+            <el-option v-if="!accounts" label="按积分自动定级" :value="0" />
             <el-option
-              v-for="t in program.tiers.filter((t) => !t.removed)"
+              v-else-if="!program.tiers.some((t) => t.level === 0)"
+              label="普通会员"
+              :value="0"
+            />
+            <el-option
+              v-for="t in program.tiers.filter((t) => !('removed' in t && t.removed))"
               :key="t.level"
-              :label="'指定 · ' + t.name"
+              :label="accounts ? t.name : '指定 · ' + t.name"
               :value="t.level"
             />
           </el-select>
@@ -135,9 +160,17 @@ async function save() {
         ><el-input
           v-model="form.cardNumber"
           maxlength="32"
-          :placeholder="member ? '留空保留原卡号' : '可填原门店卡号，留空自动发卡'"
+          :placeholder="
+            accounts
+              ? '原门店会员卡号，可选'
+              : member
+                ? '留空保留原卡号'
+                : '可填原门店卡号，留空自动发卡'
+          "
       /></el-form-item>
-      <p class="hint">手动指定等级后，积分变动不会改变等级。改回自动定级即可恢复按积分计算。</p>
+      <p v-if="!accounts" class="hint">
+        手动指定等级后，积分变动不会改变等级。改回自动定级即可恢复按积分计算。
+      </p>
     </el-form>
     <template #footer>
       <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />

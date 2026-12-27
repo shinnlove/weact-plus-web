@@ -1,6 +1,6 @@
 export { legacy } from './legacy.mjs'
 // 名称、实际入口、试用提示、本轮新增版本。需要交易上下文的详情从选品或订单列表进入。
-export const version = '双后台 · P0 验收'
+export const version = '统一前端 · 2026.12.27'
 // 仅模拟扫码后打开的门店链接。保留编码后的加号，桌号由顾客确认。
 const cafeTable = '/?e_id=demo-cafe&sid=cafe-jinhua&tid=A%2B2'
 export const apps = { admin: '云总店', subbranch: '分店', wemall: 'WeMall', cateindustry: '餐饮 H5' }

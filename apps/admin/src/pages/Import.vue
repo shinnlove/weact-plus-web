@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { Check, CircleCheck, Download, FileSpreadsheet, UploadCloud } from '@lucide/vue'
 import type { MerchantApi, Profile } from '@weact/api'
-import { decodeCsv, downloadCsv, examples, headers, previewCsv, type PreviewRow } from './importCsv'
+import { decodeCsv, downloadCsv, examples, headers, type PreviewRow } from './importCsv'
+import { downloadTemplate, previewImport, templateInstructions } from './catalog/importSource'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const allowed = computed(
@@ -72,14 +73,7 @@ async function checkFile(files?: FileList | File[]) {
   checking.value = true
   try {
     const text = decodeCsv(await chosen.arrayBuffer())
-    const [products, recycled] = await Promise.all([
-      props.api.products(),
-      props.profile.permissions.includes('product:recycle') ? props.api.recycledProducts() : [],
-    ])
-    preview.value = previewCsv(
-      text,
-      [...products, ...recycled].map((product) => product.code),
-    )
+    preview.value = await previewImport(text, props.api, props.profile)
     showInvalid.value = !!failures.value.length
   } catch (e) {
     error.value = e instanceof Error ? e.message : '预检失败，请重新选择文件。'
@@ -127,10 +121,7 @@ async function submit() {
         <h1>批量导入商品</h1>
         <p>按商品编号合并规格，批量新增云总库商品</p>
       </div>
-      <el-button
-        v-if="allowed && !result"
-        @click="downloadCsv('商品批量导入模板.csv', [headers, ...examples])"
-      >
+      <el-button v-if="allowed && !result" @click="downloadTemplate">
         <Download :size="16" />下载 CSV 模板
       </el-button>
     </header>
@@ -215,14 +206,16 @@ async function submit() {
         <h2>模板填写说明</h2>
         <ul>
           <li>
-            下载后替换两行示例数据，保留表头和列序。每个 SKU
+            请参照下方示例填写模板，保留表头和列序。每个 SKU
             占一行，商品编号和条形码请按文本填写，以保留前导零。
           </li>
           <li>
             同款商品使用相同编号和基础信息，颜色与尺码组合不能重复。没有颜色或尺码时填「默认」。已存在的商品不能重复导入。
           </li>
           <li>
-            质地和条形码可留空。性别填男、女或通用。重量以千克计，金额以元计，均最多两位小数。现售价须大于零，库存量为非负整数。
+            {{
+              templateInstructions()
+            }}性别填男、女或通用。重量以千克计，金额以元计，均最多两位小数。现售价须大于零，库存量为非负整数。
           </li>
         </ul>
         <div class="example">

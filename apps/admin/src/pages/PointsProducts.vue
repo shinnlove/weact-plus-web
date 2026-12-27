@@ -16,11 +16,11 @@ import { failureText, orderTime } from '@weact/ui/OrderList'
 import { downloadCsv } from '@weact/ui/csv'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
-const allowed = computed(
-  () =>
-    profile.scope === 'admin' &&
-    ['member:points', 'product:write'].every((p) => profile.permissions.includes(p)),
-)
+const demo = __WEACT_BACKEND__ !== 'api'
+const ruleAccess = ['member:points', 'product:write'].every((p) => profile.permissions.includes(p))
+const readable =
+  profile.scope === 'admin' && (demo ? ruleAccess : profile.permissions.includes('points-products'))
+const writable = readable && ruleAccess
 const readOrders = profile.permissions.includes('redemption:read')
 const orders = ref<Redemption[]>([])
 const soldByProduct = computed(() => {
@@ -38,7 +38,7 @@ function sold(product: Product) {
 const catalog = ref<Product[]>([])
 const tiers = ref<MemberTier[]>([])
 const keyword = ref('')
-const status = ref(__WEACT_BACKEND__ === 'api' ? 'all' : 'active')
+const status = ref(demo ? 'active' : 'all')
 const level = ref(0)
 const page = ref(1)
 const size = 8
@@ -67,12 +67,11 @@ const shelfTime = (row: Product) =>
     ? orderTime(new Date(row.score_onshelf_time * 1000).toISOString())
     : ''
 const shelfSaving = ref(false)
-const demo = __WEACT_BACKEND__ !== 'api'
 function select(rows: Product[]) {
   selected.value = rows
 }
 async function manage(action: ScoreShelfAction, rows: Product[]) {
-  if (!allowed.value || !rows.length || shelfSaving.value || saving.value) return
+  if (!writable || !rows.length || shelfSaving.value || saving.value) return
   const label = { publish: '上架积分商城', remove: '移出积分商城', deleteRules: '删除换购规则' }[action]
   if (action === 'publish' && rows.some((p) => !p.exchangeEnabled))
     return ElMessage.warning('请先为每件商品启用至少一个会员等级的换购规则')
@@ -133,12 +132,12 @@ watch(filtered, (rows) => {
   page.value = Math.min(page.value, Math.max(1, Math.ceil(rows.length / size)))
 })
 async function load() {
-  if (!allowed.value) return
+  if (!readable) return
   loading.value = true
   error.value = ''
   try {
     const [products, program, records] = await Promise.all([
-      demo ? api.products() : api.score.catalog(),
+      demo ? api.products() : api.score.catalog(profile.permissions.includes('products')),
       demo
         ? api.memberProgram()
         : {
@@ -196,7 +195,7 @@ function exportList() {
   ])
 }
 async function open(product: Product) {
-  if (saving.value) return
+  if (!writable || saving.value) return
   target.value = product
   formError.value = ''
   try {
@@ -220,7 +219,7 @@ async function open(product: Product) {
 const enabled = computed(() => draft.value.some((row) => row.enabled))
 async function save() {
   const p = target.value
-  if (!p || saving.value) return
+  if (!writable || !p || saving.value) return
   formError.value = ''
   if (draft.value.some((r) => r.enabled && !/^[1-9]\d{0,8}$/.test(r.points.trim()))) {
     formError.value = '请为每个已开启的等级填写 1 至 999999999 的整数积分'
@@ -264,12 +263,13 @@ async function save() {
 }
 </script>
 <template>
-  <el-result v-if="!allowed" icon="warning" title="暂无积分商品管理权限" />
+  <el-result v-if="!readable" icon="warning" title="暂无积分商品查看权限" />
   <section v-else>
     <header class="page-head">
       <div>
         <h1>积分商品</h1>
-        <p>按会员等级设置换购门槛。积分商城独立上架，兑换扣减总部规格库存。</p>
+        <p v-if="writable">按会员等级设置换购门槛。积分商城独立上架，兑换扣减总部规格库存。</p>
+        <p v-else>可查看换购门槛、积分商城上架状态及总部规格库存。</p>
       </div>
       <div>
         <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
@@ -312,7 +312,7 @@ async function save() {
             value="on" /><el-option label="未上架积分商城" value="off"
         /></el-select>
       </div>
-      <div class="toolbar">
+      <div v-if="writable" class="toolbar">
         <span>本页已选 {{ selected.length }} 件</span>
         <el-button :disabled="!selected.length" @click="manage('publish', selected)">批量上架</el-button>
         <el-button :disabled="!selected.length" @click="manage('remove', selected)">批量下架</el-button>
@@ -331,7 +331,7 @@ async function save() {
         @selection-change="select"
         @expand-change="expanded"
       >
-        <el-table-column type="selection" width="44" />
+        <el-table-column v-if="writable" type="selection" width="44" />
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="stock">
@@ -384,7 +384,7 @@ async function save() {
             <small v-if="shelfTime(row)" style="display: block">{{ shelfTime(row) }}</small></template
           >
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="160" align="center"
+        <el-table-column v-if="writable" label="操作" fixed="right" width="160" align="center"
           ><template #default="{ row }"
             ><el-button type="primary" link @click="open(row)">{{
               row.exchangeEnabled ? '编辑规则' : '设置换购'
@@ -400,8 +400,9 @@ async function save() {
         >
       </el-table>
       <footer>
-        <span>下架保留换购规则。删除规则后需重新配置。</span
-        ><el-pagination
+        <span>{{
+          writable ? '下架保留换购规则。删除规则后需重新配置。' : '当前账号仅可查看积分商品。'
+        }}</span><el-pagination
           v-model:current-page="page"
           :page-size="size"
           :total="filtered.length"
@@ -412,6 +413,7 @@ async function save() {
       </footer>
     </div>
     <el-dialog
+      v-if="writable"
       v-model="editing"
       width="480px"
       title="积分换购规则"

@@ -18,6 +18,7 @@ const pro200 = [
   'movement:read',
   'movement:create',
   'movement:receive',
+  'movement:receive-return',
   'movement:cancel',
 ] as const
 const ultra = [
@@ -53,6 +54,7 @@ export type Subscription = {
 }
 
 const adminOnly = new Set<Permission>([
+  'movement:receive-return',
   'support:read',
   'support:reply',
   'support:templates',
@@ -125,6 +127,7 @@ function effectivePermissions(scope: Scope, subscription: Subscription) {
     permissions.delete('movement:create')
     permissions.delete('movement:receive')
     permissions.delete('movement:cancel')
+    permissions.delete('movement:receive-return')
   }
   if (!permissions.has('product:read')) {
     permissions.delete('member:read')

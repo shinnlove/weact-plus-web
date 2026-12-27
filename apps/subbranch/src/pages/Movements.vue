@@ -1,39 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeftRight, ArrowRight, RefreshCw, Search } from '@lucide/vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import type { MerchantApi, Movement, Profile } from '@weact/api'
-import { errorText, quantity } from './inventory'
+import { useMovementRows, labels, tags, dateLabel } from '@weact/ui/useMovementRows'
+import { quantity } from './inventory'
 
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const route = useRoute()
 const router = useRouter()
-const rows = ref<Movement[]>([])
-const pending = ref('')
-const loading = ref(false)
-const failure = ref('')
+const { rows, loading, failure, pending, more, onlyPending, load, settle, canCreate } =
+  useMovementRows(props)
 const keyword = ref('')
 const filter = ref('all')
 const page = ref(1)
 const pageSize = ref(8)
 const focus = ref('')
-const statuses = { pending: '待收货', received: '已收货', cancelled: '已撤销' }
-const tags = { pending: 'warning', received: 'success', cancelled: 'info' } as const
 const current = computed(() => rows.value.find((m) => m.id === focus.value))
 const incoming = (m: Movement) => m.targetId === props.profile.storeId
-const canReceive = (m: Movement) =>
-  m.status === 'pending' && m.canReceive && props.profile.permissions.includes('movement:receive')
-const canCancel = (m: Movement) =>
-  m.status === 'pending' && m.canCancel && props.profile.permissions.includes('movement:cancel')
-const action = (m: Movement) => (canReceive(m) ? '确认收货' : canCancel(m) ? '撤销调拨' : '')
-const state = (m: Movement) => statuses[m.status]
+const action = (m: Movement) => (m.canReceive ? '确认收货' : m.canCancel ? '撤销调拨' : '')
+const perform = (m: Movement) => settle(m, m.canReceive ? 'received' : 'cancelled')
+const state = (m: Movement) => labels[m.status]
 const tag = (m: Movement) => tags[m.status]
-const created = (m: Movement) => {
-  const dt = new Date(m.createdAt)
-  if (Number.isNaN(dt.getTime())) return m.createdAt
-  return dt.toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
-}
 const tabs = computed(() => [
   { key: 'all', title: '全部单据', accepts: () => true },
   {
@@ -48,6 +37,7 @@ const tabs = computed(() => [
   },
   { key: 'received', title: '已收货', accepts: (m: Movement) => m.status === 'received' },
   { key: 'cancelled', title: '已撤销', accepts: (m: Movement) => m.status === 'cancelled' },
+  { key: 'rejected', title: '已拒收', accepts: (m: Movement) => m.status === 'rejected' },
 ])
 const filtered = computed(() => {
   const term = keyword.value.trim().toLowerCase()
@@ -96,60 +86,13 @@ function closeDetail() {
     router.replace({ path: route.path, query })
   }
 }
-async function load() {
-  if (pending.value || loading.value) return
-  failure.value = ''
-  loading.value = true
-  try {
-    rows.value = await props.api.movements()
-    if (focus.value && !current.value) {
-      ElMessage.warning('本店未找到此单据')
-      closeDetail()
-    }
-  } catch (err) {
-    failure.value = errorText(err)
-  } finally {
-    loading.value = false
-  }
-}
-onMounted(load)
-async function perform(m: Movement) {
-  const verb = action(m)
-  if (!verb || pending.value || loading.value) return
-  const receiving = canReceive(m)
-  const body =
-    m.id +
-    ' · ' +
-    m.productName +
-    '，共 ' +
-    quantity(m) +
-    ' 件。' +
-    (receiving
-      ? '确认货物已到店并核对无误？收货后计入本店可用库存。'
-      : '撤销后将恢复本店可用库存，请先确认货物未发出。')
-  pending.value = m.id
-  try {
-    try {
-      await ElMessageBox.confirm(body, verb, {
-        type: receiving ? 'info' : 'warning',
-        confirmButtonText: verb,
-        cancelButtonText: '取消',
-      })
-    } catch {
-      return
-    }
-    const updated = await (receiving ? props.api.receive(m.id) : props.api.cancel(m.id))
-    rows.value = rows.value.map((item) => (item.id === m.id ? updated : item))
-    ElMessage.success(receiving ? '收货成功，已更新本店库存' : '调拨已撤销，已恢复本店库存')
-  } catch (err) {
-    ElMessage.error(errorText(err))
-    pending.value = ''
+
+watch(loading, (busy) => {
+  if (!busy && focus.value && !current.value && !failure.value) {
+    ElMessage.warning('本店未找到此单据')
     closeDetail()
-    await load()
-  } finally {
-    pending.value = ''
   }
-}
+})
 </script>
 
 <template>
@@ -159,12 +102,10 @@ async function perform(m: Movement) {
       <p>{{ profile.storeName }}的调入与调出单据</p>
     </div>
     <div>
-      <el-button :disabled="loading || !!pending" @click="load"><RefreshCw :size="15" />刷新</el-button>
-      <el-button
-        v-if="profile.permissions.includes('movement:create')"
-        type="primary"
-        @click="router.push('/transfer')"
+      <el-button :disabled="loading || !!pending" @click="load()"
+        ><RefreshCw :size="15" />刷新</el-button
       >
+      <el-button v-if="canCreate" type="primary" @click="router.push('/transfer')">
         <ArrowLeftRight :size="15" />发起调拨
       </el-button>
     </div>
@@ -187,11 +128,14 @@ async function perform(m: Movement) {
         aria-label="查询单据"
         placeholder="输入单号、商品名称、货号或门店"
       />
+      <el-checkbox v-model="onlyPending" :disabled="loading || !!pending" @change="filter = 'all'"
+        >仅看在途</el-checkbox
+      >
       <el-table :data="visible" row-key="id" empty-text="没有符合条件的单据">
         <el-table-column label="单号 / 提交时间" min-width="168">
           <template #default="{ row }">
             <el-button type="primary" link @click="focus = row.id">{{ row.id }}</el-button><small>{{
-              created(row)
+              dateLabel(row.createdAt)
             }}</small>
           </template>
         </el-table-column>
@@ -215,7 +159,7 @@ async function perform(m: Movement) {
             ><el-tag :type="tag(row)" size="small">{{ state(row) }}</el-tag></template
           >
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="151">
+        <el-table-column label="操作" fixed="right" width="184">
           <template #default="{ row }">
             <el-button type="primary" link @click="focus = row.id">详情</el-button>
             <el-button
@@ -226,11 +170,22 @@ async function perform(m: Movement) {
               @click="perform(row)"
               >{{ action(row) }}</el-button
             >
+            <el-button
+              v-if="row.canReceive"
+              type="danger"
+              link
+              :disabled="!!pending"
+              @click="settle(row, 'rejected')"
+              >拒收</el-button
+            >
           </template>
         </el-table-column>
       </el-table>
       <footer class="pager">
         共 {{ filtered.length }} 笔
+        <el-button v-if="more" :disabled="loading || !!pending" @click="load(true)"
+          >加载更多单据（仅筛选已加载记录）</el-button
+        >
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="pageSize"
@@ -247,7 +202,8 @@ async function perform(m: Movement) {
       <div class="line">
         <b>{{ current.id }}</b><el-tag :type="tag(current)">{{ state(current) }}</el-tag>
       </div>
-      <small>提交时间　{{ created(current) }}</small>
+      <small>提交时间　{{ dateLabel(current.createdAt) }}</small>
+      <small v-if="current.resolvedAt">结案时间　{{ dateLabel(current.resolvedAt) }}</small>
       <div class="line direction">
         <div><small>调出方</small>{{ current.sourceName }}</div>
         <ArrowRight :size="18" class="accent" />
@@ -267,6 +223,13 @@ async function perform(m: Movement) {
     </template>
     <template #footer>
       <el-button @click="closeDetail">关闭</el-button>
+      <el-button
+        v-if="current?.canReceive"
+        type="danger"
+        :disabled="!!pending"
+        @click="settle(current, 'rejected')"
+        >拒收</el-button
+      >
       <el-button
         v-if="current && action(current)"
         type="primary"

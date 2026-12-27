@@ -14,6 +14,7 @@ import { previewCover } from './cover'
 import { failureText } from '@weact/ui/OrderList'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
+const managed = profile.permissions.includes('products')
 const allowed = computed(
   () => profile.scope === 'admin' && profile.permissions.includes('category:write'),
 )
@@ -56,12 +57,13 @@ const visible = computed(() =>
 )
 const target = computed(() => roots.value.find((r) => r.id === form.value.parentId))
 const canMoveUp = computed(
-  () => !!target.value && children(target.value.id).length === 1 && !!current.value?.references,
+  () =>
+    !managed && !!target.value && children(target.value.id).length === 1 && !!current.value?.references,
 )
 const moveProducts = computed(() =>
   mode.value === 'delete' && canMoveUp.value
     ? current.value?.references
-    : mode.value === 'create'
+    : mode.value === 'create' && !managed
       ? target.value?.references
       : 0,
 )
@@ -70,7 +72,7 @@ const rootBlock = computed(
     current.value?.isRoot &&
     (children(current.value.id).length
       ? '还有子分类，请先调整其上级。'
-      : roots.value.length === 1
+      : !managed && roots.value.length === 1
         ? '本演示需保留一个可选上级。'
         : ''),
 )
@@ -124,6 +126,7 @@ function open(action: 'create' | 'edit' | 'delete', row?: Category) {
   confirmed.value = false
   form.value = {
     kind: kind.value,
+    ...(managed ? { paused: !!row?.paused } : {}),
     parentId: row?.isRoot ? undefined : (row?.parentId ?? (root.value || roots.value[0]?.id)),
     icon: row?.icon ?? '',
     name: row?.name ?? '',
@@ -159,6 +162,8 @@ async function save() {
   saving.value = true
   formError.value = ''
   try {
+    if (managed && mode.value === 'create' && target.value?.references)
+      throw Error('上级分类已有商品，请先将商品移至其他分类')
     const move = moveProducts.value ? { moveProducts: moveProducts.value } : {}
     if (old && mode.value === 'delete')
       await api.deleteCategory(old.id, { version: old.version, ...move })
@@ -184,7 +189,11 @@ async function save() {
     <header class="page-head">
       <div>
         <h1>商品分类</h1>
-        <p>按商品类型维护两级导航，点击上级查看子分类。款数含回收站，商城只展示在架商品。</p>
+        <p>
+          按商品类型维护两级导航，点击上级查看子分类。{{
+            managed ? '款数按当前商品台账统计。' : '款数含回收站，商城只展示在架商品。'
+          }}
+        </p>
       </div>
       <div>
         <el-button :icon="RefreshCw" :loading="loading" @click="load">刷新</el-button>
@@ -250,7 +259,12 @@ async function save() {
         <el-table-column label="上级分类" min-width="140"
           ><template #default="{ row }">{{ parent(row.parentId) }}</template></el-table-column
         >
-        <el-table-column label="分类说明" min-width="185" show-overflow-tooltip
+        <el-table-column v-if="managed" label="展示状态"
+          ><template #default="{ row }">{{
+            row.paused ? '已暂停' : '展示中'
+          }}</template></el-table-column
+        >
+        <el-table-column v-else label="分类说明" min-width="185" show-overflow-tooltip
           ><template #default="{ row }">{{ row.description || '—' }}</template></el-table-column
         >
         <el-table-column label="关联商品" width="165">
@@ -277,7 +291,9 @@ async function save() {
         layout="total, sizes, prev, pager, next"
       />
       <p class="hint">
-        <CircleHelp :size="15" /> 数字越小越靠前。同一商品类型内排序值相同时，按分类名称排列。
+        <CircleHelp :size="15" /> 数字越小越靠前。同一商品类型内排序值相同时，{{
+          managed ? '按栏目编号排列。' : '按分类名称排列。'
+        }}
       </p>
     </div>
     <el-dialog
@@ -291,6 +307,7 @@ async function save() {
     >
       <template v-if="mode === 'delete'">
         <p v-if="rootBlock">{{ rootBlock }}</p>
+        <p v-else-if="blocked && managed">请先将该分类下的商品移至其他分类。</p>
         <p v-else-if="blocked">
           「{{ current?.name }}」仍关联 {{ current?.references }} 款商品，其中
           {{ current?.recycled }}
@@ -304,11 +321,13 @@ async function save() {
       <el-form v-else :disabled="saving" label-position="top" @submit.prevent="save">
         <el-form-item label="上级分类">
           <span v-if="current?.isRoot">一级分类，不能更换上级</span>
+          <span v-else-if="managed && current">{{ parent(current.parentId) }}</span>
           <el-select v-else v-model="form.parentId" aria-label="上级分类" @change="confirmed = false">
+            <el-option v-if="managed" label="作为一级分类" value="" />
             <el-option v-for="g in roots" :key="g.id" :value="g.id" :label="g.name" />
           </el-select>
         </el-form-item>
-        <el-form-item label="分类图标">
+        <el-form-item v-if="!managed" label="分类图标">
           <img v-if="form.icon" :src="form.icon" alt="分类图标预览" />
           <label class="picker"
             >{{ uploading ? '正在处理' : form.icon ? '更换图标' : '上传图标'
@@ -326,7 +345,10 @@ async function save() {
         <el-form-item label="分类名称" required
           ><el-input v-model="form.name" maxlength="32" show-word-limit placeholder="请输入分类名称"
         /></el-form-item>
-        <el-form-item label="分类说明"
+        <el-form-item v-if="managed" label="暂停展示"
+          ><el-switch v-model="form.paused" aria-label="暂停展示"
+        /></el-form-item>
+        <el-form-item v-else label="分类说明"
           ><el-input
             v-model="form.description"
             type="textarea"

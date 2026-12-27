@@ -100,6 +100,7 @@ export interface ImportRow {
 export type ProductBatch = { ids: string[] } & (
   | { type: 'tag'; tag: ProductTag; enabled: boolean }
   | { type: 'active'; active: boolean }
+  | { type: 'assign'; categoryId: string }
   | { type: 'warning'; threshold: number }
   | { type: 'recycle' | 'restore' }
 )
@@ -164,6 +165,8 @@ type Attributes = Partial<Pick<ImportRow, 'sex' | 'material' | 'weight' | 'origi
   exchangeRules?: ExchangeRule[]
 }
 export interface Product extends Attributes {
+  /** 当前库存接口是否支持保存入库原因。 */
+  receiptNotes?: boolean
   /** 缺失表示沿用老演示的默认换购可见性。 */
   score_onshelf?: 0 | 1
   score_onshelf_time?: number
@@ -206,12 +209,15 @@ export interface Movement extends MoveInput {
   productName: string
   productCode: string
   createdAt: string
-  status: 'pending' | 'received' | 'cancelled'
+  resolvedAt?: string
+  status: 'pending' | 'received' | 'cancelled' | 'rejected'
   canReceive: boolean
   canCancel: boolean
   lines: { skuId: string; quantity: number; color: string; size: string }[]
 }
 export type Dashboard = {
+  /** 数据源只提供订单头时，展示实际可用库存和统计范围，不能推算商品销量。 */
+  summary?: { scope: string; stock: Dashboard['bestsellers'] }
   metrics: { label: string; value: string; comparison: string; trend: number[] }[]
   sales: { date: string; value: number }[]
   todos: { label: string; count: number; path: string }[]
@@ -293,6 +299,7 @@ export interface MerchantApi {
   movements(): Promise<Movement[]>
   move(data: MoveInput): Promise<Movement>
   receive(id: string): Promise<Movement>
+  reject(id: string): Promise<Movement>
   cancel(id: string): Promise<Movement>
   reset(): Promise<void>
 }

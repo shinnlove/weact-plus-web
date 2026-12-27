@@ -1212,6 +1212,26 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/{scope}/movements/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/Scope'
+      - $ref: '#/components/parameters/MovementId'
+    post:
+      operationId: reject
+      summary: 收货方拒收，库存退回调出方
+      responses:
+        '200':
+          description: 已拒收单据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Movement' }
+              examples:
+                rejectd: { $ref: '#/components/examples/Rejected' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/{scope}/movements/{id}/cancel:
     parameters:
       - $ref: '#/components/parameters/Scope'
@@ -2967,7 +2987,7 @@ components:
             productName: { type: string }
             productCode: { type: string }
             createdAt: { type: string }
-            status: { type: string, enum: [pending, received, cancelled] }
+            status: { type: string, enum: [pending, received, cancelled, rejected] }
             canReceive: { type: boolean, description: 当前账号可确认收货 }
             canCancel: { type: boolean, description: 当前账号可撤销 }
             lines:
@@ -5081,6 +5101,7 @@ components:
             'product:authorize',
             'movement:read',
             'movement:create',
+            'movement:receive-return',
             'movement:cancel',
             'redemption:write',
             'support:reply',
@@ -5326,6 +5347,21 @@ components:
         targetName: 浙江金华店
         createdAt: '2026-12-13T04:00:00Z'
         status: received
+        canReceive: false
+        canCancel: false
+        note: 门店补货
+        lines: *movementLines
+    Rejected:
+      value:
+        id: FB-261213-008
+        productId: SC-26103
+        productCode: SC-26103
+        productName: 双面羊毛大衣
+        sourceName: 素川服饰云总库
+        targetId: jinhua
+        targetName: 浙江金华店
+        createdAt: '2026-12-13T04:00:00Z'
+        status: rejected
         canReceive: false
         canCancel: false
         note: 门店补货

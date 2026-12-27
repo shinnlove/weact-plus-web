@@ -267,6 +267,7 @@ test('Axios 序列化、Mock HTTP 路由与 OpenAPI 的每个操作逐一对照'
     note: '调拨',
   }
   await branch.receive((await admin.move(move)).id)
+  assert.equal((await branch.reject((await admin.move(move)).id)).status, 'rejected')
   await admin.cancel((await admin.move(move)).id)
   await branch.movements()
   const initial = await admin.carriers()

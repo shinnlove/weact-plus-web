@@ -1,21 +1,32 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { MemberProgram, MerchantApi } from '@weact/api'
 import { failureText } from '@weact/ui/OrderList'
 
-const { api, program } = defineProps<{ api: MerchantApi; program: MemberProgram }>()
-const emit = defineEmits<{ close: []; saved: []; refresh: [] }>()
-const form = reactive({
-  ...program,
-  tiers: program.tiers.map((t) => ({ ...t, minPoints: String(t.minPoints) })),
-})
+import type { MemberDirectory, MemberTierRow, Program } from '@weact/ui/memberDirectory'
+const { api, program, directory } = defineProps<{
+  api: MerchantApi
+  program: Program
+  directory: MemberDirectory
+}>()
+const emit = defineEmits<{ close: []; saved: []; refresh: []; changed: [] }>()
+const editable = 'mode' in program ? undefined : program
+const levels = ref('mode' in program ? program.tiers : [])
+const tier = ref<MemberTierRow>()
+const form =
+  editable &&
+  reactive({
+    ...editable,
+    tiers: editable.tiers.map((t) => ({ ...t, minPoints: String(t.minPoints) })),
+  })
 const themes = { ink: '墨黑', gold: '暖金', jade: '松绿' }
 const saving = ref(false)
 const stale = ref(false)
 const error = ref('')
 
 function validate(): MemberProgram {
+  if (!form || !editable) throw Error('请重新读取会员卡')
   const cardName = form.cardName.trim()
   const benefits = form.benefits.trim()
   if (!cardName || !benefits) throw new Error('请填写会员卡名称和通用权益')
@@ -34,7 +45,7 @@ function validate(): MemberProgram {
     )
   )
     throw new Error('等级门槛须为递增的整数，最高 999999 分')
-  return { ...program, version: program.version, theme: form.theme, cardName, benefits, tiers }
+  return { ...editable, version: editable.version, theme: form.theme, cardName, benefits, tiers }
 }
 async function save() {
   if (saving.value || stale.value) return
@@ -51,10 +62,36 @@ async function save() {
     saving.value = false
   }
 }
+async function persist(remove?: string) {
+  if (saving.value || !directory.accounts) return
+  saving.value = true
+  error.value = ''
+  try {
+    if (remove) {
+      const ok = await ElMessageBox.confirm('仅允许删除未被使用的等级。', '删除等级', {
+        confirmButtonText: '删除',
+      }).then(
+        () => true,
+        () => false,
+      )
+      if (!ok) return
+      await directory.accounts.removeTier(remove)
+    } else if (tier.value) await directory.accounts.saveTier(tier.value)
+    else return
+    tier.value = undefined
+    emit('changed')
+    const result = await directory.program()
+    if ('mode' in result) levels.value = result.tiers
+  } catch (e) {
+    error.value = failureText(e)
+  } finally {
+    saving.value = false
+  }
+}
 </script>
 <template>
   <el-drawer
-    title="会员卡设置"
+    :title="form ? '会员卡设置' : '会员等级'"
     :model-value="true"
     size="min(730px, 96vw)"
     :close-on-click-modal="false"
@@ -62,7 +99,7 @@ async function save() {
     :show-close="!saving"
     @close="emit('close')"
   >
-    <el-form label-position="top" :disabled="saving || stale" @submit.prevent="save">
+    <el-form v-if="form" label-position="top" :disabled="saving || stale" @submit.prevent="save">
       <div class="appearance">
         <section
           class="preview"
@@ -151,10 +188,54 @@ async function save() {
         />
       </el-form-item>
     </el-form>
+    <template v-else>
+      <h3>等级与权益</h3>
+      <p class="note">按消费门槛维护等级。已被会员使用的等级不可删除。</p>
+      <el-table :data="levels" row-key="id" empty-text="暂无自定义会员等级">
+        <el-table-column prop="level" label="级别" width="78" />
+        <el-table-column prop="name" label="等级名称" />
+        <el-table-column prop="minConsumption" label="消费门槛" />
+        <el-table-column prop="benefit" label="权益" show-overflow-tooltip />
+        <el-table-column label="操作" width="114"
+          ><template #default="{ row }">
+            <el-button link type="primary" :disabled="saving" @click="tier = { ...row }">编辑</el-button>
+            <el-button link type="danger" :disabled="saving" @click="persist(row.id)">删除</el-button>
+          </template></el-table-column
+        >
+      </el-table>
+      <el-form
+        v-if="tier"
+        class="tier tier-form"
+        label-position="top"
+        :disabled="saving"
+        @submit.prevent="persist()"
+      >
+        <el-form-item label="级别"
+          ><el-input-number v-model="tier.level" :min="0" :precision="0" :controls="false"
+        /></el-form-item>
+        <el-form-item label="等级名称"><el-input v-model="tier.name" maxlength="50" /></el-form-item>
+        <el-form-item label="消费门槛"
+          ><el-input-number v-model="tier.minConsumption" :min="0" :precision="0" :controls="false"
+        /></el-form-item>
+        <el-form-item label="权益说明"
+          ><el-input type="textarea" v-model="tier.benefit" maxlength="5000"
+        /></el-form-item>
+      </el-form>
+    </template>
     <template #footer>
       <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
       <el-button :disabled="saving" @click="emit('close')">取消</el-button>
-      <el-button v-if="stale" type="primary" @click="emit('refresh')">刷新列表</el-button>
+      <template v-if="!form">
+        <el-button
+          v-if="!tier"
+          type="primary"
+          :disabled="saving"
+          @click="tier = { id: '', level: 0, name: '', benefit: '', minConsumption: 0 }"
+          >新增等级</el-button
+        >
+        <el-button v-else type="primary" :loading="saving" @click="persist()">保存等级</el-button>
+      </template>
+      <el-button v-else-if="stale" type="primary" @click="emit('refresh')">刷新列表</el-button>
       <el-button v-else type="primary" :loading="saving" @click="save">保存会员卡设置</el-button>
     </template>
   </el-drawer>
@@ -247,6 +328,13 @@ h3 {
   padding: 13px;
   border-radius: 10px;
   margin-bottom: 12px;
+}
+.tier-form {
+  margin-top: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tier-form .el-input-number {
+  width: 100%;
 }
 .tier > span {
   color: var(--shade);

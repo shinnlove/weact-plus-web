@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { links } from './navigation'
 import ServiceMenu from './ServiceMenu.vue'
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -18,15 +19,22 @@ import type { Dashboard, Menu, MerchantApi, Profile, Product } from '@weact/api'
 const props = defineProps<{ api: MerchantApi; profile: Profile }>()
 const isAdmin = computed(() => props.profile.scope === 'admin')
 const data = ref<Dashboard>()
-const canViewOrders = computed(() => props.profile.permissions.includes('order:read'))
+const entries = computed(() =>
+  links(props.profile.menus).filter((m) => m.path && m.path !== '/dashboard'),
+)
+const canViewOrders = computed(() =>
+  props.profile.permissions.some((p) => p === 'order:read' || p === 'orders'),
+)
 const preview = ref<Product[]>([])
-const highlights = computed(() =>
-  canViewOrders.value
-    ? (data.value?.bestsellers ?? [])
-    : preview.value.map((p) => ({
-        ...p,
-        count: p.skus.reduce((n, sku) => n + sku.stock, 0),
-      })),
+const highlights = computed(
+  () =>
+    data.value?.summary?.stock ??
+    (canViewOrders.value
+      ? (data.value?.bestsellers ?? [])
+      : preview.value.map((p) => ({
+          ...p,
+          count: p.skus.reduce((n, sku) => n + sku.stock, 0),
+        }))),
 )
 const busy = ref(false)
 const failed = ref(false)
@@ -54,7 +62,9 @@ async function refresh() {
   try {
     const [result, catalog] = await Promise.all([
       props.api.dashboard(),
-      canViewOrders.value ? [] : props.api.products(),
+      canViewOrders.value || !canViewProducts.value || props.profile.permissions.includes('products')
+        ? []
+        : props.api.products(),
     ])
     if (id !== requestId) return
     preview.value = catalog.slice(0, 3)
@@ -185,8 +195,8 @@ function todoIcon(label: string) {
       <div class="overview" :class="{ compact: !canViewOrders }">
         <section v-if="canViewOrders" class="panel trend">
           <div class="section-head">
-            <h2>{{ isAdmin ? '品牌销售趋势' : '门店实收趋势' }}</h2>
-            <span>近 7 天　/　元</span>
+            <h2>{{ data.summary ? '已付订单金额' : isAdmin ? '品牌销售趋势' : '门店实收趋势' }}</h2>
+            <span>{{ data.summary?.scope || '近 7 天' }}　/　元</span>
           </div>
           <div v-if="chart.points.length" class="chart">
             <div class="y-axis" aria-hidden="true">
@@ -252,7 +262,7 @@ function todoIcon(label: string) {
         </section>
 
         <section class="panel tasks">
-          <h2>今日关注</h2>
+          <h2>{{ data.summary ? '近期关注' : '今日关注' }}</h2>
           <RouterLink v-for="item in data.todos" :key="item.label" class="task" :to="item.path">
             <span class="task-icon"><component :is="todoIcon(item.label)" :size="17" /></span>
             <span class="task-name">{{ item.label }}</span>
@@ -263,25 +273,36 @@ function todoIcon(label: string) {
         </section>
       </div>
 
-      <section class="panel bestsellers">
+      <section v-if="!data.summary || highlights.length" class="panel bestsellers">
         <div class="section-head">
-          <h2>{{ !canViewOrders ? '商品库存' : isAdmin ? '全渠道畅销商品' : '本店畅销商品' }}</h2>
-          <span>{{ canViewOrders ? '近 7 天销量' : '可用库存' }}　/　件</span>
+          <h2>
+            {{
+              data.summary || !canViewOrders ? '商品库存' : isAdmin ? '全渠道畅销商品' : '本店畅销商品'
+            }}
+          </h2>
+          <span>{{ canViewOrders && !data.summary ? '近 7 天销量' : '可用库存' }}　/　件</span>
         </div>
         <div v-if="highlights.length" class="product-list">
           <article v-for="product in highlights" :key="product.id" class="product">
-            <el-image class="thumb" :src="product.image" fit="cover" :alt="product.name">
+            <el-image
+              v-if="product.image"
+              class="thumb"
+              :src="product.image"
+              fit="cover"
+              :alt="product.name"
+            >
               <template #error
                 ><span class="placeholder"><ShoppingBag :size="22" /></span
               ></template>
             </el-image>
+            <span v-else class="thumb placeholder"><ShoppingBag :size="22" /></span>
             <div class="product-info">
               <h3 :title="product.name">{{ product.name }}</h3>
               <span class="code">{{ product.code }}</span>
               <div class="product-foot">
                 <strong>{{ product.count }}</strong>
                 <RouterLink
-                  v-if="canViewProducts"
+                  v-if="canViewProducts && !data.summary"
                   :to="{ path: '/products', query: { productId: product.id } }"
                   :aria-label="'查看商品 ' + product.name"
                   >查看商品</RouterLink
@@ -297,10 +318,45 @@ function todoIcon(label: string) {
         />
       </section>
     </template>
+    <section v-if="entries.length" class="panel shortcuts">
+      <h2>可用功能</h2>
+      <div class="entries">
+        <a
+          v-for="item in entries"
+          :key="item.key"
+          :href="'#' + item.path"
+          @click.prevent="$router.push(item.path!)"
+          >{{ item.title }}<ChevronRight :size="14"
+        /></a>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
+.shortcuts {
+  padding: 18px 22px;
+  margin-top: var(--gap);
+}
+.entries {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.entries a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--tint);
+  border-radius: 7px;
+  font-size: 14px;
+}
+.entries a:hover {
+  color: var(--accent);
+}
+
 .dashboard {
   --muted: #667792;
   --rule: #e5eaf2;

@@ -208,6 +208,8 @@ async function route(
         return api.authorize(id, data.storeIds)
       case 'POST/movements/receive':
         return api.receive(id)
+      case 'POST/movements/reject':
+        return api.reject(id)
       case 'POST/movements/cancel':
         return api.cancel(id)
     }
