@@ -16,8 +16,7 @@ import { readMealPage, type MealFilter } from './mealQuery'
 
 const { api, profile } = defineProps<{ api: MerchantApi; profile: Profile }>()
 const demo = __WEACT_BACKEND__ !== 'api'
-const StaffMeal =
-  __WEACT_BACKEND__ !== 'api' ? defineAsyncComponent(() => import('./StaffMeal.vue')) : undefined
+const StaffMeal = defineAsyncComponent(() => import('./StaffMeal.vue'))
 const ordering = ref<BranchMeal>()
 const canWork = computed(() => profile.permissions.includes('cate-order-receive'))
 const canCollect = computed(() => profile.permissions.includes('cate-order-collect'))
@@ -63,16 +62,15 @@ function billLabel(id: string, sessionId: string) {
 const waiting = (r: BranchMeal) => !r.fullyReturned && r.receive_status === 0
 const preparing = (r: BranchMeal) => !r.fullyReturned && r.receive_status === 1 && r.is_send === 0
 const canOrder = (r: BranchMeal) =>
-  demo &&
   canWork.value &&
   !r.fullyReturned &&
   !!r.session_id &&
   r.is_outsend === 0 &&
   (r.is_payed === 0 || r.is_payed === 1)
 const canReturn = (r: BranchMeal) =>
-  demo &&
   canWork.value &&
   !r.fullyReturned &&
+  !!r.session_id &&
   r.is_outsend === 0 &&
   r.is_payed === 0 &&
   (r.receive_status === 0 || r.receive_status === 1)
@@ -133,6 +131,10 @@ function chooseLine(line: MealOrderLine) {
 }
 
 async function staffToken() {
+  if (__WEACT_BACKEND__ === 'api') {
+    await api.branchMeals.staffIdentity(profile.username, profile.storeId, profile.brand)
+    return ''
+  }
   const token = sessionStorage.getItem('weact:subbranch:token')
   const actor = await api.me()
   if (
@@ -171,19 +173,22 @@ async function confirmReturn(task: Sheet) {
   const draft = task.returning
   const preview = returnPreview.value
   if (!draft || !preview) throw new Error('请核对可退数量。')
-  const returnMealLine =
-    __WEACT_BACKEND__ !== 'api' ? (await import('@weact/mocks')).returnMealLine : undefined
-  if (!returnMealLine) throw new Error('退菜仅限本地演示。')
   const { lineId, expectedAmount, quantity } = preview
-  await returnMealLine({
-    token: await staffToken(),
+  const token = await staffToken()
+  const body = {
     orderId: task.orders[0].order_id,
     lineId,
     expectedAmount,
     expectedTotalFen: preview.due + preview.deduct,
     quantity,
     requestId: draft.requestId,
-  })
+  }
+  if (__WEACT_BACKEND__ === 'api') {
+    const receipt = await api.branchMeals.returnLine(body)
+    if (receipt.amountFen !== preview.deduct) throw new Error('退菜金额与预览不符，请核对原单。')
+  } else {
+    await (await import('@weact/mocks')).returnMealLine({ ...body, token })
+  }
   const { cate_name, cate_id, unit_name } = draft.line
   notice.value = `${seat(task.orders[0])} · 已退 ${quantity} ${unit_name || '份'}${cate_name || cate_id}，本单减收 ${money(preview.deduct)}。`
 }
@@ -288,7 +293,7 @@ function search(reset = false) {
 }
 // 顾客下单、追加或选付款方式时及时反映。保留勾选、收款核对和正在编辑的备注。
 useDiningRefresh(
-  () => demo && !busy.value && !sheet.value && !selection.value.length,
+  () => !busy.value && !sheet.value && !selection.value.length,
   (current) => readList(page.value, applied.value, size.value, current),
   false,
 )
@@ -498,7 +503,7 @@ async function submit() {
             <option value="all">全部餐单</option>
             <option value="0">新提交 · 待接单</option>
             <option value="1">已接收 · 已接单</option>
-            <option v-if="demo" value="returned">已全退</option>
+            <option value="returned">已全退</option>
           </select>
         </label>
         <span v-if="canWork" class="minor">已选 {{ selection.length }} / 5</span>
@@ -679,7 +684,13 @@ async function submit() {
       </div>
     </div>
 
-    <StaffMeal v-if="StaffMeal && ordering" :order="ordering" :token="staffToken" @close="closeMenu" />
+    <StaffMeal
+      v-if="ordering"
+      :api="api.branchMeals"
+      :order="ordering"
+      :token="staffToken"
+      @close="closeMenu"
+    />
     <el-dialog
       :model-value="!!sheet"
       :title="sheet?.returning ? '核对退菜' : sheet ? labels[sheet.kind][0] : ''"

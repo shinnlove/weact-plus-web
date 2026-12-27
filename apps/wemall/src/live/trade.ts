@@ -43,18 +43,20 @@ export function liveTrade(
     const records = await read<Delivery[]>('CustomerCenter/deliveryInfo')
     return records.map((row) => ({
       id: row.deliveryinfo_id,
-      receiver: row.receive_person,
-      phone: row.contact_number,
-      province: row.province,
-      city: row.city,
-      district: row.region,
-      detail: row.receive_address,
+      receiver: row.receive_person ?? '',
+      phone: row.contact_number ?? '',
+      province: row.province ?? '',
+      city: row.city ?? '',
+      district: row.region ?? '',
+      detail: row.receive_address ?? '',
       isDefault: row.default_selected === 1,
       version: 0,
     }))
   }
-  const save = async (d: DeliveryDraft, id?: string) => {
-    await read('CustomerRequest/' + (id ? 'edit' : 'add') + 'DeliveryInfo', {
+  const uncertain = () => Object.assign(Error('地址已提交，请重新加载后核对结果'), { status: 409 })
+  const save = async (input: DeliveryDraft, id?: string) => {
+    const d = { ...input }
+    const savedId = await read<string>('CustomerRequest/' + (id ? 'edit' : 'add') + 'DeliveryInfo', {
       deliveryinfo_id: id,
       receive_person: d.receiver,
       contact_number: d.phone,
@@ -64,15 +66,39 @@ export function liveTrade(
       receive_address: d.detail,
       default_selected: d.isDefault,
     })
-    return addresses()
+    const rows = await addresses().catch(() => {
+      throw uncertain()
+    })
+    const saved = rows.find((row) => row.id === savedId)
+    if (
+      !savedId ||
+      (id && savedId !== id) ||
+      !saved ||
+      saved.isDefault !== d.isDefault ||
+      saved.receiver !== d.receiver ||
+      saved.phone !== d.phone ||
+      saved.province !== d.province ||
+      saved.city !== d.city ||
+      saved.district !== d.district ||
+      saved.detail !== d.detail
+    )
+      throw uncertain()
+    return rows
   }
   return {
     addresses,
     createAddress: (d) => save(d),
     updateAddress: (id, d) => save(d, id),
     async deleteAddress(id) {
-      await read('CustomerRequest/deleteDeliveryInfo', new URLSearchParams({ deliveryinfo_id: id }))
-      return addresses()
+      const removed = await read<string>(
+        'CustomerRequest/deleteDeliveryInfo',
+        new URLSearchParams({ deliveryinfo_id: id }),
+      )
+      const rows = await addresses().catch(() => {
+        throw uncertain()
+      })
+      if (removed !== id || rows.some((row) => row.id === id)) throw uncertain()
+      return rows
     },
     trade: {
       delivery: addresses,

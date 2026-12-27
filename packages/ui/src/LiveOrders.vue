@@ -73,7 +73,7 @@ async function fulfil(r: Order, action: 'receiveOrder' | 'deliverConfirm' | 'mar
   if (busy.value) return
   const form = new URLSearchParams({ oid: r.id })
   const desc =
-    action === 'receiveOrder' ? '确认接单' : action === 'markSend' ? '确认已到店自提' : '确认发货'
+    action === 'receiveOrder' ? '确认接单' : action === 'markSend' ? '确认已到店自提' : r.stage === 2 ? '补录运单' : '确认发货'
   try {
     if (action === 'deliverConfirm') {
       const result = await ElMessageBox.prompt('订单 ' + (r.number || r.id) + ' · 快递单号', desc, {
@@ -174,6 +174,10 @@ onMounted(() => load())
               >录入运单</el-button
             >
           </template>
+          <el-button
+            v-else-if="row.paid === 1 && row.stage === 2 && row.disputed === 0 && row.pickup !== 1 && !row.tracking && can('deliver')"
+            link type="primary" :disabled="busy" @click="fulfil(row, 'deliverConfirm')"
+          >补录运单</el-button>
           <router-link
             v-if="row.disputed && can('refunds')"
             :to="{ path: '/refunds', query: { oid: row.id } }"

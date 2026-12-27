@@ -403,9 +403,7 @@ async function send(draft: ScoreDraft) {
         </div>
       </section>
       <p class="muted note">
-        每单仅支持同一规格，提交后扣除积分。<template v-if="demo"
-          >演示支持发货或备货前取消，原路退回积分和库存。</template
-        >
+        每单仅支持同一规格，提交后扣除积分。发货或备货前可取消，退回积分和库存。
       </p>
       <footer class="fixed-bar">
         <p v-if="error" role="alert" class="failure">{{ error }}</p>

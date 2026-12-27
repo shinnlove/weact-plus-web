@@ -8,7 +8,7 @@ import { errorText } from './format'
 import Notice from './Notice.vue'
 import ReviewFeed from './ReviewFeed.vue'
 
-const { store } = defineProps<{ store: Store }>()
+const { store, recommended } = defineProps<{ store: Store; recommended?: string }>()
 const emit = defineEmits<{ close: []; saved: [rows: MallGuide[]] }>()
 const shop = useShop()
 const rows = ref<MallGuide[]>([])
@@ -26,6 +26,8 @@ async function load() {
   failure.value = ''
   try {
     rows.value = (await api.guides(store.id)).filter((g) => g.storeId === store.id)
+    if (recommended)
+      rows.value.sort((a, b) => Number(b.id === recommended) - Number(a.id === recommended))
   } catch (e) {
     failure.value = errorText(e)
   } finally {
@@ -105,7 +107,8 @@ async function choose(guideId: string) {
           >
             <UserRoundCheck :size="20" />
             <span class="stretch">
-              {{ person.name }} <small v-if="demo">{{ person.level }} · {{ person.role }}</small>
+              {{ person.name }} <small v-if="person.id === recommended" class="accent">扫码名片</small>
+              <small v-if="demo">{{ person.level }} · {{ person.role }}</small>
               <img
                 v-if="person.avatar"
                 :src="person.avatar"

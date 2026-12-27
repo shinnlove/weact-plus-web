@@ -73,8 +73,10 @@ function drawing(name: string) {
 }
 export function artwork(path?: string | null) {
   if (!path) return ''
-  if (__WEACT_BACKEND__ === 'api')
-    return /^\/(?!\/)[\w./-]+\.(?:jpg|jpeg|png|gif|webp)$/i.test(path) ? path : ''
+  if (__WEACT_BACKEND__ === 'api') {
+    if (/^\/media\/merchant\/[a-f0-9]{32}(?:\?thumb=true)?$/.test(path)) return path
+    return /^\/(?:[\w-]+\/)*[\w-]+\.(?:jpg|jpeg|png|gif|webp)$/i.test(path) ? path : ''
+  }
   const name = /^\/cafe\/(latte|americano|cappuccino|matcha|orange|cake|croissant)\.webp$/.exec(
     path,
   )?.[1]

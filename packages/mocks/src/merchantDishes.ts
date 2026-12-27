@@ -1,8 +1,6 @@
 import type { DishForm, Profile } from '@weact/api'
 import type { Ledger } from './fixtures'
 import { fail } from './productRules'
-import { sharedLedger } from './ledger'
-import { createMockApi } from './engine'
 type Entry = { id: string; form: DishForm; off: number; popular: boolean; removed?: boolean }
 const navs = [
   ['coffee', '咖啡'],
@@ -42,12 +40,6 @@ function catalog(db: Ledger, profile?: Profile) {
   ])
 }
 export type MerchantCatalog = Entry[]
-// Java 列表没有完整编辑字段。仅演示从本租户表单快照回填，禁止用缺省值覆盖真实菜品。
-export async function dishEditor(storage: Storage, token: string) {
-  const actor = await createMockApi('admin', () => token, storage).me()
-  const items = catalog(sharedLedger(storage).snapshot(), actor).filter((x) => !x.removed)
-  return { navs, items }
-}
 export function handleDish(
   db: Ledger,
   profile: Profile | undefined,
@@ -74,7 +66,8 @@ export function handleDish(
     const list = active.filter((x) => x.form.cna.includes(value('searchcontent')))
     return {
       total: list.length,
-      rows: list.slice((page - 1) * size, page * size).map(({ id, off, form: f }) => ({
+      categories: navs.map(([nav_id, nav_name]) => ({ nav_id, nav_name })),
+      rows: list.slice((page - 1) * size, page * size).map(({ id, off, popular, form: f }) => ({
         cate_id: id,
         nav_id: f.cun,
         cate_name: f.cna,
@@ -83,6 +76,15 @@ export function handleDish(
         off_shell: off,
         unit_name: f.una,
         hot_level: +f.chl,
+        cate_type: +f.cct,
+        unit: +f.cuu,
+        brief_description: f.brd,
+        description: f.des,
+        recommend_level: +f.crl,
+        is_new: +f.checked,
+        is_popular: popular ? 1 : 0,
+        macro_path: f.mip,
+        micro_path: f.mii,
       })),
     }
   }

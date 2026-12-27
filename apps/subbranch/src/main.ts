@@ -19,6 +19,7 @@ void start('subbranch', App, {
   '/guides': () => import('./pages/Guides.vue'),
   '/members': () => import('@weact/ui/MemberTable.vue'),
   '/products': () => import('./pages/Products.vue'),
+  ...(__WEACT_BACKEND__ === 'api' ? { '/allocate': () => import('@weact/ui/LiveInventory.vue') } : {}),
   '/transfer': () => import('./pages/Transfer.vue'),
   '/redemptions': () => import('@weact/ui/Redemptions.vue'),
   '/reviews': () => import('@weact/ui/Reviews.vue'),

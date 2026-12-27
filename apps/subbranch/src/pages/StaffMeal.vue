@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import type { BranchMeal } from '@weact/api'
+import type { BranchMeal, StaffMenu, StaffTarget, MerchantApi } from '@weact/api'
 import { errorText } from './inventory'
 
-const { order, token } = defineProps<{ order: BranchMeal; token: () => Promise<string> }>()
+const { order, token, api } = defineProps<{
+  order: BranchMeal
+  token: () => Promise<string>
+  api: MerchantApi['branchMeals']
+}>()
 const emit = defineEmits<{ close: [roundNo?: number] }>()
-type Menu = Awaited<ReturnType<typeof import('@weact/mocks').readStaffMenu>>
+type Menu = StaffMenu
 type Dish = Menu['dishes'][number]
 type Item = { dish: Dish; amount: number; specialMark: string }
-const mode = order.is_payed === 1 ? 'new' : 'append'
+const mode: StaffTarget['mode'] = order.is_payed === 1 ? 'new' : 'append'
 const menu = ref<Menu>()
 const panel = ref<HTMLElement>()
 const loading = ref(true)
@@ -30,9 +34,12 @@ let requestId = ''
 
 onMounted(async () => {
   try {
-    const read = __WEACT_BACKEND__ !== 'api' ? (await import('@weact/mocks')).readStaffMenu : undefined
-    if (!read) throw new Error('门店代点仅限本地演示。')
-    menu.value = await read({ token: await token(), orderId: order.order_id, mode })
+    const actor = await token()
+    const target = { orderId: order.order_id, mode }
+    menu.value =
+      __WEACT_BACKEND__ === 'api'
+        ? await api.staffMenu(target)
+        : await (await import('@weact/mocks')).readStaffMenu({ ...target, token: actor })
   } catch (e) {
     error.value = errorText(e)
   } finally {
@@ -86,12 +93,9 @@ async function submit() {
   sending.value = true
   error.value = ''
   try {
-    const place =
-      __WEACT_BACKEND__ !== 'api' ? (await import('@weact/mocks')).submitStaffMeal : undefined
-    if (!place) throw new Error('门店代点仅限本地演示。')
+    const actor = await token()
     requestId ||= crypto.randomUUID()
-    const result = await place({
-      token: await token(),
+    const body = {
       orderId: order.order_id,
       mode,
       tableId: menu.value.tableId,
@@ -102,7 +106,11 @@ async function submit() {
         specialMark,
         unitPrice: dish.unitPrice,
       })),
-    })
+    }
+    const result =
+      __WEACT_BACKEND__ === 'api'
+        ? await api.staffOrder(body)
+        : await (await import('@weact/mocks')).submitStaffMeal({ ...body, token: actor })
     emit('close', result.roundNo)
   } catch (e) {
     error.value = errorText(e)

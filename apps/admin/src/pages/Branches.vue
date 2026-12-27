@@ -2,6 +2,8 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Plus } from '@lucide/vue'
+import BranchMap from './BranchMap.vue'
+import StorefrontCard from './StorefrontCard.vue'
 import { useRouter } from 'vue-router'
 import type { MerchantApi, ShopForm, ShopRecord, Profile } from '@weact/api'
 import { failureText } from '@weact/ui/OrderList'
@@ -27,6 +29,7 @@ const result = ref<ShopRecord[]>([]),
   error = ref('')
 const form = ref<ShopForm>(),
   id = ref('')
+const card = ref<ShopRecord>()
 const images = { lop: '店铺标志', sip: '店招图片' }
 const previews = ref({ lop: '', sip: '' })
 const hint = __WEACT_BACKEND__ !== 'api'
@@ -211,7 +214,7 @@ async function toggle(s: ShopRecord) {
           }}</el-tag></template
         ></el-table-column
       >
-      <el-table-column label="操作" width="268"
+      <el-table-column label="操作" width="300"
         ><template #default="{ row }"
           ><el-button link type="primary" :disabled="busy" @click="edit(row)">编辑</el-button
           ><el-button link :disabled="busy" @click="toggle(row)">{{
@@ -224,6 +227,14 @@ async function toggle(s: ShopRecord) {
             @click="router.push({ path: '/shop-codes', query: { sid: row.subbranch_id } })"
             >位置与门店码</el-button
           >
+          <el-button
+            v-if="!hint"
+            link
+            type="primary"
+            :disabled="busy || !!row.closed_status"
+            @click="card = row"
+            >门店二维码</el-button
+          >
           <el-button link type="danger" :disabled="busy" @click="remove(row)">删除</el-button>
         </template></el-table-column
       >
@@ -234,6 +245,13 @@ async function toggle(s: ShopRecord) {
       :page-size="10"
       layout="total, prev, pager, next"
       @current-change="work(load)"
+    />
+    <StorefrontCard
+      v-if="card"
+      :eid="profile.brand"
+      :sid="card.subbranch_id"
+      :name="card.subbranch_name"
+      @close="card = undefined"
     />
     <el-dialog
       :model-value="!!form"
@@ -265,6 +283,7 @@ async function toggle(s: ShopRecord) {
         <el-form-item label="纬度"
           ><el-input v-model="form.laty" placeholder="−90 至 90"
         /></el-form-item>
+        <BranchMap v-if="!hint" v-model:lng="form.lngx" v-model:lat="form.laty" />
         <el-form-item label="负责人"><el-input v-model="form.sm" /></el-form-item>
         <el-form-item label="联系电话"><el-input v-model="form.sp" maxlength="18" /></el-form-item>
         <el-form-item label="店铺描述" required style="grid-column: span 2"

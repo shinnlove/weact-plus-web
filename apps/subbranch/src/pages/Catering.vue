@@ -60,8 +60,7 @@ const dishForm = ref<{
 }>()
 const coverPattern = /^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp|gif)$/i
 function cover(path: string | null) {
-  if (!path || !coverPattern.test(path)) return ''
-  return __WEACT_BACKEND__ === 'api' ? path : artwork(path)
+  return artwork(path)
 }
 const money = (price: number) => '¥' + Number(price).toFixed(2)
 function close() {
@@ -88,7 +87,8 @@ function addOrEditDish(item?: BranchDish) {
     unitName: item?.unitName ?? '',
     price: item?.price == null ? '' : String(item.price),
     memberPrice: item?.memberPrice == null ? '' : String(item.memberPrice),
-    imagePath: item?.imagePath ?? '',
+    // 编辑时留空保留企业上传的封面，门店表单只能另填站内静态图片。
+    imagePath: item?.imagePath && coverPattern.test(item.imagePath) ? item.imagePath : '',
   }
 }
 async function reload() {

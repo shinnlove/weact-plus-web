@@ -17,14 +17,15 @@ import {
   Truck,
   PackageCheck,
 } from '@lucide/vue'
-import { memberPage, logout } from './live/context'
+import { currentShop, memberPage, logout } from './live/context'
 import { showToast } from 'vant'
 import { errorText } from './format'
 import { demo, useShop } from './shop'
 import { useMember } from './useMember'
 import MemberCard from './MemberCard.vue'
 const shop = useShop()
-const { center, loading, failure, reload } = useMember(demo)
+const showCard = demo || currentShop().mall === 'Home'
+const { center, loading, failure, reload } = useMember(showCard)
 const signOut = () => logout().catch((e) => showToast(errorText(e)))
 const statuses = [
   { status: 'unpaid', title: '待付款', icon: Wallet },
@@ -56,7 +57,7 @@ const statuses = [
       <RouterLink v-if="center" to="/points" aria-label="会员卡与积分明细">
         <MemberCard :center="center" compact />
       </RouterLink>
-      <div v-else-if="demo" class="split muted" role="status">
+      <div v-else-if="showCard" class="split muted" role="status">
         {{ failure || '正在读取会员卡…' }}
         <button v-if="failure" class="button small outline" :disabled="loading" @click="reload">
           重试
@@ -78,7 +79,7 @@ const statuses = [
       </div>
     </section>
     <section class="panel settings">
-      <RouterLink v-if="demo" class="row" to="/profile">
+      <RouterLink class="row" to="/profile">
         <UserRound :size="19" /><span class="stretch">编辑个人资料</span><ChevronRight :size="16" />
       </RouterLink>
       <RouterLink v-if="demo" class="row" to="/support"
@@ -89,6 +90,9 @@ const statuses = [
       </RouterLink>
       <RouterLink v-if="demo" class="row" to="/gifts">
         <PartyPopper :size="19" /><span class="stretch">礼品活动</span><ChevronRight :size="16" />
+      </RouterLink>
+      <RouterLink v-if="!showCard" class="row" to="/points">
+        <Wallet :size="19" /><span class="stretch">积分余额与明细</span><ChevronRight :size="16" />
       </RouterLink>
       <RouterLink v-if="!demo" class="row" to="/points?tab=offers">
         <Gift :size="19" /><span class="stretch">积分换购</span><ChevronRight :size="16" />

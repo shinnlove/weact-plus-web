@@ -14,6 +14,8 @@ const online = ['online', 'cloud'].includes(shop.storeId)
 const stores = shop.stores
   .filter((s) => !['online', 'cloud'].includes(s.id))
   .sort((a, b) => Number(b.id === shop.storeId) - Number(a.id === shop.storeId))
+const scannedId = demo ? '' : new URLSearchParams(location.search).get('gid') || ''
+const card = ref<MallGuide>()
 const selected = ref<Store>()
 const expanded = ref('')
 const bindings = ref<Record<string, MallGuide | undefined>>({})
@@ -21,6 +23,8 @@ const loading = ref(false)
 const failure = ref('')
 function update(store: Store, rows: MallGuide[]) {
   if (expanded.value === store.id) expanded.value = ''
+  if (store.id === shop.storeId)
+    card.value = rows.find((g) => g.id === scannedId && g.storeId === store.id)
   bindings.value[store.id] = rows.find((g) => g.selected && g.storeId === store.id)
 }
 async function reload() {
@@ -58,6 +62,21 @@ onMounted(reload)
       <button class="button outline" @click="reload">重新加载</button>
     </Notice>
     <template v-else>
+      <section v-if="scannedId" class="panel">
+        <template v-if="card">
+          <h2>导购名片 · {{ card.name }}</h2>
+          <p>{{ card.introduction }}</p>
+          <button
+            class="button"
+            v-if="!card.selected"
+            @click="selected = stores.find((s) => s.id === shop.storeId)"
+          >
+            查看并确认导购
+          </button>
+          <p v-else class="accent">已是你的本店导购</p>
+        </template>
+        <p v-else role="alert">该名片已失效或不属于本店，请重新选择在职导购。</p>
+      </section>
       <p class="note muted">每家门店可选一位专属导购，更换后不影响历史订单。</p>
       <article v-for="store in stores" :key="store.id" class="panel">
         <div class="split">
@@ -99,6 +118,7 @@ onMounted(reload)
     <GuidePicker
       v-if="selected"
       :store="selected"
+      :recommended="card?.id"
       @saved="update(selected!, $event)"
       @close="selected = undefined"
     />

@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { RefreshCw, ChevronRight, ReceiptText } from '@lucide/vue'
+import { currentShop } from './live/context'
+import { pointHistory, type PointHistory } from './live/member'
 import { useMember } from './useMember'
 import type { ScoreOffer } from '@weact/api'
 import { productPath, useShop, api, demo } from './shop'
@@ -37,9 +39,31 @@ const next = computed(() => {
   if (!member?.enabled || member.manualLevel) return
   return center.value?.program.tiers.find((tier) => !tier.removed && tier.level > member.level)
 })
+const history = ref<PointHistory>()
+const entries = computed(() => (demo ? center.value?.entries || [] : history.value?.entries || []))
+const historyBusy = ref(false)
+const historyError = ref('')
+let historyRevision = 0
+async function loadHistory(append = false) {
+  if (demo || !center.value || tab.value !== '积分明细') return
+  const version = ++historyRevision
+  historyBusy.value = true
+  historyError.value = ''
+  if (!append) history.value = undefined
+  try {
+    const page = await pointHistory(currentShop().request, history.value)
+    if (version === historyRevision) history.value = page
+  } catch (e) {
+    if (version === historyRevision)
+      historyError.value = e instanceof Error ? e.message : '积分明细未加载'
+  } finally {
+    if (version === historyRevision) historyBusy.value = false
+  }
+}
+watch([center, tab], () => loadHistory())
 const offers = ref<ScoreOffer[]>([])
 const level = ref(0)
-const selectedLevel = computed(() => level.value || center.value?.member.level || 1)
+const selectedLevel = computed(() => level.value || Math.min(center.value?.member.level || 1, 3))
 const offerError = ref('')
 const offerBusy = ref(false)
 const more = ref(false)
@@ -49,10 +73,16 @@ async function loadOffers(append = false) {
   const version = ++revision
   offerBusy.value = true
   offerError.value = ''
-  if (!append) offers.value = []
+  if (!append) {
+    offers.value = []
+    more.value = false
+  }
   try {
     const page = await api.score.offers(selectedLevel.value, offers.value.length)
     if (version !== revision) return
+    const ids = new Set(offers.value.map((offer) => offer.rule_id))
+    if (page.data.prolist.some((offer) => ids.has(offer.rule_id)))
+      throw Error('积分商品已变化，请刷新积分后查看')
     offers.value.push(...page.data.prolist)
     more.value = page.data.prolist.length === 10
   } catch (e) {
@@ -109,15 +139,23 @@ function refresh() {
       </div>
       <section v-if="tab === '积分明细'" class="content">
         <div class="split">
-          <p class="muted">{{ demo ? '品牌积分在各门店通用' : '近期积分变动' }}</p>
+          <p class="muted">
+            {{
+              demo
+                ? '品牌积分在各门店通用'
+                : history
+                  ? '流水累计变动 ' + history.sumScore + ' 分'
+                  : '积分变动'
+            }}
+          </p>
           <RouterLink class="link" to="/redemptions"
             ><ReceiptText :size="15" />兑换记录<ChevronRight :size="14"
           /></RouterLink>
         </div>
-        <article class="split" v-for="entry in center.entries" :key="entry.id">
+        <article class="split" v-for="entry in entries" :key="entry.id">
           <div class="stretch">
             <h3>{{ demo ? labels[entry.type] : entry.reason || '积分变动' }}</h3>
-            <p class="muted">{{ time(entry.at) }}</p>
+            <p class="muted">{{ entry.at ? time(entry.at) : '时间未记录' }}</p>
             <RouterLink
               class="link"
               v-if="entry.orderNumber && (entry.type === 'redeem' || entry.type === 'return')"
@@ -136,13 +174,21 @@ function refresh() {
             </p>
           </div>
           <div class="change">
-            <strong :class="{ accent: entry.delta > 0 }"
-              >{{ entry.delta > 0 ? '+' : '' }}{{ entry.delta }}</strong
+            <strong :class="{ accent: entry.delta != null && entry.delta > 0 }"
+              >{{ entry.delta != null && entry.delta > 0 ? '+' : '' }}{{ entry.delta ?? '—' }}</strong
             >
             <p v-if="demo" class="muted">余额 {{ entry.balance }}</p>
           </div>
         </article>
-        <Notice v-if="!center.entries.length" title="暂无积分变动" />
+        <div v-if="historyError" role="alert" class="failure">
+          {{ historyError }}
+          <button class="link" :disabled="loading" @click="refresh">重新加载</button>
+        </div>
+        <p v-else-if="historyBusy" class="muted">正在读取积分明细…</p>
+        <button v-else-if="history?.more" class="link" :disabled="loading" @click="loadHistory(true)">
+          查看更多积分明细
+        </button>
+        <Notice v-else-if="!entries.length" title="暂无积分变动" />
       </section>
       <section v-else-if="tab === '等级权益'" class="content">
         <p class="muted terms">{{ center.program.benefits }}</p>
@@ -226,7 +272,10 @@ function refresh() {
             >去兑换</RouterLink
           >
         </article>
-        <p v-if="offerError" class="failure" role="alert">{{ offerError }}</p>
+        <p v-if="offerError" class="failure" role="alert">
+          {{ offerError }}
+          <button class="link" :disabled="loading" @click="loadOffers()">重新加载</button>
+        </p>
         <p v-else-if="offerBusy" class="muted">正在加载积分商品…</p>
         <button v-else-if="more" class="link" @click="loadOffers(true)">查看更多</button>
         <Notice v-else-if="!offers.length" title="该等级暂无换购商品" />

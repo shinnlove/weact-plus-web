@@ -14,6 +14,16 @@ export interface RedemptionDraft {
   address: string
 }
 export interface Redemption {
+  visualNumber?: string
+  /** 旧积分商城可能一张兑换单包含多行，当前新单仅有一行。 */
+  scoreLines?: {
+    name: string
+    color: string
+    size: string
+    amount: number
+    unitPoints: number
+  }[]
+  canCancel?: boolean
   amount?: number
   id: string
   version: number

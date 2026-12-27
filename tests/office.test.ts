@@ -43,8 +43,14 @@ test('商家菜品限对应商家，创建默认下架，批量拒绝异店，�
   const search = async () =>
     (await shop('searchCate?page=1&rows=20&searchcontent=' + encodeURIComponent('茉莉'))).data
   assert.equal((await shop('cateFromShelf', { rowdata: 'tea-1,missing', type: 'on' })).status, 404)
+  const categories = [
+    { nav_id: 'coffee', nav_name: '咖啡' },
+    { nav_id: 'bakery', nav_name: '烘焙' },
+    { nav_id: 'tea', nav_name: '茶饮' },
+  ]
   assert.deepEqual(await search(), {
     total: 1,
+    categories,
     rows: [
       {
         cate_id: 'tea-1',
@@ -55,6 +61,15 @@ test('商家菜品限对应商家，创建默认下架，批量拒绝异店，�
         unit_name: '杯',
         off_shell: 1,
         hot_level: 0,
+        cate_type: 0,
+        unit: 0,
+        brief_description: '',
+        description: '',
+        recommend_level: 0,
+        is_new: 0,
+        is_popular: 0,
+        macro_path: '',
+        micro_path: '',
       },
     ],
   })
@@ -64,7 +79,7 @@ test('商家菜品限对应商家，创建默认下架，批量拒绝异店，�
   assert.equal((await shop('cateMarkPop', { rowdata: base.cid, label: 'ok' })).status, 400)
   assert.equal((await shop('cateMarkPop', { rowdata: base.cid, lable: 'ok' })).status, 200)
   assert.equal((await shop('delCate', { rowdata: base.cid })).status, 200)
-  assert.deepEqual(await search(), { total: 0, rows: [] })
+  assert.deepEqual(await search(), { total: 0, categories, rows: [] })
   assert.equal((await shop('editCateConfirm', base)).status, 404)
 })
 test('演示空间按账号重验权限，旧页写入冲突，密码修改撤销其他窗口的写权限', async () => {

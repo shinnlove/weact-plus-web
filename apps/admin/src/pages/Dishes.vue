@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import { Plus, Search } from '@lucide/vue'
 import type { MerchantApi, Profile, DishForm, ManagedDish, DishAction } from '@weact/api'
@@ -17,7 +17,26 @@ const list = ref<ManagedDish[]>([]),
   keyword = ref(''),
   busy = ref(false),
   error = ref('')
-const editor = ref<Awaited<ReturnType<typeof import('@weact/mocks').dishEditor>>>()
+const categories = ref<{ nav_id: string; nav_name: string }[]>([])
+const file = ref<File>()
+function resetPhoto() {
+  if (file.value) URL.revokeObjectURL(photo.value)
+  file.value = undefined
+  photo.value = ''
+}
+onBeforeUnmount(resetPhoto)
+function selectPhoto(event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.files?.[0]
+  input.value = ''
+  if (!value) return
+  if (!['image/png', 'image/jpeg'].includes(value.type) || !value.size || value.size > 1500000)
+    return void (invalid.value = '请选择不超过 1.5 MB 的 PNG 或 JPEG 图片')
+  invalid.value = ''
+  resetPhoto()
+  file.value = value
+  photo.value = URL.createObjectURL(value)
+}
 const editing = ref(false),
   id = ref(''),
   photo = ref(''),
@@ -41,24 +60,20 @@ function initial(): DishForm {
   }
 }
 const form = ref(initial())
-function details(key: string) {
-  return editor.value?.items.find((x) => x.id === key)
-}
 function nav(key: string) {
-  return editor.value?.navs.find((x) => x[0] === key)?.[1] ?? key
+  return categories.value.find((x) => x.nav_id === key)?.nav_name ?? key
 }
 function cover(path: string) {
+  if (!demo) return /^\/media\/merchant\/[a-zA-Z0-9_-]+$/.test(path) ? path : ''
   return path.startsWith('/mock/covers/') ? localStorage.getItem('weact:demo:' + path) || '' : ''
 }
 async function load(p = 1) {
   busy.value = true
   try {
     error.value = ''
-    if (__WEACT_BACKEND__ !== 'api') {
-      const { dishEditor } = await import('@weact/mocks')
-      editor.value = await dishEditor(localStorage, sessionStorage.getItem('weact:admin:token') || '')
-    }
     const data = await client.read(p, keyword.value)
+    if (!Array.isArray(data.categories)) throw new Error('读取菜品分类失败，请检查服务版本')
+    categories.value = data.categories
     if (p > 1 && !data.rows.length) return await load(p - 1)
     list.value = data.rows
     total.value = data.total
@@ -76,10 +91,28 @@ function search(value: string) {
   void load()
 }
 function edit(key = '') {
-  const current = details(key)
+  const current = list.value.find((row) => row.cate_id === key)
   if (key && !current) return void ElMessage.warning('无法读取完整菜品，请刷新')
   id.value = key
-  form.value = current ? { ...current.form } : initial()
+  resetPhoto()
+  form.value = current
+    ? {
+        cna: current.cate_name,
+        cun: current.nav_id,
+        cuu: String(current.unit ?? -1),
+        una: current.unit_name ?? '',
+        cct: String(current.cate_type ?? 0),
+        cpr: String(current.price),
+        mpr: String(current.member_price ?? 0),
+        brd: current.brief_description ?? '',
+        des: current.description ?? '',
+        crl: String(current.recommend_level ?? 0),
+        chl: String(current.hot_level ?? -1),
+        checked: String(current.is_new ?? 0),
+        mip: current.macro_path ?? '',
+        mii: current.micro_path ?? '',
+      }
+    : initial()
   photo.value = cover(form.value.mip)
   invalid.value = ''
   editing.value = true
@@ -91,18 +124,23 @@ async function save() {
     return (invalid.value = '请填写菜品名称、分类、简介和单位')
   if ([f.cpr, f.mpr].some((v) => !/^\d+(\.\d{1,2})?$/.test(v) || Number(v) > 9999999.99))
     return (invalid.value = '请核对单价与会员价，允许 0 至 9999999.99 元，最多两位小数')
-  if (!photo.value && f.mip !== '/demo/latte') return (invalid.value = '请上传菜品封面')
+  if (!photo.value && f.mip !== '/demo/latte' && (demo || !id.value))
+    return (invalid.value = '请上传菜品封面')
   busy.value = true
   let staged = ''
   try {
     await ElMessageBox.confirm('保存当前菜品资料？', '确认菜品', { confirmButtonText: '确认保存' })
-    if (photo.value && photo.value !== cover(f.mip)) {
+    if (file.value) {
+      const result = await client.upload(file.value)
+      f.mip = result.uploadpath
+      f.mii = result.nowifipath
+    } else if (demo && photo.value && photo.value !== cover(f.mip)) {
       staged = '/mock/covers/' + crypto.randomUUID()
       localStorage.setItem('weact:demo:' + staged, photo.value)
       f.mip = staged
       f.mii = staged
     }
-    await client.save(f, id.value || undefined)
+    await client.save(f, id.value || undefined, demo || !!file.value)
     staged = ''
     editing.value = false
     if (!id.value) term.value = keyword.value = ''
@@ -147,11 +185,17 @@ async function act(key: DishAction) {
       <h1>商家菜品</h1>
       <p>{{ profile.brand }} · 云总店餐饮资料，仅管理本企业菜品。分店在本店菜单独立维护。</p>
     </div>
-    <el-button v-if="demo" type="primary" :icon="Plus" :disabled="!editor || busy" @click="edit()"
+    <el-button type="primary" :icon="Plus" :disabled="!categories.length || busy" @click="edit()"
       >添加菜品</el-button
     >
   </div>
   <section class="panel dishes" v-loading="busy">
+    <el-alert
+      v-if="!busy && !error && !categories.length"
+      title="当前企业暂无餐饮分类，请先在门店菜单添加分类"
+      type="info"
+      :closable="false"
+    />
     <form @submit.prevent="search(term)" class="dish-tools">
       <el-input
         placeholder="输入菜品名称"
@@ -185,8 +229,8 @@ async function act(key: DishAction) {
       <el-table-column label="菜品" min-width="174"
         ><template #default="{ row }"
           ><strong>{{ row.cate_name }}</strong>
-          <el-tag v-if="details(row.cate_id)?.popular" type="warning" size="small">人气</el-tag
-          ><small>{{ details(row.cate_id)?.form.brd }}</small></template
+          <el-tag v-if="row.is_popular" type="warning" size="small">人气</el-tag
+          ><small>{{ row.brief_description }}</small></template
         ></el-table-column
       >
       <el-table-column label="分类"
@@ -212,7 +256,7 @@ async function act(key: DishAction) {
           }}</el-tag></template
         ></el-table-column
       >
-      <el-table-column v-if="demo" label="操作" fixed="right" width="80"
+      <el-table-column label="操作" fixed="right" width="80"
         ><template #default="{ row }"
           ><el-button link type="primary" @click="edit(row.cate_id)">编辑</el-button></template
         ></el-table-column
@@ -246,7 +290,11 @@ async function act(key: DishAction) {
       ></el-form-item>
       <el-form-item label="菜品分类"
         ><el-select v-model="form.cun" aria-label="菜品分类"
-          ><el-option v-for="[k, n] of editor?.navs" :key="k" :label="n" :value="k" /></el-select
+          ><el-option
+            v-for="item of categories"
+            :key="item.nav_id"
+            :label="item.nav_name"
+            :value="item.nav_id" /></el-select
       ></el-form-item>
       <el-form-item label="计量单位"
         ><el-select v-model="form.cuu" @change="form.una = units[+form.cuu] || ''"
@@ -284,13 +332,22 @@ async function act(key: DishAction) {
         ><el-switch v-model="form.checked" active-value="1" inactive-value="0"
       /></el-form-item>
       <el-form-item label="菜品封面" class="wide"
-        ><LocalPhoto v-model="photo" label="上传菜品封面" /><span
-          v-if="!photo && form.mip === '/demo/latte'"
-          >已配演示封面</span
-        ></el-form-item
+        ><LocalPhoto v-if="demo" v-model="photo" label="上传菜品封面" />
+        <template v-else>
+          <img v-if="photo" :src="photo" alt="菜品封面预览" height="52" />
+          <span v-else-if="form.mip">已保留原封面</span>
+          <input
+            type="file"
+            aria-label="上传菜品封面"
+            :disabled="busy"
+            accept="image/png,image/jpeg"
+            @change="selectPhoto"
+          />
+          <small>PNG 或 JPEG，最多 1.5 MB。编辑时留空保留原图。</small> </template
+        ><span v-if="!photo && form.mip === '/demo/latte'">已配演示封面</span></el-form-item
       >
       <el-form-item class="wide" label="菜品简介"
-        ><el-input v-model.trim="form.brd" maxlength="50" show-word-limit
+        ><el-input v-model.trim="form.brd" aria-label="菜品简介" maxlength="50" show-word-limit
       /></el-form-item>
       <el-form-item class="wide" label="详细说明"
         ><el-input v-model="form.des" type="textarea" :rows="4"

@@ -255,7 +255,7 @@ onMounted(async () => {
       <h3>确认就餐位置</h3>
       <p>{{ example ? '山岚咖啡 · 金华店' : branchId }}</p>
       <strong>{{ pendingTable }} 桌</strong>
-      <p>确认换桌后，本次用餐中尚未上齐的餐单将送往新桌。</p>
+      <p>确认换桌后，本次用餐中未付款、尚未上齐的餐单将送往新桌。</p>
       <p v-if="cartError" role="alert" class="menu-warning">{{ cartError }}</p>
       <button class="confirm-seat" :disabled="saving" @click="finishScan(true)">
         确认使用 {{ pendingTable }} 桌

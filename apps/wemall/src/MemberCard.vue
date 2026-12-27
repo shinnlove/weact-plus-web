@@ -37,11 +37,13 @@ const program = computed(() => center.program)
       />
     </svg>
     <div class="split">
-      <div class="kicker">SUCHUAN</div>
+      <div class="kicker">{{ member.cardNumber ? 'SUCHUAN' : '可用积分' }}</div>
       <span class="tier">{{ member.enabled ? member.levelName : '会员已停用' }}</span>
     </div>
     <h2>{{ program.cardName }}</h2>
-    <div class="number">{{ compact ? '•••• ' + member.cardNumber.slice(-4) : member.cardNumber }}</div>
+    <div v-if="member.cardNumber" class="number">
+      {{ compact ? '•••• ' + member.cardNumber.slice(-4) : member.cardNumber }}
+    </div>
     <div class="split balance">
       <span
         ><strong>{{ member.points }}</strong> 积分</span

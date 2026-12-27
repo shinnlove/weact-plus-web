@@ -23,7 +23,9 @@ const titles: Record<string, string> = {
   catering: '门店菜单',
   'meal-orders': '门店接单',
   enterprise: '支付配置',
-  allocate: '授权与分拨',
+  allocate: '库存分拨与调拨',
+  members: '会员档案',
+  guides: '导购管理',
   authority: '门店授权',
   postage: '运费模板',
   branches: '门店档案',
@@ -34,6 +36,7 @@ const titles: Record<string, string> = {
 export const legacyPages: Record<string, string> = {
   products: '/Admin/ProductManage/productView',
   create: '/Admin/ProductManage/addProduct',
+  postage: '/Admin/PostageManage/postageModeView',
   erp: '/Admin/ProductManage/ERPProductView',
   coupons: '/Admin/Coupon/preMyCoupon',
 }
