@@ -10,8 +10,8 @@ if (
   location.pathname.startsWith('/platform/') ||
   (__WEACT_BACKEND__ === 'offline' && window.name === 'weact-platform')
 ) {
-  void Promise.all([import('vue'), import('./pages/PlatformContracts.vue')]).then(([vue, page]) => {
-    document.title = '企业服务与授权 · 微动'
+  void Promise.all([import('vue'), import('./pages/PlatformApp.vue')]).then(([vue, page]) => {
+    document.title = '超级管理后台 · 微动'
     vue.createApp(page.default).mount('#app')
   })
 } else

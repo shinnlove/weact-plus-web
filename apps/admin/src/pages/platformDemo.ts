@@ -66,9 +66,6 @@ const clients = [
   client('demo-cafe', '山岚咖啡', 'cafe.owner', 3, [{ id: 'cafe-jinhua', label: '金华店' }], true),
   client('demo-home', '栖木家居', 'qimu.owner', 6),
 ]
-export function storesOf(key: string) {
-  return clients.find((c) => c.e_id === key)?.stores ?? []
-}
 const copy = (c: Client): Enterprise => ({
   e_id: c.e_id,
   e_name: c.e_name,
@@ -76,9 +73,24 @@ const copy = (c: Client): Enterprise => ({
   service_end_time: c.service_end_time,
 })
 const actions = new Set<string>()
+// 演示登录只在当前平台窗口内生效，与总店、分店的登录状态隔离。
+export const demoAccount = { username: 'platform', password: 'weact123' } as const
+let signedIn = false
+export function login(username: string, password: string) {
+  signedIn = username === demoAccount.username && password === demoAccount.password
+  if (!signedIn) throw new Error('超级管理员账号或密码错误')
+}
+
 function handle(path: string, fields?: URLSearchParams, key?: string) {
   if (path === '/auth/status')
-    return { authenticated: true, role: 'PLATFORM', tenantId: 'demo-shop', userId: 'demo-platform' }
+    return signedIn
+      ? { authenticated: true, role: 'PLATFORM', tenantId: 'demo-shop', userId: 'demo-platform' }
+      : { authenticated: false }
+  if (path === '/auth/logout') {
+    signedIn = false
+    return {}
+  }
+  if (!signedIn) throw Object.assign(new Error('请先登录超级管理后台'), { status: 401 })
   const [route, query] = path.split('?')
   const params = fields ?? new URLSearchParams(query)
   const value = (key: string) => params.get(key)?.trim() ?? ''
