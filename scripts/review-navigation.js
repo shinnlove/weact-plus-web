@@ -89,7 +89,7 @@ function openApp(app, path, refresh = false) {
   if (current && !refresh && !path) return
   current?.remove()
   const frame = document.createElement('iframe')
-  frame.title = app === 'platform' ? '平台管理' : apps[app]
+  frame.title = app === 'platform' ? '超级管理后台' : apps[app]
   if (app === 'platform') frame.name = 'weact-platform'
   frame.id = app
   frame.srcdoc = pages[app === 'platform' ? 'admin' : app]
@@ -317,5 +317,4 @@ home()
 window.addEventListener('message', (e) => {
   if (e.source && e.source === $('#admin')?.contentWindow && e.data?.weactPreview === 'mall')
     openApp('wemall', '/guides')
-  if (e.source && e.source === $('#platform')?.contentWindow && e.data?.weactPreview === 'home') home()
 })

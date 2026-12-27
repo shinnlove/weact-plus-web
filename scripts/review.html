@@ -105,11 +105,14 @@
         gap: 2px;
         background: #ffffff0d;
         border-radius: 9px;
+        max-width: 100%;
+        overflow-x: auto;
       }
       header button {
         padding: 7px 14px;
         border-radius: 6px;
         font-size: 13px;
+        white-space: nowrap;
       }
       header button:hover {
         background: #ffffff18;
@@ -129,7 +132,12 @@
       }
       .tools button {
         padding: 7px 10px;
-        white-space: nowrap;
+      }
+      header [data-app='platform'] {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: #accac2;
       }
       #flow {
         justify-content: center;
@@ -637,6 +645,10 @@
         font-weight: 600;
       }
       @media (max-width: 1080px) {
+        header button,
+        .tools button {
+          padding: 7px 9px;
+        }
         .cate-name {
           display: none;
         }
@@ -666,10 +678,6 @@
         }
         .tools {
           flex: initial;
-        }
-        header button,
-        .tools button {
-          padding: 7px 9px;
         }
         .line {
           margin: 16px 0;
@@ -723,17 +731,25 @@
           text-align: center;
         }
       }
-      @media (max-width: 610px) {
+      @media (max-width: 660px) {
         header {
           flex-wrap: wrap;
           justify-content: center;
           padding: 5px;
+        }
+        nav {
+          width: 100%;
+        }
+        nav button {
+          flex: auto;
         }
         header button,
         .tools button {
           padding: 6px 8px;
           font-size: 12px;
         }
+      }
+      @media (max-width: 610px) {
         .wrap {
           padding: 14px;
         }
@@ -801,9 +817,8 @@
         .chips button {
           padding: 5px 6px;
         }
-        header button,
-        .tools button {
-          padding: 5px;
+        header nav button {
+          padding: 6px 3px;
         }
         .grid {
           grid-template-columns: 1fr;
@@ -935,8 +950,6 @@
           margin-top: 12px;
         }
       }
-    @media (max-width: 950px){ header .brand small{display:none} header nav{max-width:100%;overflow-x:auto} header nav button{white-space:nowrap} }
-      @media (max-width: 525px){ header nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%} header nav button{padding:6px 3px} }
     </style>
   </head>
   <body>
@@ -955,7 +968,6 @@
       </div>
       <nav aria-label="切换演示应用">
         <button id="home" aria-pressed="true">功能总览</button>
-        <button data-app="platform">平台管理</button>
         <button data-app="admin">云总店</button>
         <button data-app="subbranch">分店</button>
         <button data-app="wemall">WeMall 商城</button>
@@ -967,6 +979,22 @@
         <button id="resize" hidden>宽屏</button
         ><button id="refresh" hidden title="重新加载当前应用，放弃未保存的修改">刷新</button
         ><button id="help">体验指南</button>
+        <button data-app="platform">
+          <svg
+            aria-hidden="true"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          >
+            <rect x="4" y="10" width="16" height="11" rx="2" />
+            <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2" />
+          </svg>
+          超级管理后台
+        </button>
       </div>
     </header>
     <section id="flow" hidden aria-label="当前演练">

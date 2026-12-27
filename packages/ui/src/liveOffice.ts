@@ -102,11 +102,12 @@ export async function readOffice(scope: Scope): Promise<Profile | undefined> {
   }
 }
 
-export function signInOffice(tenant: string) {
+export function signInOffice(tenant: string, force = false) {
   const query = new URLSearchParams({
     e_id: tenant.trim(),
     returnTo: location.pathname + location.search,
   })
+  if (force) query.set('force', 'true')
   location.assign('/auth/login?' + query)
 }
 
