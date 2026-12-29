@@ -81,3 +81,43 @@ test('库存概览不累计预读规格，失败时不以演示数字替代', as
     /门店库存不可用/,
   )
 })
+
+// 第五页的预读行决定是否提示截断，但不能计入金额或待办。
+const windowStart = Date.parse('2025-12-28T00:00:00+08:00') / 1000
+for (const [scenario, nextTime, limited] of [
+  ['恰好 100 笔', undefined, false],
+  ['第 101 笔恰在上海七日窗口起点', windowStart, true],
+  ['第 101 笔早于窗口一秒', windowStart - 1, false],
+] as const) {
+  test('总店工作台最多读取五页：' + scenario, async () => {
+    const now = Date.parse('2026-01-03T12:00:00+08:00')
+    const orders = Array.from({ length: 100 }, (_, i) => ({
+      id: String(i + 1),
+      placedAt: i === 99 ? windowStart : now / 1000,
+      amount: i === 99 ? 2 : 1,
+      paid: 1,
+      stage: 1,
+      accepted: 0,
+      disputed: 0,
+      pickup: 0,
+    }))
+    if (nextTime !== undefined) {
+      orders.push({ ...orders[0], id: '101', placedAt: nextTime, amount: 999 })
+    }
+
+    let page = 0
+    const read = async <T>(path: string) => {
+      page++
+      assert.equal(path, '/Admin/Console/orders?page=' + page)
+      assert.ok(page <= 5, '不应继续请求第六页')
+      const offset = (page - 1) * 20
+      return orders.slice(offset, offset + 21) as T
+    }
+    const board = await overview({ ...user, permissions: ['orders'] }, read, now)
+    assert.equal(page, 5)
+    assert.deepEqual(board.sales[0], { date: '2025-12-28', value: 2 })
+    assert.deepEqual(board.sales[6], { date: '2026-01-03', value: 99 })
+    assert.equal(board.todos.find((item) => item.label === '待接单')?.count, 100)
+    assert.equal(board.summary?.scope, limited ? '最近 100 笔内的近 7 日订单' : '近 7 日下单 · 未扣售后')
+  })
+}
